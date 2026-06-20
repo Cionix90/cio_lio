@@ -1,6 +1,7 @@
 #pragma once
+#include "cio_lio/core/bonxai_local_map.hpp"
 #include "util.hpp"
-namespace cio_lio  {
+namespace cio_lio::core  {
     class LIO {
     public:
     /** Configuration parameters for odometry. */
@@ -44,5 +45,90 @@ namespace cio_lio  {
         /** Minimum weight for orientation regularization. */
         double min_beta = 200;
     };
+    /** Configuration parameters. */
+  Config config;
+
+  /** Local map. */
+  BonxaiLocalMap map;
+
+  /** Current LiDAR state estimate. */
+  State lidar_state;
+
+  /** IMU bias estimates when initialization is enabled. */
+  ImuBias imu_bias;
+
+  /** Mean body acceleration estimate. */
+  Eigen::Vector3d mean_body_acceleration = Eigen::Vector3d::Zero();
+
+  /** Covariance of body acceleration estimate. */
+  Eigen::Matrix3d body_acceleration_covariance = Eigen::Matrix3d::Identity();
+
+  /** IMU measurement statistics since last LiDAR frame. */
+  IntervalStats interval_stats;
+
+  explicit LIO(const Config& config_);
+
+  /** Add an IMU measurement expressed in the base frame. */
+  void add_imu_measurement(const ImuControl& base_imu);
+
+  /**
+   * Add an IMU measurement expressed in the IMU frame and transform it
+   * to the base frame using the given extrinsic calibration.
+   * @param extrinsic_imu2base Extrinsic transform from IMU to base frame.
+   * @param raw_imu Raw IMU measurement.
+   */
+  void add_imu_measurement(const Sophus::SE3d& extrinsic_imu2base, const ImuControl& raw_imu);
+
+  /**
+   * Register a LiDAR scan, applying deskewing based on the initial motion guess
+   * and clipping points beyond valid range.
+   * @param scan Input raw point cloud.
+   * @param timestamps Absolute timestamps corresponding to each scan point.
+   * @return Deskewed and clipped point cloud.
+   */
+  Vector3dVector register_scan(const Vector3dVector& scan, const TimestampVector& timestamps);
+
+  /**
+   * Register a LiDAR scan for which the extrinsic calibration from lidar to base
+   * has already been applied.
+   * @param extrinsic_lidar2base Extrinsic from lidar to base frame.
+   * @param scan Input raw point cloud.
+   * @param timestamps Absolute timestamps corresponding to each scan point.
+   * @return Deskewed and clipped scan in the original lidar frame.
+   */
+  Vector3dVector register_scan(const Sophus::SE3d& extrinsic_lidar2base,
+                               const Vector3dVector& scan,
+                               const TimestampVector& timestamps);
+
+  /** Sequence of registered scan poses with corresponding timestamps. */
+  std::vector<std::pair<Nsec, Sophus::SE3d>> poses_with_timestamps;
+
+  /** Base-frame state propagated from IMU measurements. Runs ahead of `lidar_state` between scans; reset to the
+   *  optimized lidar pose after each successful registration. Used for gravity compensation and for publishing
+   *  IMU-rate odometry from the ROS wrapper.
+   */
+  State imu_state;
+
+private:
+  /**
+   * Initialize internal odometry state using the given lidar timestamp.
+   * @param lidar_time Current lidar timestamp.
+   */
+  void initialize(const Nsec lidar_time);
+
+  /** First-scan path: stamps state, optionally seeds the map, logs the pose. */
+  Vector3dVector bootstrap_first_scan(const Vector3dVector& scan, const Nsec current_lidar_time);
+
+  /** Average body acceleration and angular velocity over the IMU interval, with init-phase and no-IMU fallbacks. */
+  std::pair<Eigen::Vector3d, Eigen::Vector3d> motion_priors_from_imu(const Nsec current_lidar_time);
+
+  /** True if odometry initialization has been completed. */
+  bool _initialized = false;
+
+  /** Timestamp of the most recent real IMU measurement. */
+  Nsec _last_real_imu_time{0};
+
+  /** Angular velocity of last true IMU measurement expressed in base frame. */
+  Eigen::Vector3d _last_real_base_imu_ang_vel = Eigen::Vector3d::Zero();
     };
 }
