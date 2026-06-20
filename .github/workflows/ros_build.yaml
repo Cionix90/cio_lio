@@ -45,10 +45,10 @@ jobs:
         with:
           fetch-depth: 0
           submodules: recursive
-      - name: Install build tools
+      - name: Install build tools and Sophus
         run: |
           apt-get update
-          apt-get install -y build-essential cmake
+          apt-get install -y build-essential cmake ros-${{ matrix.ros_distro }}-sophus
       - name: Source ROS environment, install dependencies, and build
         run: |
           . /opt/ros/${{ matrix.ros_distro }}/setup.sh
