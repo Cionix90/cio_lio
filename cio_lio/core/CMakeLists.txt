@@ -6,7 +6,8 @@ compat_target_sources(
   cio_lio.core
   PRIVATE bonxai_local_map.cpp
     process_timestamps.cpp
-   # preprocess_scan.cpp
+    preprocess_scan.cpp
+    voxel_down_sample.cpp
   PUBLIC
   FILE_SET
   HEADERS

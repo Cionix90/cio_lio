@@ -1,5 +1,5 @@
 #include "preprocess_scan.hpp"
-
+#include "voxel_down_sample.hpp"
 namespace cio_lio::core {
 
 PreprocessingResult preprocess_scan(const Vector3dVector& frame, const LIO::Config& config) {

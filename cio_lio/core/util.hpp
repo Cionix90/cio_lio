@@ -53,6 +53,8 @@ struct State {
   Eigen::Vector3d velocity = Eigen::Vector3d::Zero();
   Eigen::Vector3d angular_velocity = Eigen::Vector3d::Zero();
   Eigen::Vector3d linear_acceleration = Eigen::Vector3d::Zero();
+  Eigen::Matrix6d pose_covariance = Eigen::Matrix6d::Zero();
+  Eigen::Matrix6d twist_covariance = Eigen::Matrix6d::Zero();
 };
 
 struct ImuBias {
