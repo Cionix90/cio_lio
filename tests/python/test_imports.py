@@ -2,12 +2,12 @@ import pytest
 
 
 def test_package_importable():
-    import rko_lio
+    import cio_lio
 
-    assert rko_lio is not None
+    assert cio_lio is not None
 
 
-def test_rko_lio_pybind_import():
-    from rko_lio import rko_lio_pybind
+def test_cio_lio_pybind_import():
+    from cio_lio import cio_lio_pybind
 
-    assert rko_lio_pybind is not None
+    assert cio_lio_pybind is not None

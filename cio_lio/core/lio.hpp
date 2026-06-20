@@ -16,7 +16,7 @@ namespace cio_lio::core  {
         double voxel_size = 1.0;
 
         /** Max points per voxel. */
-        int max_points_per_voxel = 20;
+        unsigned int max_points_per_voxel = 20;
 
         /** Maximum lidar range (m). */
         double max_range = 100.0;

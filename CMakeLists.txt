@@ -27,8 +27,8 @@ if(POLICY CMP0135)
   cmake_policy(SET CMP0135 NEW)
 endif()
 
-option(CIO_LIO_BUILD_ROS "Build the ROS wrapper for CIO LIO" OFF)
-option(CIO_LIO_BUILD_TESTS "Build core C++ tests" OFF)
+option(CIO_LIO_BUILD_ROS "Build the ROS wrapper for CIO LIO" ON)
+option(CIO_LIO_BUILD_TESTS "Build core C++ tests" ON)
 option(CIO_LIO_FETCH_CONTENT_DEPS
        "Fetch dependencies via FetchContent instead of using find_package" OFF)
 
@@ -38,7 +38,6 @@ include(cmake/compat_target_sources.cmake)
 find_package(Eigen3 3.4 REQUIRED CONFIG)
 find_package(Sophus REQUIRED CONFIG)
 find_package(TBB REQUIRED CONFIG)
-find_package(tsl-robin-map REQUIRED CONFIG)
 
 add_subdirectory(Bonxai/bonxai_core)
 add_subdirectory(cio_lio/core)
@@ -61,6 +60,7 @@ else()
   find_package(rosbag2_cpp REQUIRED CONFIG)
   find_package(rosbag2_storage REQUIRED CONFIG)
   find_package(rclcpp_components REQUIRED CONFIG)
+  find_package(visualization_msgs REQUIRED CONFIG)
  
 
   add_subdirectory(cio_lio/ros)
@@ -82,7 +82,7 @@ else()
 
   if(NOT CIO_LIO_FETCH_CONTENT_DEPS AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.23")
     install(
-      TARGETS cio_lio.core cio_lio.ros cio_lio.ros.utils
+      TARGETS cio_lio.core cio_lio.ros cio_lio.ros.utils bonxai_core
       EXPORT cio_lioTargets
       FILE_SET HEADERS)
 
@@ -99,7 +99,8 @@ else()
       nav_msgs
       geometry_msgs
       rosbag2_cpp
-      rosbag2_storage)
+      rosbag2_storage
+      visualization_msgs)
   endif()
 
   install(TARGETS online_node_component online_imu_rate_node_component offline_node

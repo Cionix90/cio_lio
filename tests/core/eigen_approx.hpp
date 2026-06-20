@@ -25,7 +25,7 @@
 #include <sophus/se3.hpp>
 #include <sophus/so3.hpp>
 
-namespace rko_lio::tests {
+namespace cio_lio::tests {
 
 inline bool approx_equal(const Eigen::Vector3d& a, const Eigen::Vector3d& b, double tol = 1e-6) {
   return (a - b).norm() < tol;
@@ -39,4 +39,4 @@ inline bool approx_equal(const Sophus::SE3d& a, const Sophus::SE3d& b, double to
   return (a.inverse() * b).log().norm() < tol;
 }
 
-} // namespace rko_lio::tests
+} // namespace cio_lio::tests

@@ -23,7 +23,7 @@
 FetchContent_Declare(
   tsl-robin-map
   URL https://github.com/Tessil/robin-map/archive/refs/tags/v1.4.0.tar.gz
-      ${RKO_LIO_FETCHCONTENT_COMMON_FLAGS})
+      ${CIO_LIO_FETCHCONTENT_COMMON_FLAGS})
 FetchContent_MakeAvailable(tsl-robin-map)
 
 mock_find_package_for_older_cmake(tsl-robin-map)

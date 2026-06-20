@@ -20,14 +20,14 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-#include "rko_lio/core/voxel_down_sample.hpp"
+#include "cio_lio/core/voxel_down_sample.hpp"
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <set>
 #include <tuple>
 #include <vector>
 
-using rko_lio::core::voxel_down_sample;
+using cio_lio::core::voxel_down_sample;
 
 namespace {
 std::set<std::tuple<int, int, int>> as_voxel_set(const std::vector<Eigen::Vector3d>& points, double voxel_size) {

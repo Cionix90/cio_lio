@@ -8,24 +8,22 @@ compat_target_sources(
     process_timestamps.cpp
     preprocess_scan.cpp
     voxel_down_sample.cpp
+    lio.cpp
   PUBLIC
   FILE_SET
   HEADERS
   FILES ../../cio_lio/core/bonxai_local_map.hpp
-    ../../rko_lio/core/preprocess_scan.hpp
-    ../../rko_lio/core/process_timestamps.hpp
-    ../../rko_lio/core/profiler.hpp
-    ../../rko_lio/core/util.hpp
+    ../../cio_lio/core/preprocess_scan.hpp
+    ../../cio_lio/core/process_timestamps.hpp
+    ../../cio_lio/core/profiler.hpp
+    ../../cio_lio/core/util.hpp
   BASE_DIRS ../..)
 
-target_include_directories(cio_lio.core PUBLIC
-    ${CMAKE_SOURCE_DIR}/Bonxai/bonxai_core/include
-)
 
 target_link_libraries(
   cio_lio.core
   PRIVATE TBB::tbb
-  PUBLIC tsl::robin_map Sophus::Sophus Eigen3::Eigen)
+  PUBLIC bonxai_core Sophus::Sophus Eigen3::Eigen)
 
 target_compile_features(cio_lio.core PUBLIC cxx_std_20)
 

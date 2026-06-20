@@ -23,7 +23,7 @@
 FetchContent_Declare(
   Catch2
   GIT_REPOSITORY https://github.com/catchorg/Catch2.git
-  GIT_TAG v3.6.0 ${RKO_LIO_FETCHCONTENT_COMMON_FLAGS})
+  GIT_TAG v3.6.0 ${CIO_LIO_FETCHCONTENT_COMMON_FLAGS})
 FetchContent_MakeAvailable(Catch2)
 
 list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)

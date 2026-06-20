@@ -1,6 +1,6 @@
 import pytest
 
-from rko_lio.lio import LIO, LIOConfig
+from cio_lio.lio import LIO, LIOConfig
 
 
 def test_lioconfig_creation():

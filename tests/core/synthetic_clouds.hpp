@@ -24,7 +24,7 @@
 #include <Eigen/Core>
 #include <vector>
 
-namespace rko_lio::tests {
+namespace cio_lio::tests {
 
 // Hollow cube of side 2*half_extent centered at the origin, six faces sampled at
 // `spacing`. 
@@ -47,4 +47,4 @@ inline std::vector<Eigen::Vector3d> make_hollow_cube(double spacing = 0.5, doubl
   return points;
 }
 
-} // namespace rko_lio::tests
+} // namespace cio_lio::tests

@@ -20,7 +20,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-#include "rko_lio/core/process_timestamps.hpp"
+#include "cio_lio/core/process_timestamps.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <chrono>
@@ -28,10 +28,10 @@
 #include <cstdint>
 #include <stdexcept>
 
-using rko_lio::core::Nsec;
-using rko_lio::core::process_timestamps;
-using rko_lio::core::to_seconds;
-using rko_lio::core::TimestampProcessingConfig;
+using cio_lio::core::Nsec;
+using cio_lio::core::process_timestamps;
+using cio_lio::core::to_seconds;
+using cio_lio::core::TimestampProcessingConfig;
 using Catch::Matchers::WithinAbs;
 
 namespace {

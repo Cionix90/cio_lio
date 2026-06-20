@@ -2,6 +2,7 @@
 
 #include <bonxai/bonxai.hpp>
 #include <Eigen/Core>
+#include <Eigen/Eigenvalues>
 #include <sophus/se3.hpp>
 
 #include <vector>
@@ -9,6 +10,7 @@
 #include <memory>
 namespace cio_lio::core
 {   
+    using Voxel = Eigen::Vector3i;
     struct localMapConfiguration
     {
         double voxel_size;
@@ -23,11 +25,15 @@ namespace cio_lio::core
             void add_point(const Eigen::Vector3d& point);
             void get_point_list(std::vector<Eigen::Vector3d>& points) const;
             void get_covariance_information(Eigen::Vector3d& mean, Eigen::Matrix3d& covariance) const;
+            void update_inforamtion_matrix();
+            void get_information_matrix(Eigen::Matrix3d& matrix_information) const;
         private:
             std::vector<Eigen::Vector3d> points;
             int accumulated_points;
             Eigen::Vector3d mean;
+            Eigen::Matrix3d covariance_sum;
             Eigen::Matrix3d covariance; 
+            Eigen::Matrix3d information_matrix;
     };
 
     class BonxaiLocalMap
@@ -41,7 +47,7 @@ namespace cio_lio::core
             void remove_points_far_from_location(const Eigen::Vector3d& origin);
             void pointcloud(std::vector<Eigen::Vector3d>& points) const;
             void covariance_information(std::vector<std::pair<Eigen::Vector3d, Eigen::Matrix3d>>& covs_info) const;
-            std::pair<Eigen::Vector3d, double> get_closest_neighbor(const Eigen::Vector3d& query) const;
+            std::tuple<Eigen::Vector3d, Eigen::Matrix3d, double> get_closest_neighbor(const Eigen::Vector3d& query) const;
             void release_unused_memory();
         private:
             void add_points( const std::vector<Eigen::Vector3d>& points);

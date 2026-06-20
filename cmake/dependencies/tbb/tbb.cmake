@@ -7,7 +7,7 @@ option(TBB_TEST OFF)
 FetchContent_Declare(
   TBB
   URL https://github.com/uxlfoundation/oneTBB/archive/refs/tags/v2023.0.0.tar.gz
-      ${RKO_LIO_FETCHCONTENT_COMMON_FLAGS})
+      ${CIO_LIO_FETCHCONTENT_COMMON_FLAGS})
 FetchContent_MakeAvailable(TBB)
 
 mock_find_package_for_older_cmake(TBB)

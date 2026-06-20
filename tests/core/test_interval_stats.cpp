@@ -20,13 +20,13 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-#include "rko_lio/core/util.hpp"
+#include "cio_lio/core/util.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <numeric>
 #include <vector>
 
-using rko_lio::core::IntervalStats;
+using cio_lio::core::IntervalStats;
 using Catch::Matchers::WithinAbs;
 
 TEST_CASE("IntervalStats: default-constructed state is zero", "[interval_stats]") {

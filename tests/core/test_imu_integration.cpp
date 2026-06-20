@@ -21,23 +21,23 @@
 // SOFTWARE.
 
 #include "eigen_approx.hpp"
-#include "rko_lio/core/lio.hpp"
-#include "rko_lio/core/util.hpp"
+#include "cio_lio/core/lio.hpp"
+#include "cio_lio/core/util.hpp"
 #include "synthetic_clouds.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <cmath>
 #include <cstdint>
 
-using rko_lio::core::GRAVITY_MAG;
-using rko_lio::core::ImuControl;
-using rko_lio::core::LIO;
-using rko_lio::core::Nsec;
-using rko_lio::core::TimestampVector;
-using rko_lio::core::to_seconds;
-using rko_lio::core::Vector3dVector;
-using rko_lio::tests::approx_equal;
-using rko_lio::tests::make_hollow_cube;
+using cio_lio::core::GRAVITY_MAG;
+using cio_lio::core::ImuControl;
+using cio_lio::core::LIO;
+using cio_lio::core::Nsec;
+using cio_lio::core::TimestampVector;
+using cio_lio::core::to_seconds;
+using cio_lio::core::Vector3dVector;
+using cio_lio::tests::approx_equal;
+using cio_lio::tests::make_hollow_cube;
 using Catch::Matchers::WithinAbs;
 
 namespace {

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
-from rko_lio.config import PipelineConfig
-from rko_lio.lio_pipeline import LIOPipeline
+from cio_lio.config import PipelineConfig
+from cio_lio.lio_pipeline import LIOPipeline
 
 GRAVITY = 9.81
 EPSILON = 1e-8

@@ -20,12 +20,12 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-#include "rko_lio/core/preprocess_scan.hpp"
+#include "cio_lio/core/preprocess_scan.hpp"
 #include <catch2/catch_test_macros.hpp>
 
-using rko_lio::core::LIO;
-using rko_lio::core::preprocess_scan;
-using rko_lio::core::Vector3dVector;
+using cio_lio::core::LIO;
+using cio_lio::core::preprocess_scan;
+using cio_lio::core::Vector3dVector;
 
 namespace {
 LIO::Config default_config() {

@@ -1,18 +1,39 @@
 #include "cio_lio/core/bonxai_local_map.hpp"
 #include "bonxai/bonxai.hpp"
+#include "bonxai/grid_coord.hpp"
 #include <Eigen/src/Core/Matrix.h>
 
+namespace {
+
+
+inline std::array<Bonxai::CoordT, 27> voxel_shifts() noexcept {
+  return {
+      Bonxai::CoordT(-1,-1,-1), Bonxai::CoordT(-1, -1, 0), Bonxai::CoordT(-1, -1, 1), //
+      Bonxai::CoordT(-1, 0, -1),  Bonxai::CoordT(-1, 0, 0),  Bonxai::CoordT(-1, 0, 1),  //
+      Bonxai::CoordT(-1, 1, -1),  Bonxai::CoordT(-1, 1, 0),  Bonxai::CoordT(-1, 1, 1),  //
+      Bonxai::CoordT(0,-1,-1),  Bonxai::CoordT(0, -1, 0),  Bonxai::CoordT(0, -1, 1),  //
+      Bonxai::CoordT(0, 0, -1),   Bonxai::CoordT(0, 0, 0),   Bonxai::CoordT(0, 0, 1),   //
+      Bonxai::CoordT(0, 1, -1),   Bonxai::CoordT(0, 1, 0),   Bonxai::CoordT(0, 1, 1),   //
+      Bonxai::CoordT(1, -1, -1),  Bonxai::CoordT(1, -1, 0),  Bonxai::CoordT(1, -1, 1),  //
+      Bonxai::CoordT(1, 0, -1),   Bonxai::CoordT(1, 0, 0),   Bonxai::CoordT(1, 0, 1),   //
+      Bonxai::CoordT(1, 1, -1),   Bonxai::CoordT(1, 1, 0),   Bonxai::CoordT(1, 1, 1)};
+}
+}
 namespace cio_lio::core
 {
     covarianceInformation::covarianceInformation():
     accumulated_points(0),
     mean(Eigen::Vector3d::Zero()),
-    covariance(Eigen::Matrix3d::Zero())
+    covariance_sum(Eigen::Matrix3d::Zero()),
+    covariance(Eigen::Matrix3d::Identity()),
+    information_matrix(Eigen::Matrix3d::Identity())
     {};
     covarianceInformation::covarianceInformation(const Eigen::Vector3d& init_point, const unsigned int max_points_per_voxel):
     accumulated_points(1),
     mean(init_point),
-    covariance(Eigen::Matrix3d::Zero())
+    covariance_sum(Eigen::Matrix3d::Zero()),
+    covariance(Eigen::Matrix3d::Identity()),
+    information_matrix(Eigen::Matrix3d::Identity())
     {
         this->points.reserve(max_points_per_voxel);
         this->points.push_back(init_point);
@@ -24,11 +45,37 @@ namespace cio_lio::core
         const Eigen::Vector3d delta = point - mean;
         mean += delta / static_cast<double>(accumulated_points);
         const Eigen::Vector3d delta2 = point - mean;
-        covariance += delta * delta2.transpose();
+        const double n = static_cast<double>(accumulated_points);
+        covariance_sum = delta * delta2.transpose();
+        if(accumulated_points > 1)
+        {
+            covariance = covariance_sum / (n - 1);
+        }
+        else 
+        {
+            covariance = Eigen::Matrix3d::Identity();
+        }
         if(points.size() < points.capacity())
         {
             points.push_back(point);
         }
+        update_inforamtion_matrix();
+    }
+    void covarianceInformation::update_inforamtion_matrix()
+    {
+        constexpr int kMinPointsForCovariance = 5;
+        if (accumulated_points < kMinPointsForCovariance) 
+        {
+            information_matrix = Eigen::Matrix3d::Identity();
+            return;
+        }
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(covariance);
+        const Eigen::Vector3d eigenvalues = solver.eigenvalues();
+        constexpr double kEigenvalueFloor = 1e-3;
+        const Eigen::Vector3d clamped_eigenvalues = eigenvalues.cwiseMax(kEigenvalueFloor);
+        const Eigen::Matrix3d eigenvectors = solver.eigenvectors();
+        information_matrix = eigenvectors * clamped_eigenvalues.cwiseInverse().asDiagonal() * eigenvectors.transpose();
+       // information_matrix = Eigen::Matrix3d::Identity(); // --- IGNORE ---
     }
     void covarianceInformation::get_point_list(std::vector<Eigen::Vector3d>& points) const
     {
@@ -38,6 +85,10 @@ namespace cio_lio::core
     {
         mean = this->mean;
         covariance = this->covariance;
+    }
+    void covarianceInformation::get_information_matrix(Eigen::Matrix3d& matrix_information) const
+    {
+        matrix_information = this->information_matrix;
     }
 
     BonxaiLocalMap::BonxaiLocalMap(const localMapConfiguration& config):
@@ -136,6 +187,34 @@ namespace cio_lio::core
                 accessor.setCellOff(coord);
             }
         });
+    }
+
+    std::tuple<Eigen::Vector3d, Eigen::Matrix3d, double> BonxaiLocalMap::get_closest_neighbor(const Eigen::Vector3d& query) const
+    {
+        Eigen::Vector3d closest_neighbor = Eigen::Vector3d::Zero();
+        Eigen::Matrix3d closest_information = Eigen::Matrix3d::Zero();
+        double closest_distance = std::numeric_limits<double>::max();
+        Bonxai::VoxelGrid<covarianceInformation>::ConstAccessor accessor = voxelgrid_->createConstAccessor();
+        Bonxai::CoordT coord = voxelgrid_->posToCoord(query);
+        for(const auto& shift : voxel_shifts())
+        {
+            Bonxai::CoordT neighbor_coord = coord + shift;
+            const covarianceInformation* cov_info = accessor.value(neighbor_coord);
+            if(cov_info != nullptr)
+            {
+                Eigen::Vector3d mean;
+                Eigen::Matrix3d covariance;
+                cov_info->get_covariance_information(mean, covariance);
+                double distance = (mean - query).norm();
+                if(distance < closest_distance)
+                {
+                    closest_distance = distance;
+                    closest_neighbor = mean;
+                    cov_info->get_information_matrix(closest_information);
+                }
+            }
+        }
+        return std::make_tuple(closest_neighbor, closest_information, closest_distance);
     }
 
 } // namespace cio_lio
