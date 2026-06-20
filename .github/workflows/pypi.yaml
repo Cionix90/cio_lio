@@ -15,6 +15,9 @@ jobs:
         os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2022, macos-15]
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          submodules: recursive
       - name: Build test wheels (only PRs)
         if: github.event_name != 'release'
         uses: pypa/cibuildwheel@v3.4.0
