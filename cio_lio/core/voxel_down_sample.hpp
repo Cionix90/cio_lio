@@ -22,7 +22,7 @@
 // SOFTWARE.
 #pragma once
 
-#include <eigen3/Eigen/Core>
+#include <Eigen/Core>
 #include <cmath>
 #include <sophus/se3.hpp>
 #include <cstdint>
