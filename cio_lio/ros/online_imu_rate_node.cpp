@@ -46,7 +46,7 @@ public:
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr lidar_sub;
   core::Timer timer;
 
-  std::string odom_at_imu_rate_topic = "rko_lio/odom_at_imu_rate";
+  std::string odom_at_imu_rate_topic = "cio_lio/odom_at_imu_rate";
   bool tf_at_imu_rate = false;
 
   OnlineImuRateNode(const OnlineImuRateNode&) = delete;
@@ -55,7 +55,7 @@ public:
   OnlineImuRateNode& operator=(OnlineImuRateNode&&) = delete;
 
   explicit OnlineImuRateNode(const rclcpp::NodeOptions& options)
-      : BaseNode("rko_lio_online_imu_rate_node", options), timer("RKO LIO Online IMU-rate Node") {
+      : BaseNode("cio_lio_online_imu_rate_node", options), timer("cio LIO Online IMU-rate Node") {
     odom_at_imu_rate_topic = node->declare_parameter<std::string>("seq.odom_at_imu_rate_topic", odom_at_imu_rate_topic);
     tf_at_imu_rate = node->declare_parameter<bool>("seq.tf_at_imu_rate", tf_at_imu_rate);
 

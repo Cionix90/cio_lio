@@ -81,7 +81,7 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /rko_lio/local_map
+        Value: /cio_lio/local_map
       Use Fixed Frame: true
       Use rainbow: true
       Value: true
@@ -114,7 +114,7 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /rko_lio/frame
+        Value: /cio_lio/frame
       Use Fixed Frame: true
       Use rainbow: true
       Value: true
@@ -155,7 +155,7 @@ Visualization Manager:
         Filter size: 10
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /rko_lio/odom
+        Value: /cio_lio/odom
       Value: true
   Enabled: true
   Global Options:

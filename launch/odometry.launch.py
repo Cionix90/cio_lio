@@ -81,7 +81,7 @@ configurable_parameters = [
     },
     {
         "name": "odom_topic",
-        "default": "rko_lio/odom",
+        "default": "cio_lio/odom",
         "description": "Odometry topic name",
     },
     {
@@ -98,7 +98,7 @@ configurable_parameters = [
     },
     {
         "name": "map_topic",
-        "default": "rko_lio/local_map",
+        "default": "cio_lio/local_map",
         "description": "Local map topic. Published if publish_local_map is true",
     },
     {
@@ -111,7 +111,7 @@ configurable_parameters = [
         "name": "publish_lidar_acceleration",
         "default": "False",
         "type": "bool",
-        "description": "Publish the linear acceleration of the `base_frame` expressed in `base_frame` coordinates. Note that this acceleration can be quite noisy, as it is essentially a double time derivative of the pose update from the lidar scan registration (similar to the twist/velocity in the odometry topic). The topic name is rko_lio/lidar_acceleration.",
+        "description": "Publish the linear acceleration of the `base_frame` expressed in `base_frame` coordinates. Note that this acceleration can be quite noisy, as it is essentially a double time derivative of the pose update from the lidar scan registration (similar to the twist/velocity in the odometry topic). The topic name is cio_lio/lidar_acceleration.",
     },
     # lio parameters
     {
@@ -170,7 +170,7 @@ configurable_parameters = [
     },
     {
         "name": "deskewed_scan_topic",
-        "default": "rko_lio/frame",
+        "default": "cio_lio/frame",
         "description": "Deskewed scan topic. Published if publish_deskewed_scan is true",
     },
     {
@@ -232,7 +232,7 @@ configurable_parameters = [
     # seq-pipeline-specific parameters (online with odom_at_imu_rate:=true)
     {
         "name": "seq.odom_at_imu_rate_topic",
-        "default": "rko_lio/odom_at_imu_rate",
+        "default": "cio_lio/odom_at_imu_rate",
         "description": "[online seq only] Topic for IMU-rate odometry. Used when odom_at_imu_rate:=true.",
     },
     {
@@ -271,7 +271,7 @@ configurable_parameters = [
     },
     {
         "name": "run_name",
-        "default": "rko_lio_odometry_run",
+        "default": "cio_lio_odometry_run",
         "description": "Run name, used when saving results to <results_dir>. See `dump_results` which has to be true.",
     },
     {
@@ -461,7 +461,7 @@ def prepare_rviz_config(rviz_config_file: Path, parameters: dict) -> Path:
     if rviz_config_file != default_config:
         return rviz_config_file
 
-    rviz_config_file = Path(get_package_share_directory("rko_lio")) / rviz_config_file
+    rviz_config_file = Path(get_package_share_directory("cio_lio")) / rviz_config_file
 
     base_frame = parameters.get("base_frame", "")
     odom_frame = parameters.get("odom_frame", "")
@@ -537,7 +537,7 @@ def launch_setup(context, *args, **kwargs):
 
     nodes = [
         launch_ros.actions.Node(
-            package="rko_lio",
+            package="cio_lio",
             executable=node_executable,
             parameters=[final_params],
             output="screen",

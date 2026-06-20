@@ -1,6 +1,6 @@
-project = "RKO-LIO"
-html_title = "RKO-LIO: Lidar-inertial odometry without sensor-specific modeling"
-html_short_title = "RKO-LIO"
+project = "CIO-LIO"
+html_title = "CIO-LIO: Lidar-inertial odometry without sensor-specific modeling"
+html_short_title = "CIO-LIO"
 
 html_theme = "alabaster"
 rosdoc2_settings = {"override_theme": False}
@@ -23,12 +23,12 @@ html_theme_options = {
     # "github_banner": "true",
     "github_button": "true",
     "github_user": "PRBonn",
-    "github_repo": "rko_lio",
+    "github_repo": "cio_lio",
     "github_type": "star",
     "extra_nav_links": {
-        "ROS Index": "https://index.ros.org/p/rko_lio/",
-        "PyPI": "https://pypi.org/project/rko-lio/",
-        "GitHub": "https://github.com/PRBonn/rko_lio",
+        "ROS Index": "https://index.ros.org/p/cio_lio/",
+        "PyPI": "https://pypi.org/project/cio-lio/",
+        "GitHub": "https://github.com/PRBonn/cio_lio",
     },
     "show_relbar_bottom": "true",
 }
@@ -47,10 +47,10 @@ autodoc_mock_imports = [
     "rosbags",
     "open3d",
     "rerun",
-    "rko_lio_pybind",
-    "rko_lio.rko_lio_pybind",
-    "rko_lio.dataloaders.helipr_file_reader_pybind",
-    "rko_lio.dataloaders.utils",
+    "cio_lio_pybind",
+    "cio_lio.cio_lio_pybind",
+    "cio_lio.dataloaders.helipr_file_reader_pybind",
+    "cio_lio.dataloaders.utils",
 ]
 pkgs_to_mock = [
     "numpy",
@@ -62,11 +62,11 @@ pkgs_to_mock = [
     "rosbags",
     "open3d",
     "rerun",
-    "rko_lio_pybind",
-    ".rko_lio_pybind",
-    "rko_lio.rko_lio_pybind",
-    "rko_lio.dataloaders.helipr_file_reader_pybind",
-    "rko_lio.dataloaders.utils",
+    "cio_lio_pybind",
+    ".cio_lio_pybind",
+    "cio_lio.cio_lio_pybind",
+    "cio_lio.dataloaders.helipr_file_reader_pybind",
+    "cio_lio.dataloaders.utils",
 ]
 
 extensions = ["sphinx.ext.napoleon"]
