@@ -522,6 +522,7 @@ def launch_setup(context, *args, **kwargs):
     print("=" * 40 + "\n")
 
     rviz_enabled = LaunchConfiguration("rviz").perform(context).lower() == "true"
+    print(f"RViz enabled: {rviz_enabled}")
     if rviz_enabled:
         rviz_config_file = prepare_rviz_config(
             Path(LaunchConfiguration("rviz_config_file").perform(context)),

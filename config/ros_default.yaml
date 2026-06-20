@@ -3,13 +3,13 @@
 # to use this config with the launch file, you will still have to pass it with
 # `config_file:=<full_or_relative_path_to>/ros_default.yaml`
 # #############################################################################
-# base_frame: base
-# imu_topic: /imu
-# imu_frame: <leave empty if tf is well defined>
-# lidar_topic: /lidar
-# lidar_frame: <leave empty if tf is well defined>
-# extrinsic_lidar2base_quat_xyzw_xyz: [qxyzw_xyz as a list, unnecessary if tf is well defined]
-# extrinsic_imu2base_quat_xyzw_xyz: [qxyzw_xyz as a list, unnecessary if tf is well defined]
+base_frame: imu_link
+imu_topic: /imu/data
+imu_frame: imu_link
+lidar_topic: /hesai/pandar
+lidar_frame: imu_link
+extrinsic_lidar2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+extrinsic_imu2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
 odom_topic: /cio_lio/odom
 odom_frame: odom
 invert_odom_tf: false
@@ -22,7 +22,7 @@ odom_at_imu_rate: false
 # seq.tf_at_imu_rate: false
 
 # lio config
-deskew: true
+deskew: false
 voxel_size: 1.0
 max_points_per_voxel: 20
 max_range: 100.0
@@ -34,6 +34,8 @@ initialization_phase: false
 double_downsample: true
 max_expected_jerk: 3.0
 min_beta: 200.0
+rviz: true
+rviz_config_file: config/default.rviz
 # Lidar per-point timestamp processing - set when the heuristic fails.
 # lidar_timestamps.multiplier_to_seconds: 0.0   # 0.0 = autodetect; e.g. 1e-6 for microseconds
 # lidar_timestamps.force_absolute: false
