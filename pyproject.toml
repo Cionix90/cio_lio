@@ -75,7 +75,7 @@ environment = { GIT_LFS_SKIP_SMUDGE = "1" }
 archs = ["auto64"]
 skip = ["*-musllinux*", "cp38-*", "cp39-*"]
 manylinux-x86_64-image = "manylinux_2_28"
-before_build = "python -m pip install --upgrade pip cmake ninja"
+before-build = "python -m pip install --upgrade pip cmake ninja"
 
 [tool.pytest]
 minversion = "9.0"

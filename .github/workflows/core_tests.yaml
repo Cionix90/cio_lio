@@ -10,7 +10,7 @@ jobs:
     outputs:
       continue_run: ${{ steps.check.outputs.continue_run }}
     env:
-      IGNORED_FOLDERS: "rko_lio/ros|rko_lio/python|tests/python|docs|launch|config"
+      IGNORED_FOLDERS: "cio_lio/ros|cio_lio/python|tests/python|docs|launch|config"
       IGNORED_FILES: "colcon.pkg|package.xml|rosdoc2.yaml|CHANGELOG.rst|LICENSE|README.md|pyproject.toml"
     steps:
       - uses: actions/checkout@v6
@@ -54,9 +54,9 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-            -DRKO_LIO_FETCH_CONTENT_DEPS=ON \
-            -DRKO_LIO_BUILD_ROS=OFF \
-            -DRKO_LIO_BUILD_TESTS=ON
+            -DCIO_LIO_FETCH_CONTENT_DEPS=ON \
+            -DCIO_LIO_BUILD_ROS=OFF \
+            -DCIO_LIO_BUILD_TESTS=ON
       - name: Build
         shell: bash
         run: cmake --build build/core
