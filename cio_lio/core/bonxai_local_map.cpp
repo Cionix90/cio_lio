@@ -2,6 +2,7 @@
 #include "bonxai/bonxai.hpp"
 #include "bonxai/grid_coord.hpp"
 #include <Eigen/src/Core/Matrix.h>
+#include <algorithm>
 
 namespace {
 
@@ -45,16 +46,9 @@ namespace cio_lio::core
         const Eigen::Vector3d delta = point - mean;
         mean += delta / static_cast<double>(accumulated_points);
         const Eigen::Vector3d delta2 = point - mean;
-        const double n = static_cast<double>(accumulated_points);
+        const auto n = static_cast<double>(accumulated_points);
         covariance_sum = delta * delta2.transpose();
-        if(accumulated_points > 1)
-        {
-            covariance = covariance_sum / (n - 1);
-        }
-        else 
-        {
-            covariance = Eigen::Matrix3d::Identity();
-        }
+        
         if(points.size() < points.capacity())
         {
             points.push_back(point);
@@ -63,17 +57,19 @@ namespace cio_lio::core
     }
     void covarianceInformation::update_inforamtion_matrix()
     {
-        constexpr int kMinPointsForCovariance = 5;
+        constexpr int kMinPointsForCovariance = 5;       
         if (accumulated_points < kMinPointsForCovariance) 
         {
+            covariance = Eigen::Matrix3d::Identity()*0.01;
             information_matrix = Eigen::Matrix3d::Identity();
             return;
         }
+        covariance = covariance_sum / (static_cast<double>(accumulated_points) - 1);
         Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(covariance);
-        const Eigen::Vector3d eigenvalues = solver.eigenvalues();
+        const Eigen::Vector3d& eigenvalues = solver.eigenvalues();
         constexpr double kEigenvalueFloor = 1e-3;
         const Eigen::Vector3d clamped_eigenvalues = eigenvalues.cwiseMax(kEigenvalueFloor);
-        const Eigen::Matrix3d eigenvectors = solver.eigenvectors();
+        const Eigen::Matrix3d& eigenvectors = solver.eigenvectors();
         information_matrix = eigenvectors * clamped_eigenvalues.cwiseInverse().asDiagonal() * eigenvectors.transpose();
        // information_matrix = Eigen::Matrix3d::Identity(); // --- IGNORE ---
     }
@@ -125,7 +121,13 @@ namespace cio_lio::core
            {
               cov_info->add_point(point);
            }
+           cells_to_update_.push_back(coord);
         }
+        std::for_each(cells_to_update_.begin(),cells_to_update_.end(),[&accessor](const Bonxai::CoordT& coord)
+        {
+            covarianceInformation* cov_info = accessor.value(coord);
+            cov_info->update_inforamtion_matrix();
+        });
     }
 
     void BonxaiLocalMap::update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose)

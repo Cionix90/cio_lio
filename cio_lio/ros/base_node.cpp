@@ -114,7 +114,7 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
       static_cast<size_t>(node->declare_parameter<int>("max_iterations", static_cast<int>(lio_config.max_iterations)));
   lio_config.voxel_size = node->declare_parameter<double>("voxel_size", lio_config.voxel_size);
   lio_config.max_points_per_voxel =
-      static_cast<int>(node->declare_parameter<int>("max_points_per_voxel", lio_config.max_points_per_voxel));
+      static_cast<int>(node->declare_parameter<int>("max_points_per_voxel", static_cast<int>(lio_config.max_points_per_voxel)));
   lio_config.max_range = node->declare_parameter<double>("max_range", lio_config.max_range);
   lio_config.min_range = node->declare_parameter<double>("min_range", lio_config.min_range);
   lio_config.convergence_criterion =
@@ -321,9 +321,12 @@ void BaseNode::publish_map_loop() {
     // publish covariance ellipsoids as visualization markers
     visualization_msgs::msg::MarkerArray marker_array;
     marker_array.markers.reserve(covs_info.size());
+    int id = 0;
     for(auto &cov_info : covs_info) {
       visualization_msgs::msg::Marker marker;
       marker.header = map_header;
+      marker.id = id;
+      id++;
       marker.type = visualization_msgs::msg::Marker::SPHERE;
       marker.action = visualization_msgs::msg::Marker::ADD;
       marker.pose.position.x = cov_info.first.x();

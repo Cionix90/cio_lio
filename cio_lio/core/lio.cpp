@@ -432,8 +432,10 @@ namespace cio_lio::core {
                                     " seconds delta to previous scan.");
     }
 
-    const auto [avg_body_accel, avg_ang_vel] = motion_priors_from_imu(current_lidar_time);
-
+    //const auto [avg_body_accel, avg_ang_vel] = motion_priors_from_imu(current_lidar_time);
+    const std::pair<Eigen::Vector3d, Eigen::Vector3d> motion_priors = motion_priors_from_imu(current_lidar_time);
+    const Eigen::Vector3d& avg_body_accel = motion_priors.first;
+    const Eigen::Vector3d& avg_ang_vel = motion_priors.second;
     // compute relative motion using controls
     auto relative_pose_at_time = [&](const Nsec time) -> Sophus::SE3d {
         const double dt = to_seconds(time - lidar_state.time);

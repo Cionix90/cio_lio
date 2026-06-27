@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bonxai/grid_coord.hpp"
 #include <bonxai/bonxai.hpp>
 #include <Eigen/Core>
 #include <Eigen/Eigenvalues>
@@ -8,6 +9,8 @@
 #include <vector>
 #include <utility>
 #include <memory>
+#include <list>
+
 namespace cio_lio::core
 {   
     using Voxel = Eigen::Vector3i;
@@ -51,8 +54,10 @@ namespace cio_lio::core
             void release_unused_memory();
         private:
             void add_points( const std::vector<Eigen::Vector3d>& points);
+            void update_cells();
             double clipping_distance_;
             unsigned int max_points_per_voxel_;
             std::unique_ptr<Bonxai::VoxelGrid<covarianceInformation>> voxelgrid_;
+            std::list<Bonxai::CoordT> cells_to_update_;
     };
 }
