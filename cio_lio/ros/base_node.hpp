@@ -36,6 +36,7 @@
 #include <thread>
 #include <tuple>
 // ros
+#include "cio_lio_msgs/msg/map.hpp"
 #include "geometry_msgs/msg/accel_stamped.hpp"
 #include "visualization_msgs/msg/marker_array.hpp"
 #include <geometry_msgs/msg/accel_with_covariance_stamped.hpp>
@@ -47,7 +48,7 @@
 #include <tf2_ros/buffer.h>
 #include <tf2_ros/transform_broadcaster.h>
 #include <tf2_ros/transform_listener.h>
-#include <visualization_msgs/msg/marker_array.hpp>
+#include <cio_lio_msgs/msg/map.hpp>
 #include <Eigen/Eigenvalues>
 namespace cio_lio::ros {
 // Shared helper used by both the threaded and sequential nodes.
@@ -90,7 +91,7 @@ public:
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr frame_publisher;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr map_publisher;
   rclcpp::Publisher<geometry_msgs::msg::AccelStamped>::SharedPtr lidar_accel_publisher;
-  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr viz_pub;
+  rclcpp::Publisher<cio_lio_msgs::msg::Map>::SharedPtr viz_pub;
 
   // map publish thread
   std::jthread map_publish_thead;

@@ -46,6 +46,7 @@ target_link_libraries(
          ${sensor_msgs_TARGETS}
          ${std_msgs_TARGETS}
          ${visualization_msgs_TARGETS}
+         ${cio_lio_msgs_TARGETS}
          rclcpp::rclcpp
          sensor_msgs::sensor_msgs_library
          tf2::tf2
@@ -54,28 +55,29 @@ target_link_libraries(
          # ros deps end
          cio_lio::core
          Sophus::Sophus
-         Eigen3::Eigen)
+         Eigen3::Eigen
+         )
 
 set_target_properties(cio_lio.ros PROPERTIES POSITION_INDEPENDENT_CODE ON
                                               EXPORT_NAME ros)
 
 # executable: offline_node
-add_executable(offline_node offline_node.cpp)
-target_link_libraries(offline_node PRIVATE cio_lio::ros)
-set_target_properties(offline_node PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_executable(cio_lio_offline_node offline_node.cpp)
+target_link_libraries(cio_lio_offline_node PRIVATE cio_lio::ros)
+set_target_properties(cio_lio_offline_node PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # component: online_node_component
-add_library(online_node_component SHARED online_node.cpp)
+add_library(cio_lio_online_node_component SHARED online_node.cpp)
 target_link_libraries(
-  online_node_component
+  cio_lio_online_node_component
   PRIVATE cio_lio::ros
           # ros deps
           rclcpp_components::component rclcpp_components::component_manager)
 
 # component: online_imu_rate_node_component
-add_library(online_imu_rate_node_component SHARED online_imu_rate_node.cpp)
+add_library(cio_lio_online_imu_rate_node_component SHARED online_imu_rate_node.cpp)
 target_link_libraries(
-  online_imu_rate_node_component
+  cio_lio_online_imu_rate_node_component
   PRIVATE cio_lio::ros
           # ros deps
           rclcpp_components::component rclcpp_components::component_manager)

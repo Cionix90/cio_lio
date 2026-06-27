@@ -23,8 +23,11 @@
  */
 
 #include "base_node.hpp"
+#include "cio_lio/core/bonxai_local_map.hpp"
 #include "cio_lio/core/process_timestamps.hpp"
 #include "cio_lio/ros/utils/utils.hpp"
+#include <cio_lio_msgs/msg/voxel_covariance.hpp>
+#include "cio_lio_msgs/msg/map.hpp"
 // other
 #include <fstream>
 #include <iostream>
@@ -103,7 +106,7 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
     publish_map_after = std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::duration<double>(publish_map_after_seconds));
     map_publisher = node->create_publisher<sensor_msgs::msg::PointCloud2>(map_topic, publisher_qos);
-    viz_pub = node->create_publisher<visualization_msgs::msg::MarkerArray>("cio_lio/markers", publisher_qos);
+    viz_pub = node->create_publisher<cio_lio_msgs::msg::Map>("cio_lio/markers", publisher_qos);
     map_publish_thead = std::jthread([this]() { publish_map_loop(); });
   }
 
@@ -310,7 +313,7 @@ void BaseNode::publish_map_loop() {
     }
     
     core::Vector3dVector map_points; 
-    std::vector<std::pair<Eigen::Vector3d, Eigen::Matrix3d>> covs_info;
+    std::vector<core::covarianceVisualProperty> covs_info;
     lio->map.pointcloud(map_points);
     lio->map.covariance_information(covs_info);
     lock.unlock(); // we don't access the local map anymore
@@ -319,37 +322,21 @@ void BaseNode::publish_map_loop() {
     map_header.frame_id = odom_frame;
     map_publisher->publish(utils::eigen_to_point_cloud2(map_points, map_header));
     // publish covariance ellipsoids as visualization markers
-    visualization_msgs::msg::MarkerArray marker_array;
-    marker_array.markers.reserve(covs_info.size());
-    int id = 0;
-    for(auto &cov_info : covs_info) {
-      visualization_msgs::msg::Marker marker;
-      marker.header = map_header;
-      marker.id = id;
-      id++;
-      marker.type = visualization_msgs::msg::Marker::SPHERE;
-      marker.action = visualization_msgs::msg::Marker::ADD;
-      marker.pose.position.x = cov_info.first.x();
-      marker.pose.position.y = cov_info.first.y();
-      marker.pose.position.z = cov_info.first.z();
-      Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eigensolver(cov_info.second);
-      Eigen::Vector3d eigenvalues = eigensolver.eigenvalues();
-      const Eigen::Matrix3d& eigenvectors = eigensolver.eigenvectors(); 
-      Eigen::Quaterniond q(eigenvectors);
-      marker.pose.orientation.x = q.x();
-      marker.pose.orientation.y = q.y();
-      marker.pose.orientation.z = q.z();
-      marker.pose.orientation.w = q.w();
-      marker.scale.x = 2 * std::sqrt(eigenvalues(0));
-      marker.scale.y = 2 * std::sqrt(eigenvalues(1));
-      marker.scale.z = 2 * std::sqrt(eigenvalues(2));
-      marker.color.a = 0.5; // semi-transparent
-      marker.color.r = 1.0;
-      marker.color.g = 0.0;
-      marker.color.b = 0.0;
-      marker_array.markers.push_back(marker);
+    cio_lio_msgs::msg::Map rviz_msg;
+    cio_lio_msgs::msg::VoxelCovariance voxel_cov;
+    rviz_msg.set__header(map_header);
+    rviz_msg.voxels.reserve(covs_info.size());
+
+    for(auto &cov : covs_info) {
+      voxel_cov.position.set__x( cov.mean[0]);
+      voxel_cov.position.set__y(cov.mean[1]);
+      voxel_cov.position.set__z(cov.mean[2]);
+      Eigen::Map<Eigen::Matrix<double, 3, 3, Eigen::RowMajor>>(voxel_cov.covariance.data()) = cov.covariance;
+      voxel_cov.set__point_num(cov.point_num);
+      rviz_msg.voxels.push_back(voxel_cov);
     }
-    viz_pub->publish(marker_array);
+    
+    viz_pub->publish(rviz_msg);
   }
 }
 

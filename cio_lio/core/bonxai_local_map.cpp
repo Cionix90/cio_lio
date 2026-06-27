@@ -3,6 +3,7 @@
 #include "bonxai/grid_coord.hpp"
 #include <Eigen/src/Core/Matrix.h>
 #include <algorithm>
+#include <limits>
 
 namespace {
 
@@ -27,14 +28,16 @@ namespace cio_lio::core
     mean(Eigen::Vector3d::Zero()),
     covariance_sum(Eigen::Matrix3d::Zero()),
     covariance(Eigen::Matrix3d::Identity()),
-    information_matrix(Eigen::Matrix3d::Identity())
+    information_matrix(Eigen::Matrix3d::Identity()),
+    dirty_(true)
     {};
     covarianceInformation::covarianceInformation(const Eigen::Vector3d& init_point, const unsigned int max_points_per_voxel):
     accumulated_points(1),
     mean(init_point),
     covariance_sum(Eigen::Matrix3d::Zero()),
     covariance(Eigen::Matrix3d::Identity()),
-    information_matrix(Eigen::Matrix3d::Identity())
+    information_matrix(Eigen::Matrix3d::Identity()),
+    dirty_(true)
     {
         this->points.reserve(max_points_per_voxel);
         this->points.push_back(init_point);
@@ -46,41 +49,42 @@ namespace cio_lio::core
         const Eigen::Vector3d delta = point - mean;
         mean += delta / static_cast<double>(accumulated_points);
         const Eigen::Vector3d delta2 = point - mean;
-        const auto n = static_cast<double>(accumulated_points);
-        covariance_sum = delta * delta2.transpose();
-        
+        covariance_sum += delta * delta2.transpose();
+
         if(points.size() < points.capacity())
         {
             points.push_back(point);
         }
-        update_inforamtion_matrix();
+        dirty_ = true;
     }
-    void covarianceInformation::update_inforamtion_matrix()
+    void covarianceInformation::update_information_matrix()
     {
-        constexpr int kMinPointsForCovariance = 5;       
-        if (accumulated_points < kMinPointsForCovariance) 
-        {
-            covariance = Eigen::Matrix3d::Identity()*0.01;
-            information_matrix = Eigen::Matrix3d::Identity();
+        if (!dirty_) {
             return;
         }
+
+        if (accumulated_points < kMinPointsForCovariance)
+        {
+            covariance = Eigen::Matrix3d::Identity() * 0.01;
+            information_matrix = Eigen::Matrix3d::Identity();
+            dirty_ = false;
+            return;
+        }
+
         covariance = covariance_sum / (static_cast<double>(accumulated_points) - 1);
-        Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(covariance);
-        const Eigen::Vector3d& eigenvalues = solver.eigenvalues();
-        constexpr double kEigenvalueFloor = 1e-3;
-        const Eigen::Vector3d clamped_eigenvalues = eigenvalues.cwiseMax(kEigenvalueFloor);
-        const Eigen::Matrix3d& eigenvectors = solver.eigenvectors();
-        information_matrix = eigenvectors * clamped_eigenvalues.cwiseInverse().asDiagonal() * eigenvectors.transpose();
-       // information_matrix = Eigen::Matrix3d::Identity(); // --- IGNORE ---
+        covariance = covariance.cwiseMax(Eigen::Matrix3d::Identity() * 1e-3);
+        information_matrix = covariance.inverse();
+        dirty_ = false;
     }
     void covarianceInformation::get_point_list(std::vector<Eigen::Vector3d>& points) const
     {
         points = this->points;
     }
-    void covarianceInformation::get_covariance_information(Eigen::Vector3d& mean, Eigen::Matrix3d& covariance) const
+    void covarianceInformation::get_covariance_information(Eigen::Vector3d& mean, Eigen::Matrix3d& covariance, int& num_point) const
     {
         mean = this->mean;
         covariance = this->covariance;
+        num_point = this->accumulated_points;
     }
     void covarianceInformation::get_information_matrix(Eigen::Matrix3d& matrix_information) const
     {
@@ -109,6 +113,7 @@ namespace cio_lio::core
         Bonxai::VoxelGrid<covarianceInformation>::Accessor accessor = voxelgrid_->createAccessor();
         Bonxai::CoordT coord = Bonxai::CoordT();
         covarianceInformation* cov_info = nullptr;
+        int point_counter = 0;
         for(const auto& point : points)
         {
            coord = voxelgrid_->posToCoord(point);
@@ -122,12 +127,28 @@ namespace cio_lio::core
               cov_info->add_point(point);
            }
            cells_to_update_.push_back(coord);
+           ++point_counter;
+
+           if (point_counter % kUpdateEveryNPoints == 0) {
+               for (const auto& update_coord : cells_to_update_) {
+                   covarianceInformation* update_info = accessor.value(update_coord);
+                   if (update_info != nullptr) {
+                       update_info->update_information_matrix();
+                   }
+               }
+               cells_to_update_.clear();
+           }
         }
-        std::for_each(cells_to_update_.begin(),cells_to_update_.end(),[&accessor](const Bonxai::CoordT& coord)
-        {
-            covarianceInformation* cov_info = accessor.value(coord);
-            cov_info->update_inforamtion_matrix();
-        });
+
+        if (!cells_to_update_.empty()) {
+            for (const auto& update_coord : cells_to_update_) {
+                covarianceInformation* update_info = accessor.value(update_coord);
+                if (update_info != nullptr) {
+                    update_info->update_information_matrix();
+                }
+            }
+            cells_to_update_.clear();
+        }
     }
 
     void BonxaiLocalMap::update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose)
@@ -158,7 +179,7 @@ namespace cio_lio::core
         points.shrink_to_fit();
     }
 
-    void BonxaiLocalMap::covariance_information(std::vector<std::pair<Eigen::Vector3d, Eigen::Matrix3d>>& covs_info) const
+    void BonxaiLocalMap::covariance_information(std::vector<covarianceVisualProperty>& covs_info) const
     {
         covs_info.clear();
         covs_info.reserve(voxelgrid_->activeCellsCount());
@@ -166,8 +187,10 @@ namespace cio_lio::core
         {
             Eigen::Vector3d mean;
             Eigen::Matrix3d covariance;
-            cov_info.get_covariance_information(mean, covariance);
-            covs_info.emplace_back(mean, covariance);
+            int num_point = 0;
+            covarianceVisualProperty cov_vp;
+            cov_info.get_covariance_information(mean, covariance,num_point);
+            covs_info.push_back({.mean=mean, .covariance=covariance, .point_num=num_point});
         });
     }
 
@@ -183,7 +206,8 @@ namespace cio_lio::core
         {
             Eigen::Vector3d mean;
             Eigen::Matrix3d covariance;
-            cov_info.get_covariance_information(mean, covariance);
+            int point_num = 0;
+            cov_info.get_covariance_information(mean, covariance, point_num);
             if((mean - origin).norm() > clipping_distance_)
             {
                 accessor.setCellOff(coord);
@@ -206,7 +230,8 @@ namespace cio_lio::core
             {
                 Eigen::Vector3d mean;
                 Eigen::Matrix3d covariance;
-                cov_info->get_covariance_information(mean, covariance);
+                int point_num = 0;
+                cov_info->get_covariance_information(mean, covariance, point_num);
                 double distance = (mean - query).norm();
                 if(distance < closest_distance)
                 {

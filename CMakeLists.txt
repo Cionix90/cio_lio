@@ -68,14 +68,14 @@ else()
 
   # ament macros cannot be in a CMake subdirectory, even rclcpp
   rclcpp_components_register_node(
-    online_node_component
+    cio_lio_online_node_component
     PLUGIN
     "cio_lio::ros::OnlineNode"
     EXECUTABLE
     online_node)
 
   rclcpp_components_register_node(
-    online_imu_rate_node_component
+    cio_lio_online_imu_rate_node_component
     PLUGIN
     "cio_lio::ros::OnlineImuRateNode"
     EXECUTABLE
@@ -101,10 +101,11 @@ else()
       geometry_msgs
       rosbag2_cpp
       rosbag2_storage
-      visualization_msgs)
+      visualization_msgs
+      cio_lio_msgs)
   endif()
 
-  install(TARGETS online_node_component online_imu_rate_node_component offline_node
+  install(TARGETS cio_lio_online_node_component cio_lio_online_imu_rate_node_component cio_lio_offline_node
           LIBRARY DESTINATION lib
           RUNTIME DESTINATION lib/${PROJECT_NAME})
 
