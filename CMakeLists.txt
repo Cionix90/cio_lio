@@ -61,6 +61,7 @@ else()
   find_package(rosbag2_storage REQUIRED CONFIG)
   find_package(rclcpp_components REQUIRED CONFIG)
   find_package(visualization_msgs REQUIRED CONFIG)
+  find_package(cio_lio_msgs REQUIRED CONFIG)
  
 
   add_subdirectory(cio_lio/ros)
