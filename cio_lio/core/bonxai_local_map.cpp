@@ -72,7 +72,9 @@ namespace cio_lio::core
         }
 
         covariance = covariance_sum / (static_cast<double>(accumulated_points) - 1);
-        covariance = covariance.cwiseMax(Eigen::Matrix3d::Identity() * 1e-3);
+        for (int i = 0; i < 3; ++i) {
+            covariance(i, i) = std::max(covariance(i, i), 1e-3);
+        }
         information_matrix = covariance.inverse();
         dirty_ = false;
     }

@@ -425,7 +425,7 @@ namespace cio_lio::core {
         return bootstrap_first_scan(scan, current_lidar_time);
     }
 
-    if (std::chrono::abs(current_lidar_time - lidar_state.time) > std::chrono::seconds(1)) {
+    if (std::chrono::abs(current_lidar_time - lidar_state.time) > std::chrono::seconds(3)) {
         const double diff_seconds = to_seconds(current_lidar_time - lidar_state.time);
         // TODO: std::expected with tl::expected (because ros humble)
         throw std::invalid_argument("Received LiDAR scan with " + std::to_string(diff_seconds) +
