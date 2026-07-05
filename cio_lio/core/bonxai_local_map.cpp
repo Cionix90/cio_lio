@@ -4,6 +4,7 @@
 #include <Eigen/src/Core/Matrix.h>
 #include <algorithm>
 #include <limits>
+#include "cio_lio/core/covariance_informed_cell.hpp"
 
 namespace {
 
@@ -29,15 +30,14 @@ namespace cio_lio::core
     covariance_sum(Eigen::Matrix3d::Zero()),
     covariance(Eigen::Matrix3d::Identity()),
     information_matrix(Eigen::Matrix3d::Identity()),
-    dirty_(true)
+    dirty_(false)
     {};
     covarianceInformation::covarianceInformation(const Eigen::Vector3d& init_point, const unsigned int max_points_per_voxel):
     accumulated_points(1),
     mean(init_point),
     covariance_sum(Eigen::Matrix3d::Zero()),
     covariance(Eigen::Matrix3d::Identity()),
-    information_matrix(Eigen::Matrix3d::Identity()),
-    dirty_(true)
+    information_matrix(Eigen::Matrix3d::Identity())
     {
         this->points.reserve(max_points_per_voxel);
         this->points.push_back(init_point);
@@ -92,29 +92,29 @@ namespace cio_lio::core
     {
         matrix_information = this->information_matrix;
     }
-
-    BonxaiLocalMap::BonxaiLocalMap(const localMapConfiguration& config):
+    template <VoxelCellType CellType>
+    BonxaiLocalMap<CellType>::BonxaiLocalMap(const localMapConfiguration& config):
     clipping_distance_(config.clipping_distance),
-    max_points_per_voxel_(config.max_points_per_voxel)
-    {
-        voxelgrid_ = std::make_unique<Bonxai::VoxelGrid<covarianceInformation>>(config.voxel_size);
-    }
-
-    void BonxaiLocalMap::clear()
+    voxelgrid_(std::make_unique<Bonxai::VoxelGrid<CellType>>(config.voxel_size))
+    {}
+    template <VoxelCellType CellType>
+    void BonxaiLocalMap<CellType>::clear()
     {
         voxelgrid_->clear(Bonxai::ClearOption::CLEAR_MEMORY);
     }
 
-    bool BonxaiLocalMap::empty() const
+    template <VoxelCellType CellType>
+    bool BonxaiLocalMap<CellType>::empty() const
     {
         return voxelgrid_->activeCellsCount() == 0;
     }
 
-    void BonxaiLocalMap::add_points(const std::vector<Eigen::Vector3d>& points)
+    template <VoxelCellType CellType>
+    void BonxaiLocalMap<CellType>::add_points(const std::vector<Eigen::Vector3d>& points)
     {
-        Bonxai::VoxelGrid<covarianceInformation>::Accessor accessor = voxelgrid_->createAccessor();
+        typename Bonxai::VoxelGrid<CellType>::Accessor accessor = voxelgrid_->createAccessor();
         Bonxai::CoordT coord = Bonxai::CoordT();
-        covarianceInformation* cov_info = nullptr;
+        CellType* cov_info = nullptr;
         int point_counter = 0;
         for(const auto& point : points)
         {
@@ -122,7 +122,7 @@ namespace cio_lio::core
            cov_info = accessor.value(coord);
            if(cov_info == nullptr)
            {
-              accessor.setValue(coord, covarianceInformation(point, max_points_per_voxel_));
+              accessor.setValue(coord, CellType(point));
            }
            else
            {
@@ -133,9 +133,9 @@ namespace cio_lio::core
 
            if (point_counter % kUpdateEveryNPoints == 0) {
                for (const auto& update_coord : cells_to_update_) {
-                   covarianceInformation* update_info = accessor.value(update_coord);
+                   CellType* update_info = accessor.value(update_coord);
                    if (update_info != nullptr) {
-                       update_info->update_information_matrix();
+                       update_info->update_information();
                    }
                }
                cells_to_update_.clear();
@@ -144,16 +144,16 @@ namespace cio_lio::core
 
         if (!cells_to_update_.empty()) {
             for (const auto& update_coord : cells_to_update_) {
-                covarianceInformation* update_info = accessor.value(update_coord);
+                CellType* update_info = accessor.value(update_coord);
                 if (update_info != nullptr) {
-                    update_info->update_information_matrix();
+                    update_info->update_information();
                 }
             }
             cells_to_update_.clear();
         }
     }
-
-    void BonxaiLocalMap::update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose)
+    template <VoxelCellType CellType>
+    void BonxaiLocalMap<CellType>::update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose)
     {
         std::vector<Eigen::Vector3d> transformed_points;
         transformed_points.reserve(points.size());
@@ -164,15 +164,16 @@ namespace cio_lio::core
         add_points(transformed_points);
     }
 
-    void BonxaiLocalMap::pointcloud(std::vector<Eigen::Vector3d>& points) const
+    template <VoxelCellType CellType>
+    void BonxaiLocalMap<CellType>::pointcloud(std::vector<Eigen::Vector3d>& points) const
     {
         points.clear();
-        points.reserve(voxelgrid_->activeCellsCount() * max_points_per_voxel_);
-        Bonxai::VoxelGrid<covarianceInformation>::ConstAccessor accessor = voxelgrid_->createConstAccessor();
-        voxelgrid_->forEachCell([&points,&accessor](const covarianceInformation& cov_info, const Bonxai::CoordT& )
+        points.reserve(voxelgrid_->activeCellsCount() * CellType::maxPointsPerVoxel);
+        typename Bonxai::VoxelGrid<CellType>::ConstAccessor accessor = voxelgrid_->createConstAccessor();
+        voxelgrid_->forEachCell([&points,&accessor](const CellType& cov_info, const Bonxai::CoordT& )
         {
-            std::vector<Eigen::Vector3d> cell_points;
-            cov_info.get_point_list(cell_points);
+            PointList cell_points;
+            cov_info.get_points(cell_points);
             for(const Eigen::Vector3d& point : cell_points)
             {
                 points.push_back(point);
@@ -181,69 +182,82 @@ namespace cio_lio::core
         points.shrink_to_fit();
     }
 
-    void BonxaiLocalMap::covariance_information(std::vector<covarianceVisualProperty>& covs_info) const
+    template <VoxelCellType CellType>
+    void BonxaiLocalMap<CellType>::covariance_information(std::vector<visualizeInformation>& covs_info) const
     {
         covs_info.clear();
         covs_info.reserve(voxelgrid_->activeCellsCount());
-        voxelgrid_->forEachCell([&covs_info](const covarianceInformation& cov_info, const Bonxai::CoordT& )
+        voxelgrid_->forEachCell([&covs_info](const CellType& cov_info, const Bonxai::CoordT& )
         {
             Eigen::Vector3d mean;
             Eigen::Matrix3d covariance;
             int num_point = 0;
+            visualizeInformation visual_info;
             covarianceVisualProperty cov_vp;
-            cov_info.get_covariance_information(mean, covariance,num_point);
-            covs_info.push_back({.mean=mean, .covariance=covariance, .point_num=num_point});
+            cov_info.get_information(visual_info);
+            covs_info.push_back(visual_info);
         });
     }
 
-    void BonxaiLocalMap::release_unused_memory()
+    template <VoxelCellType CellType>
+    void BonxaiLocalMap<CellType>::release_unused_memory()
     {
         voxelgrid_->releaseUnusedMemory();
     }
 
-    void BonxaiLocalMap::remove_points_far_from_location(const Eigen::Vector3d& origin)
+    template <VoxelCellType CellType>
+    void BonxaiLocalMap<CellType>::remove_points_far_from_location(const Eigen::Vector3d& origin)
     {
-        Bonxai::VoxelGrid<covarianceInformation>::Accessor accessor = voxelgrid_->createAccessor();
-        voxelgrid_->forEachCell([&accessor, &origin, this](const covarianceInformation& cov_info, const Bonxai::CoordT& coord)
+        typename Bonxai::VoxelGrid<CellType>::Accessor accessor = voxelgrid_->createAccessor();
+        voxelgrid_->forEachCell([&accessor, &origin, this](const CellType& cov_info, const Bonxai::CoordT& coord)
         {
             Eigen::Vector3d mean;
             Eigen::Matrix3d covariance;
             int point_num = 0;
-            cov_info.get_covariance_information(mean, covariance, point_num);
-            if((mean - origin).norm() > clipping_distance_)
+            visualizeInformation visual_info;
+            cov_info.get_information(visual_info);
+            if((std::get<0>(visual_info) - origin).norm() > clipping_distance_)
             {
                 accessor.setCellOff(coord);
             }
         });
     }
-
-    std::tuple<Eigen::Vector3d, Eigen::Matrix3d, double> BonxaiLocalMap::get_closest_neighbor(const Eigen::Vector3d& query) const
+    template <VoxelCellType CellType>
+    bool BonxaiLocalMap<CellType>::get_closest_neighbor(const Eigen::Vector3d& query, LinearSystem& ls,double& closest_distance) const
     {
+        bool found = false;
         Eigen::Vector3d closest_neighbor = Eigen::Vector3d::Zero();
         Eigen::Matrix3d closest_information = Eigen::Matrix3d::Zero();
-        double closest_distance = std::numeric_limits<double>::max();
-        Bonxai::VoxelGrid<covarianceInformation>::ConstAccessor accessor = voxelgrid_->createConstAccessor();
+        closest_distance = std::numeric_limits<double>::max();
+        typename Bonxai::VoxelGrid<CellType>::ConstAccessor accessor = voxelgrid_->createConstAccessor();
         Bonxai::CoordT coord = voxelgrid_->posToCoord(query);
+        Bonxai::CoordT closest_coord = coord;
         for(const auto& shift : voxel_shifts())
         {
             Bonxai::CoordT neighbor_coord = coord + shift;
-            const covarianceInformation* cov_info = accessor.value(neighbor_coord);
-            if(cov_info != nullptr)
+            
+            const CellType* cell = accessor.value(neighbor_coord);
+            if(cell != nullptr)
             {
-                Eigen::Vector3d mean;
-                Eigen::Matrix3d covariance;
-                int point_num = 0;
-                cov_info->get_covariance_information(mean, covariance, point_num);
-                double distance = (mean - query).norm();
+                double distance = cell->get_distance(query);
                 if(distance < closest_distance)
                 {
                     closest_distance = distance;
-                    closest_neighbor = mean;
-                    cov_info->get_information_matrix(closest_information);
+                    closest_coord = neighbor_coord;
                 }
             }
         }
-        return std::make_tuple(closest_neighbor, closest_information, closest_distance);
+        if(closest_distance < std::numeric_limits<double>::max())
+        {
+            const CellType* closest_cell = accessor.value(closest_coord);
+            if(closest_cell != nullptr)
+            {
+                closest_cell->get_contribution(query, ls);
+                found = true;
+            }
+        }
+        return found;
     }
 
+template class BonxaiLocalMap<CovarianceInformedCell>;
 } // namespace cio_lio

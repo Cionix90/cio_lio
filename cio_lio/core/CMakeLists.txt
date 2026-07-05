@@ -9,6 +9,7 @@ compat_target_sources(
     preprocess_scan.cpp
     voxel_down_sample.cpp
     lio.cpp
+    covariance_informed_cell.cpp
   PUBLIC
   FILE_SET
   HEADERS
@@ -17,6 +18,8 @@ compat_target_sources(
     ../../cio_lio/core/process_timestamps.hpp
     ../../cio_lio/core/profiler.hpp
     ../../cio_lio/core/util.hpp
+    ../../cio_lio/core/voxel_cell.hpp
+    ../../cio_lio/core/covariance_informed_cell.hpp
   BASE_DIRS ../..)
 
 

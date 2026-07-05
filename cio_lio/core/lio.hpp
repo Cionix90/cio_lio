@@ -1,5 +1,7 @@
 #pragma once
 #include "cio_lio/core/bonxai_local_map.hpp"
+#include "cio_lio/core/voxel_cell.hpp"
+#include "cio_lio/core/covariance_informed_cell.hpp"
 #include "util.hpp"
 namespace cio_lio::core  {
     class LIO {
@@ -49,7 +51,7 @@ namespace cio_lio::core  {
   Config config;
 
   /** Local map. */
-  BonxaiLocalMap map;
+  BonxaiLocalMap<CovarianceInformedCell> map;
 
   /** Current LiDAR state estimate. */
   State lidar_state;

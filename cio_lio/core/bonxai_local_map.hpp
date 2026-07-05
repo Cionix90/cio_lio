@@ -7,6 +7,7 @@
 #include <Eigen/Core>
 #include <Eigen/Eigenvalues>
 #include <sophus/se3.hpp>
+#include "voxel_cell.hpp"
 
 #include <sys/types.h>
 #include <vector>
@@ -27,7 +28,6 @@ namespace cio_lio::core
     {
         double voxel_size;
         double clipping_distance;
-        unsigned int max_points_per_voxel;
     };
     class covarianceInformation
     {
@@ -50,6 +50,7 @@ namespace cio_lio::core
             static constexpr int kMinPointsForCovariance = 5;
     };
 
+    template <VoxelCellType CellType>
     class BonxaiLocalMap
     {
         public:
@@ -60,15 +61,14 @@ namespace cio_lio::core
             void update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose);
             void remove_points_far_from_location(const Eigen::Vector3d& origin);
             void pointcloud(std::vector<Eigen::Vector3d>& points) const;
-            void covariance_information(std::vector<covarianceVisualProperty>& covs_info) const;
-            std::tuple<Eigen::Vector3d, Eigen::Matrix3d, double> get_closest_neighbor(const Eigen::Vector3d& query) const;
+            void covariance_information(std::vector<visualizeInformation>& covs_info) const;
+            bool get_closest_neighbor(const Eigen::Vector3d& query, LinearSystem& ls, double& closest_distance) const;
             void release_unused_memory();
         private:
             void add_points( const std::vector<Eigen::Vector3d>& points);
             void update_cells();
             double clipping_distance_;
-            unsigned int max_points_per_voxel_;
-            std::unique_ptr<Bonxai::VoxelGrid<covarianceInformation>> voxelgrid_;
+            std::unique_ptr<Bonxai::VoxelGrid<CellType>> voxelgrid_;
             std::list<Bonxai::CoordT> cells_to_update_;
             static constexpr int kUpdateEveryNPoints = 8;
     };

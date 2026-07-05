@@ -123,7 +123,7 @@ Vector3dVector deskew_scan(const Vector3dVector& frame,
 using LinearSystem = std::tuple<Eigen::Matrix6d, Eigen::Vector6d, double>;
 LinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
                                      const cio_lio::core::Vector3dVector& frame,
-                                     const cio_lio::core::BonxaiLocalMap& voxel_map,
+                                     const cio_lio::core::BonxaiLocalMap<CovarianceInformedCell>& voxel_map,
                                      const double& max_correspondence_distance) {
   auto linear_system_reduce = [](LinearSystem lhs, const LinearSystem& rhs) {
     auto& [lhs_H, lhs_b, lhs_chi] = lhs;
@@ -156,11 +156,15 @@ LinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
       [&](const tbb::blocked_range<points_iterator>& r, LinearSystem J) -> LinearSystem {
         return std::transform_reduce(r.begin(), r.end(), std::move(J), linear_system_reduce, [&](const auto& point) {
           // Compute data association and linear system
+          LinearSystem ls;
+          double closest_distance = 0.0;
           const Eigen::Vector3d transformed_point = current_pose * point;
-          const auto& [closest_neighbor, cov_neighbor, distance] = voxel_map.get_closest_neighbor(transformed_point);
-          if (distance < max_correspondence_distance) {
-            correspondences_counter++;
-            return linear_system_for_one_point(transformed_point, closest_neighbor,cov_neighbor);
+          if(voxel_map.get_closest_neighbor(transformed_point,ls,closest_distance))
+          {
+            if (closest_distance < max_correspondence_distance) {
+              correspondences_counter++;
+              return ls;
+            }
           }
           // TODO (meher): additional 0 add flops, which may hurt single threaded perf slightly
           return LinearSystem(Eigen::Matrix6d::Zero(), Eigen::Vector6d::Zero(), 0.0);
@@ -190,7 +194,7 @@ LinearSystem build_orientation_linear_system(const Sophus::SE3d& current_pose,
 }
 
 Sophus::SE3d icp(const Vector3dVector& frame,
-                 const BonxaiLocalMap& voxel_map,
+                 const BonxaiLocalMap<CovarianceInformedCell>& voxel_map,
                  const Sophus::SE3d& initial_guess,
                  const LIO::Config& config,
                  const std::optional<AccelInfo>& optional_accel_info) {
@@ -240,7 +244,7 @@ inline Sophus::SO3d align_accel_to_z_world(const Eigen::Vector3d& accel) {
 
 namespace cio_lio::core {
     LIO::LIO(const Config& config_)
-        : config(config_), map(localMapConfiguration{.voxel_size = config_.voxel_size, .clipping_distance =config_.max_range, .max_points_per_voxel = config_.max_points_per_voxel}) {
+        : config(config_), map(localMapConfiguration{.voxel_size = config_.voxel_size, .clipping_distance =config_.max_range}) {
     // Pin TBB's worker pool to config.max_num_threads (0 = leave at TBB default).
     [[maybe_unused]] static const auto tbb_thread_limit = [&] {
         const int threads = config.max_num_threads > 0 ? config.max_num_threads : tbb::this_task_arena::max_concurrency();

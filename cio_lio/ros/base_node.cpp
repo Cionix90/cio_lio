@@ -313,7 +313,7 @@ void BaseNode::publish_map_loop() {
     }
     
     core::Vector3dVector map_points; 
-    std::vector<core::covarianceVisualProperty> covs_info;
+    std::vector<core::visualizeInformation> covs_info;
     lio->map.pointcloud(map_points);
     lio->map.covariance_information(covs_info);
     lock.unlock(); // we don't access the local map anymore
@@ -328,11 +328,12 @@ void BaseNode::publish_map_loop() {
     rviz_msg.voxels.reserve(covs_info.size());
 
     for(auto &cov : covs_info) {
-      voxel_cov.position.set__x( cov.mean[0]);
-      voxel_cov.position.set__y(cov.mean[1]);
-      voxel_cov.position.set__z(cov.mean[2]);
-      Eigen::Map<Eigen::Matrix<double, 3, 3, Eigen::RowMajor>>(voxel_cov.covariance.data()) = cov.covariance;
-      voxel_cov.set__point_num(cov.point_num);
+      auto mean = std::get<0>(cov);
+      voxel_cov.position.set__x(mean[0]);
+      voxel_cov.position.set__y(mean[1]);
+      voxel_cov.position.set__z(mean[2]);
+      Eigen::Map<Eigen::Matrix<double, 3, 3, Eigen::RowMajor>>(voxel_cov.covariance.data()) = std::get<1>(cov);
+      voxel_cov.set__point_num(std::get<2>(cov));
       rviz_msg.voxels.push_back(voxel_cov);
     }
     
