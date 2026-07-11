@@ -47,16 +47,15 @@ namespace cio_lio::core  {
 
         if (accumulated_points_ < kMinPointsForCovariance)
         {
-            covariance_ = Eigen::Matrix3d::Identity() * 0.01;
+            covariance_ = Eigen::Matrix3d::Identity();
             information_matrix_ = Eigen::Matrix3d::Identity();
             dirty_ = false;
             return;
         }
 
         covariance_ = covariance_sum_ / (static_cast<double>(accumulated_points_) - 1);
-        for (int i = 0; i < 3; ++i) {
-            covariance_(i, i) = std::max(covariance_(i, i), 1e-3);
-        }
+        const double kMinVariance = 1e-4; 
+        covariance_ += kMinVariance * Eigen::Matrix3d::Identity();
         information_matrix_ = covariance_.inverse();
         dirty_ = false;
     }
