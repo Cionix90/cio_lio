@@ -53,7 +53,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    initialization_phase,
                                    max_expected_jerk,
                                    double_downsample,
-                                   min_beta)
+                                   min_beta,
+                                   max_pose_delta)
 } // namespace cio_lio::core
 
 namespace cio_lio::ros {
@@ -85,6 +86,11 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   // publishing
   const rclcpp::QoS publisher_qos((rclcpp::SystemDefaultsQoS().keep_last(1).durability_volatile()));
   odom_publisher = node->create_publisher<nav_msgs::msg::Odometry>(odom_topic, publisher_qos);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+  debug_initial_guess_publisher = node->create_publisher<nav_msgs::msg::Odometry>("cio_lio/debug/initial_guess", publisher_qos);
+  debug_optimized_pose_publisher = node->create_publisher<nav_msgs::msg::Odometry>("cio_lio/debug/optimized_pose", publisher_qos);
+  debug_accepted_pose_publisher = node->create_publisher<nav_msgs::msg::Odometry>("cio_lio/debug/accepted_pose", publisher_qos);
+#endif
 
   publish_lidar_acceleration = node->declare_parameter<bool>("publish_lidar_acceleration", publish_lidar_acceleration);
   if (publish_lidar_acceleration) {
@@ -131,6 +137,7 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   lio_config.max_expected_jerk = node->declare_parameter<double>("max_expected_jerk", lio_config.max_expected_jerk);
   lio_config.double_downsample = node->declare_parameter<bool>("double_downsample", lio_config.double_downsample);
   lio_config.min_beta = node->declare_parameter<double>("min_beta", lio_config.min_beta);
+  lio_config.max_pose_delta = node->declare_parameter<double>("max_pose_delta", lio_config.max_pose_delta);
   lio = std::make_unique<core::LIO>(lio_config);
 
   // Lidar per-point timestamp processing params, namespaced under lidar_timestamps.*
@@ -263,6 +270,31 @@ void BaseNode::publish_lidar_outputs(const core::Vector3dVector& deskewed_frame)
     frame_publisher->publish(utils::eigen_to_point_cloud2(deskewed_frame, header));
   }
   publish_odometry(lio->lidar_state, odom_publisher);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+  if (lio->last_debug_info.has_value()) {
+    const auto& debug_info = lio->last_debug_info.value();
+    nav_msgs::msg::Odometry initial_guess_msg;
+    initial_guess_msg.header.stamp = utils::to_ros_time(debug_info.lidar_time);
+    initial_guess_msg.header.frame_id = odom_frame;
+    initial_guess_msg.child_frame_id = base_frame;
+    initial_guess_msg.pose.pose = utils::sophus_to_pose(debug_info.initial_guess);
+    debug_initial_guess_publisher->publish(initial_guess_msg);
+
+    nav_msgs::msg::Odometry optimized_pose_msg;
+    optimized_pose_msg.header.stamp = utils::to_ros_time(debug_info.lidar_time);
+    optimized_pose_msg.header.frame_id = odom_frame;
+    optimized_pose_msg.child_frame_id = base_frame;
+    optimized_pose_msg.pose.pose = utils::sophus_to_pose(debug_info.optimized_pose);
+    debug_optimized_pose_publisher->publish(optimized_pose_msg);
+
+    nav_msgs::msg::Odometry accepted_pose_msg;
+    accepted_pose_msg.header.stamp = utils::to_ros_time(debug_info.lidar_time);
+    accepted_pose_msg.header.frame_id = odom_frame;
+    accepted_pose_msg.child_frame_id = base_frame;
+    accepted_pose_msg.pose.pose = utils::sophus_to_pose(debug_info.accepted_pose);
+    debug_accepted_pose_publisher->publish(accepted_pose_msg);
+  }
+#endif
   if (publish_lidar_acceleration) {
     publish_lidar_accel(lio->lidar_state);
   }

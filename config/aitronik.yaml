@@ -34,6 +34,7 @@ initialization_phase: false
 double_downsample: true
 max_expected_jerk: 3.0
 min_beta: 200.0
+max_pose_delta: 1.0
 rviz: true
 rviz_config_file: config/default.rviz
 # Lidar per-point timestamp processing - set when the heuristic fails.

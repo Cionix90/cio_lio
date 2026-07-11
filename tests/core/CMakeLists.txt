@@ -37,6 +37,10 @@ compat_target_sources(
   FILES eigen_approx.hpp synthetic_clouds.hpp
   BASE_DIRS .)
 
+if(CIO_LIO_ENABLE_DEBUG_TOPICS)
+  target_compile_definitions(cio_lio_core_tests PRIVATE CIO_LIO_ENABLE_DEBUG_TOPICS=1)
+endif()
+
 target_link_libraries(cio_lio_core_tests PRIVATE cio_lio::core
                                                  Catch2::Catch2WithMain)
 

@@ -28,6 +28,10 @@ target_link_libraries(
   PRIVATE TBB::tbb
   PUBLIC bonxai_core Sophus::Sophus Eigen3::Eigen)
 
+if(CIO_LIO_ENABLE_DEBUG_TOPICS)
+  target_compile_definitions(cio_lio.core PUBLIC CIO_LIO_ENABLE_DEBUG_TOPICS=1)
+endif()
+
 target_compile_features(cio_lio.core PUBLIC cxx_std_20)
 
 set_target_properties(cio_lio.core PROPERTIES POSITION_INDEPENDENT_CODE ON

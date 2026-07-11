@@ -92,6 +92,11 @@ public:
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr map_publisher;
   rclcpp::Publisher<geometry_msgs::msg::AccelStamped>::SharedPtr lidar_accel_publisher;
   rclcpp::Publisher<cio_lio_msgs::msg::Map>::SharedPtr viz_pub;
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr debug_initial_guess_publisher;
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr debug_optimized_pose_publisher;
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr debug_accepted_pose_publisher;
+#endif
 
   // map publish thread
   std::jthread map_publish_thead;

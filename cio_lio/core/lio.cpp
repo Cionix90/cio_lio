@@ -296,7 +296,6 @@ namespace cio_lio::core {
     auto preproc = preprocess_scan(scan, config);
     if (!config.initialization_phase) {
         map.update(config.double_downsample ? preproc.map_frame : preproc.keypoints, lidar_state.pose);
-        poses_with_timestamps.emplace_back(lidar_state.time, lidar_state.pose);
         std::cout << "[INFO] Odometry map frame initialized with first lidar scan.\n";
     }
     return std::move(preproc.filtered_frame);
@@ -426,7 +425,11 @@ namespace cio_lio::core {
     const Nsec current_lidar_time = *std::max_element(timestamps.cbegin(), timestamps.cend());
 
     if (lidar_state.time < EPSILON_TIME) {
-        return bootstrap_first_scan(scan, current_lidar_time);
+        const auto filtered_scan = bootstrap_first_scan(scan, current_lidar_time);
+        if (poses_with_timestamps.empty()) {
+            poses_with_timestamps.emplace_back(lidar_state.time, lidar_state.pose);
+        }
+        return filtered_scan;
     }
 
     if (std::chrono::abs(current_lidar_time - lidar_state.time) > std::chrono::seconds(3)) {
@@ -472,24 +475,53 @@ namespace cio_lio::core {
     }
 
     const Vector3dVector& map_input = config.double_downsample ? preproc_result.map_frame : preproc_result.keypoints;
+    bool accept_icp_update = true;
+    Sophus::SE3d candidate_pose = initial_guess;
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+    ICPDebugInfo debug_info;
+    debug_info.initial_guess = initial_guess;
+    debug_info.lidar_time = current_lidar_time;
+    debug_info.optimized_pose = initial_guess;
+    debug_info.accepted_pose = initial_guess;
+    debug_info.accepted = false;
+    debug_info.delta_norm = 0.0;
+#endif
 
     if (!map.empty()) {
         SCOPED_PROFILER("ICP");
         const Sophus::SE3d optimized_pose = icp(preproc_result.keypoints, map, initial_guess, config, kf_step.info);
 
-        // estimate velocities and accelerations from the new pose
-        const double dt = to_seconds(current_lidar_time - lidar_state.time);
-        const Sophus::SE3d motion = lidar_state.pose.inverse() * optimized_pose;
-        const Eigen::Vector6d local_velocity = motion.log() / dt;
-        const Eigen::Vector3d local_linear_acceleration =
-            (local_velocity.head<3>() - motion.so3().inverse() * lidar_state.velocity) / dt;
-
-        // update
-        lidar_state.pose = optimized_pose;
-        lidar_state.velocity = local_velocity.head<3>();
-        lidar_state.angular_velocity = local_velocity.tail<3>();
-        lidar_state.linear_acceleration = local_linear_acceleration;
+        const Sophus::SE3d motion = initial_guess.inverse() * optimized_pose;
+        const double delta_norm = motion.translation().norm();
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+        debug_info.optimized_pose = optimized_pose;
+        debug_info.delta_norm = delta_norm;
+#endif
+        if (delta_norm > config.max_pose_delta) {
+            std::cerr << "[WARNING] Rejecting ICP update: translation delta " << delta_norm
+                      << " exceeds max_pose_delta=" << config.max_pose_delta << "\n";
+            accept_icp_update = false;
+            candidate_pose = initial_guess;
+        } else {
+            accept_icp_update = true;
+            candidate_pose = optimized_pose;
+        }
+    } else {
+        accept_icp_update = false;
     }
+
+    const double dt = to_seconds(current_lidar_time - lidar_state.time);
+    const Eigen::Vector3d previous_velocity = lidar_state.velocity;
+    const Sophus::SE3d motion_from_prev = lidar_state.pose.inverse() * candidate_pose;
+    const Eigen::Vector6d local_velocity = motion_from_prev.log() / dt;
+    const Eigen::Vector3d local_linear_acceleration =
+        (local_velocity.head<3>() - motion_from_prev.so3().inverse() * previous_velocity) / dt;
+
+    lidar_state.pose = candidate_pose;
+    lidar_state.velocity = local_velocity.head<3>();
+    lidar_state.angular_velocity = local_velocity.tail<3>();
+    lidar_state.linear_acceleration = local_linear_acceleration;
+
     // even if map is empty, time should still update
     lidar_state.time = current_lidar_time;
     // reset imu to last know lidar state
@@ -497,7 +529,14 @@ namespace cio_lio::core {
     // reset imu averages
     interval_stats.reset();
 
-    map.update(map_input, lidar_state.pose);
+    if (accept_icp_update) {
+        map.update(map_input, lidar_state.pose);
+    }
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+    debug_info.accepted = accept_icp_update;
+    debug_info.accepted_pose = lidar_state.pose;
+    last_debug_info = debug_info;
+#endif
 
     poses_with_timestamps.emplace_back(lidar_state.time, lidar_state.pose);
 

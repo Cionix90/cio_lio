@@ -36,6 +36,10 @@ compat_target_sources(
   FILES ../../cio_lio/ros/base_node.hpp ../../cio_lio/ros/threaded_node.hpp
   BASE_DIRS ../..)
 
+if(CIO_LIO_ENABLE_DEBUG_TOPICS)
+  target_compile_definitions(cio_lio.ros PUBLIC CIO_LIO_ENABLE_DEBUG_TOPICS=1)
+endif()
+
 target_link_libraries(
   cio_lio.ros
   PRIVATE nlohmann_json::nlohmann_json

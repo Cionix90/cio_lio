@@ -203,6 +203,12 @@ configurable_parameters = [
         "type": "float",
         "description": "Scale parameter that decides the minimum amount of orientation regularisation applied during ICP registration.",
     },
+    {
+        "name": "max_pose_delta",
+        "default": "1.0",
+        "type": "float",
+        "description": "Maximum allowed translation delta from the IMU-based initial guess before skipping map updates for the current scan.",
+    },
     # lidar per-point timestamp processing parameters
     {
         "name": "lidar_timestamps.multiplier_to_seconds",
