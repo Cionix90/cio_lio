@@ -14,6 +14,7 @@ compat_target_sources(
   FILE_SET
   HEADERS
   FILES ../../cio_lio/core/bonxai_local_map.hpp
+    ../../cio_lio/core/lio.hpp
     ../../cio_lio/core/preprocess_scan.hpp
     ../../cio_lio/core/process_timestamps.hpp
     ../../cio_lio/core/profiler.hpp

@@ -83,7 +83,7 @@ jobs:
         run: |
           . /opt/ros/${{ matrix.ros_distro }}/setup.sh
           colcon build --event-handlers console_direct+ \
-            --cmake-args -DCIO_LIO_FETCH_CONTENT_DEPS=ON -Dcio_LIO_BUILD_TESTS=ON
+            --cmake-args -DCIO_LIO_FETCH_CONTENT_DEPS=ON -DCIO_LIO_BUILD_TESTS=ON
       - name: Run core C++ tests via colcon
         run: |
           . /opt/ros/${{ matrix.ros_distro }}/setup.sh

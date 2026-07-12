@@ -1,7 +1,7 @@
 /*
  * MIT License
  *
- * Copyright (c) 2025 Meher V.R. Malladi.
+ * Copyright (c) 2025 Jacopo Cioni.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -57,6 +57,11 @@ PYBIND11_MODULE(cio_lio_pybind, m) {
       .def_readonly("imu_accel_mag_mean", &IntervalStats::imu_accel_mag_mean)
       .def_readonly("welford_sum_of_squares", &IntervalStats::welford_sum_of_squares);
 
+  py::class_<ImuBias>(m, "_ImuBias")
+      .def(py::init<>())
+      .def_readonly("accelerometer", &ImuBias::accelerometer)
+      .def_readonly("gyroscope", &ImuBias::gyroscope);
+
   py::class_<LIO::Config>(m, "_LIOConfig")
       .def(py::init<>())
       .def_readwrite("deskew", &LIO::Config::deskew)
@@ -73,6 +78,20 @@ PYBIND11_MODULE(cio_lio_pybind, m) {
       .def_readwrite("double_downsample", &LIO::Config::double_downsample)
       .def_readwrite("min_beta", &LIO::Config::min_beta)
       .def_readwrite("max_pose_delta", &LIO::Config::max_pose_delta);
+
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+  py::class_<LIO::ICPDebugInfo>(m, "_ICPDebugInfo")
+      .def(py::init<>())
+      .def_property_readonly("lidar_time", [](const LIO::ICPDebugInfo& self) { return self.lidar_time.count(); })
+      .def_property_readonly("initial_guess",
+                              [](const LIO::ICPDebugInfo& self) { return self.initial_guess.matrix(); })
+      .def_property_readonly("optimized_pose",
+                              [](const LIO::ICPDebugInfo& self) { return self.optimized_pose.matrix(); })
+      .def_property_readonly("accepted_pose",
+                              [](const LIO::ICPDebugInfo& self) { return self.accepted_pose.matrix(); })
+      .def_readonly("accepted", &LIO::ICPDebugInfo::accepted)
+      .def_readonly("delta_norm", &LIO::ICPDebugInfo::delta_norm);
+#endif
 
   py::class_<LIO>(m, "_LIO")
       .def(py::init<const LIO::Config&>(), "config"_a)
@@ -147,7 +166,20 @@ PYBIND11_MODULE(cio_lio_pybind, m) {
              }
              return pybind11::make_tuple(times_ns, poses);
            })
-      .def_readonly("interval_stats", &LIO::interval_stats);
+      .def("covariance_information",
+           [](LIO& self) {
+             std::vector<visualizeInformation> covs_info;
+             self.map.covariance_information(covs_info);
+             return covs_info;
+           })
+      .def_readonly("interval_stats", &LIO::interval_stats)
+      .def_readonly("imu_bias", &LIO::imu_bias)
+      .def_readonly("mean_body_acceleration", &LIO::mean_body_acceleration)
+      .def_readonly("body_acceleration_covariance", &LIO::body_acceleration_covariance)
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+      .def_readonly("last_debug_info", &LIO::last_debug_info)
+#endif
+      ;
 
   using TPConfig = TimestampProcessingConfig;
   py::class_<TPConfig>(m, "_TimestampProcessingConfig")
