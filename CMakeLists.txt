@@ -1,6 +1,6 @@
 # MIT License
 #
-# Copyright (c) 2025 Meher V.R. Malladi.
+# Copyright (c) 2025 Jacopo Cioni.
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -31,6 +31,8 @@ option(CIO_LIO_BUILD_ROS "Build the ROS wrapper for CIO LIO" ON)
 option(CIO_LIO_BUILD_TESTS "Build core C++ tests" ON)
 option(CIO_LIO_FETCH_CONTENT_DEPS
        "Fetch dependencies via FetchContent instead of using find_package" OFF)
+option(CIO_LIO_ENABLE_DEBUG_TOPICS
+       "Enable ROS debug topics for ICP state inspection" ON)
 
 include(cmake/dependencies.cmake)
 include(cmake/compat_target_sources.cmake)

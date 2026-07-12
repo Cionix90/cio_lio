@@ -1,4 +1,4 @@
-simport pytest
+import pytest
 
 
 def test_raw_import():

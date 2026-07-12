@@ -1,52 +1,33 @@
-<h1 align="center">
-  RKO-LIO
-</h1>
-<h3 align="center">Robust LiDAR-Inertial Odometry Without Sensor-Specific Modelling</h3>
+# CIO-LIO
 
-<div align="center">
+### LiDAR-Inertial Odometry with covariance-aware voxel mapping
 
-[![IEEE RA-L](https://img.shields.io/badge/IEEE_RA--L-10.1109%2FLRA.2026.3685966-00629B.svg)](https://doi.org/10.1109/LRA.2026.3685966) [![arXiv](https://img.shields.io/badge/arXiv-2509.06593-b31b1b.svg)](https://arxiv.org/abs/2509.06593) [![GitHub License](https://img.shields.io/github/license/PRBonn/rko_lio)](/LICENSE) [![GitHub last commit](https://img.shields.io/github/last-commit/PRBonn/rko_lio)](/)
+A fork of [RKO-LIO](https://github.com/PRBonn/rko_lio), extended with a [Bonxai](https://github.com/facontidavide/Bonxai)-backed local map that tracks per-voxel covariance (`BonxaiLocalMap<CovarianceInformedCell>`), plus a ROS2 message definition and RViz plugin (`cio_lio_msgs`, `cio_lio_rviz`) to visualize it.
 
-[![PyPI - Version](https://img.shields.io/pypi/v/rko_lio?color=blue)](https://pypi.org/project/rko-lio/) [![ROS Package Index](https://img.shields.io/ros/v/humble/rko_lio?color=blue)](https://index.ros.org/p/rko_lio/#humble) [![ROS Package Index](https://img.shields.io/ros/v/jazzy/rko_lio?color=blue)](https://index.ros.org/p/rko_lio/#jazzy) [![ROS Package Index](https://img.shields.io/ros/v/kilted/rko_lio?color=blue)](https://index.ros.org/p/rko_lio/#kilted) [![ROS Package Index](https://img.shields.io/ros/v/rolling/rko_lio?color=blue)](https://index.ros.org/p/rko_lio/#rolling)
-
-</div>
-
-<p align="center">
-  <a href="https://www.youtube.com/watch?v=NNpzXdf9XmU" target="_blank">
-    <img src="/docs/_static/example_multiple_platforms_shadow.png" alt="Visualization of odometry system running on data from four different platforms in four different environments" style="max-width: 100%; height: auto;" width="800"/>
-  </a>
-  <br />
-  <em>Four different platforms, four different environments, one odometry system</em>
-</p>
+[![GitHub License](https://img.shields.io/github/license/Cionix90/cio_lio)](/LICENSE) [![GitHub last commit](https://img.shields.io/github/last-commit/Cionix90/cio_lio)](/)
 
 ## Quick Start
 
-<!-- [demo video here] -->
-
 Following is for the python version, see [ROS](#ros) for that.
 
-Assuming you have a rosbag (ros1/ros2) which contains a TF tree, you can run RKO-LIO through
+This fork isn't published on PyPI, so install it from source:
 
 ```bash
-pip install "rko_lio[all]"
-# or
-pip install rko_lio rosbags "rerun-sdk>=0.31"
+git clone https://github.com/Cionix90/cio_lio.git
+cd cio_lio
+pip install ".[all]"
+# or the minimal set: pip install . rosbags "rerun-sdk>=0.31"
 # data path should be a directory with *.bag files (ROS1) or a metadata.yaml (ROS2)
-rko_lio -v /path/to/data
+cio_lio -v /path/to/data
 ```
 
-Why `pip install` those three packages?
-- `rko_lio` -> the odometry package
+Why those extra packages (pulled in by `[all]`)?
 - `rosbags` -> required for the rosbag dataloader. Both ros1 and ros2 bags are supported!
 - `rerun-sdk` -> required for the optional visualizer (`-v` flag)
 
-`pip install "rko_lio[all]"` fetches the other optional dependencies as well.
+Check further options for the CLI through `cio_lio --help`.
 
-Check further options for the CLI through `rko_lio --help`.
-
-To dump a default config you can edit and pass with `--config`, run `rko_lio --dump_config`.
-
-More details are available in the [Python docs](https://prbonn.github.io/rko_lio/pages/python.html).
+To dump a default config you can edit and pass with `--config`, run `cio_lio --dump_config`.
 
 ### Extrinsics and convention
 
@@ -54,55 +35,72 @@ Please note that the system needs the extrinsic to be specified between IMU and 
 Pass the config file with
 
 ```bash
-rko_lio --config config_file.yaml
+cio_lio --config config_file.yaml
 ```
 
 This file needs two keys: `extrinsic_imu2base_quat_xyzw_xyz` and `extrinsic_lidar2base_quat_xyzw_xyz`, which must each be a list. For example: `[0,0,0,1,0,0,0]` for identity. Both keys are required.
 
-Throughout this package, I refer to transformations using `transform_<from-frame>2<to-frame>`. By this, I mean a transformation that converts a vector expressed in the `<from-frame>` coordinate system to the `<to-frame>` coordinate system. Mathematically, this translates to:
+Throughout this package, transformations are referred to using `transform_<from-frame>2<to-frame>`. By this, we mean a transformation that converts a vector expressed in the `<from-frame>` coordinate system to the `<to-frame>` coordinate system. Mathematically, this translates to:
 
 $$ \mathbf{v}^{\mathrm{to}} = {}^{\mathrm{to}}\mathbf{T}_{\mathrm{from}} \mathbf{v}^{\mathrm{from}} $$
 
 The superscript on the vector indicates the frame in which the vector is expressed, and $^{ \mathrm{to} }\mathbf{T}_{\mathrm{from}}$ corresponds to `transform_<from-frame>_to_<to-frame>`.
 
+## Parameters
+
+These are the core odometry parameters, shared by both the Python `LIOConfig` and the ROS node (same names, same defaults). In ROS they're passed as node parameters (see `config/ros_default.yaml` for a fully commented example); in Python they're fields of `cio_lio.config.LIOConfig`.
+
+| Parameter | Default | Description |
+|---|---|---|
+| `deskew` | `true` | Deskew the point cloud before registration, using per-point timestamps. |
+| `voxel_size` | `1.0` | Size of the local map voxels (meters). |
+| `max_points_per_voxel` | `20` | Max points stored per voxel. |
+| `max_range` | `100.0` | Max usable LiDAR range (meters); points beyond this are dropped. |
+| `min_range` | `1.0` | Min usable LiDAR range (meters); points closer than this are dropped. |
+| `max_correspondence_distance` | `0.5` | Max distance for associating a scan point with a map point during ICP (meters). |
+| `convergence_criterion` | `1e-5` | ICP optimization stopping threshold. |
+| `max_iterations` | `100` | Max ICP iterations per scan. |
+| `max_num_threads` | `0` | Thread count used for data association (`0` = autodetect). |
+| `initialization_phase` | `false` | Use the IMU data between the first two LiDAR frames to initialize IMU bias and system orientation. Assumes the system is at rest during those two frames — enabling this while the system starts in motion will likely give bad results. |
+| `max_expected_jerk` | `3.0` | Max expected jerk (m/s³), used when propagating the IMU-based motion prior. |
+| `double_downsample` | `true` | Double-downsample the incoming scan before registration. Helps with dense LiDARs; consider disabling for sparse ones. |
+| `min_beta` | `200.0` | Minimum scaling on the orientation-regularization weight during ICP. Set to `-1` to disable this cost term. |
+| `max_pose_delta` | `1.0` | Max allowed translation delta (meters) between the IMU-based prior and the ICP result before the update is rejected and the map/pose falls back to the prior. This is the main safety valve added on top of upstream RKO-LIO to reject bad ICP registrations before they corrupt the covariance-informed map. |
+
+The ROS node additionally exposes topic/frame names, publishing toggles (deskewed scan, local map, lidar acceleration, IMU-rate odometry), per-point timestamp processing overrides (`lidar_timestamps.*`), and result-dumping options. Run `ros2 launch cio_lio odometry.launch.py -s` for the full, self-documented list, or see `config/ros_default.yaml`.
+
 ## ROS
 
-Supported distros: Humble, Jazzy, Kilted, Rolling.
-
-```bash
-sudo apt install ros-$ROS_DISTRO-rko-lio
-```
-
-Or if you'd like to build from source, clone the repo into your colcon workspace and
+Build from source: clone this repo, `cio_lio_msgs`, and `cio_lio_rviz` into your colcon workspace's `src/`, then
 
 ```bash
 rosdep install --from-paths src --ignore-src -r -y
-colcon build --packages-select rko_lio  # --symlink-install --event-handlers console_direct+
+colcon build --packages-select cio_lio_msgs cio_lio cio_lio_rviz  # --symlink-install --event-handlers console_direct+
 ```
 
-In case you cannot system install the necessary dependencies through rosdep, you can also build the dependencies while building RKO-LIO
+In case you cannot system install the necessary dependencies through rosdep, you can also build the dependencies while building CIO-LIO
 
 ```bash
-colcon build --packages-select rko_lio --cmake-args -DRKO_LIO_FETCH_CONTENT_DEPS=ON
+colcon build --packages-select cio_lio --cmake-args -DCIO_LIO_FETCH_CONTENT_DEPS=ON
 ```
 
 A launch file is provided:
 
 ```bash
-ros2 launch rko_lio odometry.launch.py imu_topic:=<topic> lidar_topic:=<topic> base_frame:=base_link
+ros2 launch cio_lio odometry.launch.py imu_topic:=<topic> lidar_topic:=<topic> base_frame:=base_link
 ```
 
 The three parameters `imu_topic`, `lidar_topic`, and `base_frame` are the minimum you need to specify for the launch file. You can specify them and other options all at once in a config file passed with `config_file:=file.yaml`.
 
-Check further launch configuration options through `ros2 launch rko_lio odometry.launch.py -s`
+Check further launch configuration options through `ros2 launch cio_lio odometry.launch.py -s`.
 
-More details are available in the [ROS docs](https://prbonn.github.io/rko_lio/pages/ros.html).
+The same note [above about extrinsics](#extrinsics-and-convention) applies here as well. Though you probably have a well defined TF tree and need not concern yourself with this.
 
-The same note [above about extrinsics](#extrinsics-and-convention) applies here as well. Though you probably have a well defined TF tree and need not concern yourself with this (I hope).
+To visualize the covariance-informed local map, set `publish_local_map:=true`; `cio_lio` publishes it as a `cio_lio_msgs/Map` on `cio_lio/local_map`, which the `cio_lio_rviz` display plugin (add an "CioLioMap" display in RViz, pointed at that topic) renders as per-voxel covariance ellipsoids.
 
 ## Citation
 
-If you found this work useful, please consider leaving a star :star: on this repository and citing our paper ([RA-L](https://doi.org/10.1109/LRA.2026.3685966) | [arXiv](https://arxiv.org/abs/2509.06593)):
+This fork builds on the odometry method described in the original RKO-LIO paper. If you found this work useful, please consider citing it ([RA-L](https://doi.org/10.1109/LRA.2026.3685966) | [arXiv](https://arxiv.org/abs/2509.06593)):
 
 ```bib
 @article{malladi2026ral,
@@ -117,29 +115,22 @@ If you found this work useful, please consider leaving a star :star: on this rep
 }
 ```
 
-The [paper supplementary material](https://prbonn.github.io/rko_lio/suppl.html) page collects extra figures and explanations pertaining to the same paper.
-
-You can check out the branch `ral_submission` for the version of the code used for submission to RA-L. Please note that that branch is meant to be an as-is reproduction of the code used during submission and is not supported. The `master` and release versions are vastly improved, supported, and are the recommended way to use this system.
-
 ## Contributing
 
-My goal with this project is to have a simple LiDAR-Inertial odometry system that can work with minimal friction, in the lines of ["it just works"](https://youtu.be/nVqcxarP9J4?si=LvTfV4m0NkNC62Tf&t=6). I gladly welcome any contribution or feedback you think would help in this direction. Performance improvements or bug fixes are of course always appreciated.
+Feedback, bug reports and contributions are welcome — feel free to open an issue or a pull request.
 
-Thanks to the following contributors
-
-<a href="https://github.com/PRBonn/rko_lio/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=PRBonn/rko_lio" />
-</a>
+Contributors to this fork: [Jacopo Cioni](https://github.com/Cionix90) ([contributor graph](https://github.com/Cionix90/cio_lio/graphs/contributors)). The majority of the original odometry pipeline comes from [RKO-LIO](https://github.com/PRBonn/rko_lio) and its [contributors](https://github.com/PRBonn/rko_lio/graphs/contributors).
 
 ## Acknowledgements
 
 <details>
-<summary>KISS-ICP, Kinematic-ICP, Bonxai, PlotJuggler, Rerun</summary>
+<summary>RKO-LIO, KISS-ICP, Kinematic-ICP, Bonxai, PlotJuggler, Rerun</summary>
 
-This package is inspired by and would not be possible without the work of [KISS-ICP](https://github.com/PRBonn/kiss-icp) and [Kinematic-ICP](https://github.com/PRBonn/kinematic-icp).
-Additionally, we use and rely heavily on, either in the package itself or during development, [Bonxai](https://github.com/facontidavide/Bonxai), [PlotJuggler](https://github.com/facontidavide/PlotJuggler), [Rerun](https://github.com/rerun-io/rerun), and of course ROS itself.
+This package started as a fork of [RKO-LIO](https://github.com/PRBonn/rko_lio), which is itself inspired by and would not have been possible without the work of [KISS-ICP](https://github.com/PRBonn/kiss-icp) and [Kinematic-ICP](https://github.com/PRBonn/kinematic-icp).
 
-A special mention goes out to [Rerun](https://rerun.io/) for providing an extremely easy-to-use but highly performative visualization system. Without this, I probably would not have made a python interface at all.
+The covariance-informed local map added in this fork is built on top of [Bonxai](https://github.com/facontidavide/Bonxai).
+
+Additionally, this project uses and relies heavily on, either in the package itself or during development, [PlotJuggler](https://github.com/facontidavide/PlotJuggler), [Rerun](https://github.com/rerun-io/rerun), and of course ROS itself.
 
 </details>
 

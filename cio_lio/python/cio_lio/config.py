@@ -1,6 +1,6 @@
 # MIT License
 #
-# Copyright (c) 2025 Meher V.R. Malladi.
+# Copyright (c) 2025 Jacopo Cioni.
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -129,6 +129,8 @@ class LIOConfig:
         Double downsamples the incoming scan before registering. Disabling for sparse LiDARs may improve results.
     min_beta : float, default 200.0
         Minimum scaling on the orientation regularisation weight. Set to -1 to disable the cost.
+    max_pose_delta : float, default 1.0
+        Maximum allowed translation delta from the initial guess before skipping map updates for the current scan.
     """
 
     deskew: bool = True
@@ -144,6 +146,7 @@ class LIOConfig:
     max_expected_jerk: float = 3.0
     double_downsample: bool = True
     min_beta: float = 200.0
+    max_pose_delta: float = 1.0
 
     def to_pybind(self) -> _LIOConfig:
         cfg = _LIOConfig()

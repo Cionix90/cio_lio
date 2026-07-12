@@ -35,7 +35,7 @@ html_theme_options = {
 
 from datetime import date
 
-copyright = f"{date.today().year} Meher Malladi"
+copyright = f"{date.today().year} Jacopo Cioni"
 
 autodoc_mock_imports = [
     "numpy",

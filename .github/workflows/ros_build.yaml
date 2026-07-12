@@ -26,7 +26,7 @@ jobs:
           else
             echo "continue_run=false" >> $GITHUB_OUTPUT
           fi
-  ros_build_with_rosdep:
+  ros_build:
     needs: check_relevant_changes
     if: needs.check_relevant_changes.outputs.continue_run == 'true'
     runs-on: ubuntu-latest
@@ -41,40 +41,21 @@ jobs:
     container:
       image: ${{ matrix.container_image }}
     steps:
-      - uses: actions/checkout@v6
+      # cio_lio depends on cio_lio_msgs (a sibling package, not released/known to rosdep), so it
+      # needs to be present in the same colcon workspace rather than resolved as a system dependency.
+      - name: Checkout cio_lio
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
           submodules: recursive
-      - name: Install build tools and Sophus
-        run: |
-          apt-get update
-          apt-get install -y build-essential cmake ros-${{ matrix.ros_distro }}-sophus
-      - name: Source ROS environment, install dependencies, and build
-        run: |
-          . /opt/ros/${{ matrix.ros_distro }}/setup.sh
-          rosdep init 2>/dev/null || true
-          rosdep update
-          rosdep install --from-paths . --ignore-src -r -y
-          colcon build --event-handlers console_direct+
-  ros_build_no_rosdep:
-    needs: check_relevant_changes
-    if: needs.check_relevant_changes.outputs.continue_run == 'true'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { ros_distro: humble,  container_image: "osrf/ros:humble-desktop" }
-          - { ros_distro: jazzy,   container_image: "osrf/ros:jazzy-desktop" }
-          - { ros_distro: kilted,  container_image: "osrf/ros:kilted-desktop" }
-          - { ros_distro: rolling, container_image: "osrf/ros:rolling-desktop" }
-    container:
-      image: ${{ matrix.container_image }}
-    steps:
-      - uses: actions/checkout@v6
+          path: src/cio_lio
+      - name: Checkout cio_lio_msgs
+        uses: actions/checkout@v6
         with:
+          repository: Cionix90/cio_lio_msgs
+          token: ${{ secrets.CIO_LIO_MSGS_TOKEN }}
           fetch-depth: 0
-          submodules: recursive
+          path: src/cio_lio_msgs
       - name: Install build tools
         run: |
           apt-get update
@@ -83,9 +64,9 @@ jobs:
         run: |
           . /opt/ros/${{ matrix.ros_distro }}/setup.sh
           colcon build --event-handlers console_direct+ \
-            --cmake-args -DCIO_LIO_FETCH_CONTENT_DEPS=ON -Dcio_LIO_BUILD_TESTS=ON
+            --cmake-args -DCIO_LIO_FETCH_CONTENT_DEPS=ON -DCIO_LIO_BUILD_TESTS=ON
       - name: Run core C++ tests via colcon
         run: |
           . /opt/ros/${{ matrix.ros_distro }}/setup.sh
-          colcon test --event-handlers console_direct+ --return-code-on-test-failure
+          colcon test --packages-select cio_lio --event-handlers console_direct+ --return-code-on-test-failure
           colcon test-result --verbose

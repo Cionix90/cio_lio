@@ -1,6 +1,9 @@
 #pragma once
 #include "cio_lio/core/bonxai_local_map.hpp"
+#include "cio_lio/core/voxel_cell.hpp"
+#include "cio_lio/core/covariance_informed_cell.hpp"
 #include "util.hpp"
+#include <optional>
 namespace cio_lio::core  {
     class LIO {
     public:
@@ -44,15 +47,31 @@ namespace cio_lio::core  {
 
         /** Minimum weight for orientation regularization. */
         double min_beta = 200;
+
+        /** Maximum allowed translation delta from the ICP prior before rejecting the update. */
+        double max_pose_delta = 1.0;
     };
     /** Configuration parameters. */
   Config config;
 
   /** Local map. */
-  BonxaiLocalMap map;
+  BonxaiLocalMap<CovarianceInformedCell> map;
 
   /** Current LiDAR state estimate. */
   State lidar_state;
+
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+  struct ICPDebugInfo {
+    Nsec lidar_time{0};
+    Sophus::SE3d initial_guess;
+    Sophus::SE3d optimized_pose;
+    Sophus::SE3d accepted_pose;
+    bool accepted = false;
+    double delta_norm = 0.0;
+  };
+
+  std::optional<ICPDebugInfo> last_debug_info;
+#endif
 
   /** IMU bias estimates when initialization is enabled. */
   ImuBias imu_bias;

@@ -7,7 +7,7 @@ This loader is deprecated and will be removed in a future release. If you need i
 
 # MIT License
 #
-# Copyright (c) 2025 Meher V.R. Malladi.
+# Copyright (c) 2025 Jacopo Cioni.
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal

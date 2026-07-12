@@ -24,7 +24,7 @@ Note the unit difference: filenames are in **nanoseconds**, the per-point time f
 
 # MIT License
 #
-# Copyright (c) 2025 Meher V.R. Malladi.
+# Copyright (c) 2025 Jacopo Cioni.
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal

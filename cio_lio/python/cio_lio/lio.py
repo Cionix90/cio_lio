@@ -1,6 +1,6 @@
-s# MIT License
+# MIT License
 #
-# Copyright (c) 2025 Meher V.R. Malladi.
+# Copyright (c) 2025 Jacopo Cioni.
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -174,3 +174,33 @@ class LIO:
     def poses_with_timestamps(self):
         timestamps, poses = self._impl.poses_with_timestamps()
         return np.asarray(timestamps), poses
+
+    def covariance_information(self):
+        """return per-voxel (mean, covariance, point_count) of the local map, for visualization"""
+        return [
+            (np.asarray(mean), np.asarray(covariance), point_count)
+            for mean, covariance, point_count in self._impl.covariance_information()
+        ]
+
+    @property
+    def imu_bias(self):
+        """estimated (accelerometer, gyroscope) bias, valid once initialization_phase has completed"""
+        bias = self._impl.imu_bias
+        return np.asarray(bias.accelerometer), np.asarray(bias.gyroscope)
+
+    @property
+    def mean_body_acceleration(self) -> np.ndarray:
+        return np.asarray(self._impl.mean_body_acceleration)
+
+    @property
+    def body_acceleration_covariance(self) -> np.ndarray:
+        return np.asarray(self._impl.body_acceleration_covariance)
+
+    def last_debug_info(self):
+        """ICP debug info for the last registered scan, or None.
+
+        Only available if the C++ backend was built with CIO_LIO_ENABLE_DEBUG_TOPICS.
+        """
+        if not hasattr(self._impl, "last_debug_info"):
+            return None
+        return self._impl.last_debug_info

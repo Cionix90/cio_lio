@@ -1,6 +1,6 @@
 // MIT License
 //
-// Copyright (c) 2025 Meher V.R. Malladi.
+// Copyright (c) 2025 Jacopo Cioni.
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy
 // of this software and associated documentation files (the "Software"), to deal
@@ -185,6 +185,32 @@ TEST_CASE("Pure translation: recover +1m in x", "[register_scan]") {
   const auto& pose = lio.lidar_state.pose;
   REQUIRE(approx_equal(pose.translation(), t, 1e-2));
   REQUIRE(pose.so3().log().norm() < 1e-2);
+}
+
+TEST_CASE("Rejected ICP update falls back to the IMU-based prior state", "[register_scan]") {
+  LIO::Config cfg{};
+  cfg.voxel_size = 0.3;
+  cfg.max_pose_delta = 0.0;
+  LIO lio(cfg);
+  const auto cloud = make_hollow_cube();
+
+  lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
+
+  const Eigen::Vector3d t(1.0, 0.0, 0.0);
+  const Eigen::Vector3d a_body = 2.0 * t / (DT * DT);
+  const Eigen::Vector3d imu_accel = a_body + Eigen::Vector3d{0.0, 0.0, GRAVITY_MAG};
+  feed_imu(lio, FIRST_SCAN_END + 0.05, SECOND_SCAN_END - 0.05, 10, imu_accel, Eigen::Vector3d::Zero());
+
+  Vector3dVector cloud2;
+  cloud2.reserve(cloud.size());
+  for (const auto& p : cloud) {
+    cloud2.emplace_back(p - 2.0 * t);
+  }
+  lio.register_scan(cloud2, instant_timestamps(cloud2.size(), SECOND_SCAN_END));
+
+  const auto& pose = lio.lidar_state.pose;
+  REQUIRE(approx_equal(pose.translation(), t, 5e-2));
+  REQUIRE(pose.so3().log().norm() < 5e-2);
 }
 
 TEST_CASE("Pure rotation: recover 5 deg yaw", "[register_scan]") {

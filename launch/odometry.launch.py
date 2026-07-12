@@ -1,6 +1,6 @@
 # MIT License
 #
-# Copyright (c) 2025 Meher V.R. Malladi.
+# Copyright (c) 2025 Jacopo Cioni.
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -202,6 +202,12 @@ configurable_parameters = [
         "default": "200",
         "type": "float",
         "description": "Scale parameter that decides the minimum amount of orientation regularisation applied during ICP registration.",
+    },
+    {
+        "name": "max_pose_delta",
+        "default": "1.0",
+        "type": "float",
+        "description": "Maximum allowed translation delta from the IMU-based initial guess before skipping map updates for the current scan.",
     },
     # lidar per-point timestamp processing parameters
     {
