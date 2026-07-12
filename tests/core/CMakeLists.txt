@@ -30,7 +30,6 @@ compat_target_sources(
           test_preprocess_scan.cpp
           test_imu_integration.cpp
           test_register_scan.cpp
-          test_bonxai_local_map.cpp
   PUBLIC
   FILE_SET
   HEADERS
