@@ -30,7 +30,7 @@ min_range: 1.0
 max_correspondence_distance: 0.25
 convergence_criterion: 0.00001
 max_num_threads: 0
-initialization_phase: false
+initialization_phase: true
 double_downsample: true
 max_expected_jerk: 3.0
 min_beta: 200.0

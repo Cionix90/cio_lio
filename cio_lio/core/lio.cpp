@@ -486,8 +486,8 @@ namespace cio_lio::core {
     debug_info.accepted = false;
     debug_info.delta_norm = 0.0;
 #endif
-
-    if (!map.empty()) {
+    bool map_is_empty = map.empty();
+    if (!map_is_empty) {
         SCOPED_PROFILER("ICP");
         const Sophus::SE3d optimized_pose = icp(preproc_result.keypoints, map, initial_guess, config, kf_step.info);
 
@@ -513,10 +513,17 @@ namespace cio_lio::core {
     const double dt = to_seconds(current_lidar_time - lidar_state.time);
     const Eigen::Vector3d previous_velocity = lidar_state.velocity;
     const Sophus::SE3d motion_from_prev = lidar_state.pose.inverse() * candidate_pose;
-    const Eigen::Vector6d local_velocity = motion_from_prev.log() / dt;
-    const Eigen::Vector3d local_linear_acceleration =
+    Eigen::Vector6d local_velocity;
+    Eigen::Vector3d local_linear_acceleration;
+    if(dt != 0.0){
+        local_velocity = motion_from_prev.log() / dt;
+        local_linear_acceleration =
         (local_velocity.head<3>() - motion_from_prev.so3().inverse() * previous_velocity) / dt;
-
+    }
+    else{
+        local_velocity = Eigen::Vector6d::Zero();
+        local_linear_acceleration = Eigen::Vector3d::Zero();
+    }
     lidar_state.pose = candidate_pose;
     lidar_state.velocity = local_velocity.head<3>();
     lidar_state.angular_velocity = local_velocity.tail<3>();
@@ -529,7 +536,7 @@ namespace cio_lio::core {
     // reset imu averages
     interval_stats.reset();
 
-    if (accept_icp_update) {
+    if (map_is_empty || accept_icp_update) {
         map.update(map_input, lidar_state.pose);
     }
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
