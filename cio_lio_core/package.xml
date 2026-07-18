@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?><package format="3">
+  <name>cio_lio_core</name>
+  <version>0.2.0</version>
+  <description>LIO algorithm implementation, timestamp processing and scan deskewing for cio_lio.</description>
+  <maintainer email="cionix90@gmail.com">Jacopo Cioni</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>cio_lio_map</depend>
+  <depend>tbb</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
