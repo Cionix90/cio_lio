@@ -7,7 +7,7 @@
 #include <Eigen/Core>
 #include <Eigen/Eigenvalues>
 #include <sophus/se3.hpp>
-#include "voxel_cell.hpp"
+#include "cio_lio_map/voxel_cell.hpp"
 
 #include <sys/types.h>
 #include <vector>

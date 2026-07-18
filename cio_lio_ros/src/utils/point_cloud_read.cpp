@@ -22,7 +22,7 @@
  * SOFTWARE.
  */
 
-#include "point_cloud_read.hpp"
+#include "cio_lio_ros/utils/point_cloud_read.hpp"
 // stl
 #include <cstddef>
 #include <functional>

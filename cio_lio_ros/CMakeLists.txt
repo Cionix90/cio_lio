@@ -27,6 +27,11 @@ if(POLICY CMP0135)
   cmake_policy(SET CMP0135 NEW)
 endif()
 
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Choose the type of build." FORCE)
+  set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS "Debug" "Release" "MinSizeRel" "RelWithDebInfo")
+endif()
+
 option(CIO_LIO_ROS_FETCH_CONTENT_DEPS
        "Fetch dependencies via FetchContent instead of using find_package" OFF)
 
@@ -76,7 +81,101 @@ find_package(rclcpp_components REQUIRED CONFIG)
 find_package(visualization_msgs REQUIRED CONFIG)
 find_package(cio_lio_msgs REQUIRED CONFIG)
 
-add_subdirectory(cio_lio_ros)
+# library: cio_lio_ros::utils
+add_library(cio_lio_ros_utils STATIC)
+add_library(cio_lio_ros::utils ALIAS cio_lio_ros_utils)
+compat_target_sources(
+  cio_lio_ros_utils
+  PRIVATE src/utils/point_cloud_read.cpp src/utils/point_cloud_write.cpp src/utils/rosbag.cpp
+  PUBLIC
+  FILE_SET
+  HEADERS
+  FILES include/cio_lio_ros/utils/point_cloud_read.hpp
+        include/cio_lio_ros/utils/point_cloud_write.hpp
+        include/cio_lio_ros/utils/ros_vectors.hpp
+        include/cio_lio_ros/utils/rosbag.hpp
+        include/cio_lio_ros/utils/time.hpp
+        include/cio_lio_ros/utils/transforms.hpp
+        include/cio_lio_ros/utils/utils.hpp
+  BASE_DIRS include)
+target_link_libraries(
+  cio_lio_ros_utils
+  PUBLIC # ros deps
+         ${sensor_msgs_TARGETS}
+         rclcpp::rclcpp
+         rosbag2_cpp::rosbag2_cpp
+         rosbag2_storage::rosbag2_storage
+         sensor_msgs::sensor_msgs_library
+         tf2::tf2
+         tf2_ros::static_transform_broadcaster_node
+         tf2_ros::tf2_ros
+         # ros deps end
+         Sophus::Sophus
+         Eigen3::Eigen)
+set_target_properties(cio_lio_ros_utils PROPERTIES POSITION_INDEPENDENT_CODE ON
+                                                    EXPORT_NAME ros::utils)
+
+# library: cio_lio_ros::ros
+add_library(cio_lio_ros STATIC)
+add_library(cio_lio_ros::ros ALIAS cio_lio_ros)
+
+compat_target_sources(
+  cio_lio_ros
+  PRIVATE src/base_node.cpp src/threaded_node.cpp
+  PUBLIC
+  FILE_SET
+  HEADERS
+  FILES include/cio_lio_ros/base_node.hpp include/cio_lio_ros/threaded_node.hpp
+  BASE_DIRS include)
+
+# CIO_LIO_ENABLE_DEBUG_TOPICS is inherited transitively as a PUBLIC compile
+# definition from cio_lio_core::core, which owns that option.
+
+target_link_libraries(
+  cio_lio_ros
+  PRIVATE nlohmann_json::nlohmann_json
+  PUBLIC cio_lio_ros::utils
+         # ros deps
+         ${geometry_msgs_TARGETS}
+         ${nav_msgs_TARGETS}
+         ${sensor_msgs_TARGETS}
+         ${std_msgs_TARGETS}
+         ${visualization_msgs_TARGETS}
+         ${cio_lio_msgs_TARGETS}
+         rclcpp::rclcpp
+         sensor_msgs::sensor_msgs_library
+         tf2::tf2
+         tf2_ros::static_transform_broadcaster_node
+         tf2_ros::tf2_ros
+         # ros deps end
+         cio_lio_core::core
+         Sophus::Sophus
+         Eigen3::Eigen
+         )
+
+set_target_properties(cio_lio_ros PROPERTIES POSITION_INDEPENDENT_CODE ON
+                                             EXPORT_NAME ros)
+
+# executable: offline_node
+add_executable(cio_lio_offline_node src/offline_node.cpp)
+target_link_libraries(cio_lio_offline_node PRIVATE cio_lio_ros::ros)
+set_target_properties(cio_lio_offline_node PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# component: online_node_component
+add_library(cio_lio_online_node_component SHARED src/online_node.cpp)
+target_link_libraries(
+  cio_lio_online_node_component
+  PRIVATE cio_lio_ros::ros
+          # ros deps
+          rclcpp_components::component rclcpp_components::component_manager)
+
+# component: online_imu_rate_node_component
+add_library(cio_lio_online_imu_rate_node_component SHARED src/online_imu_rate_node.cpp)
+target_link_libraries(
+  cio_lio_online_imu_rate_node_component
+  PRIVATE cio_lio_ros::ros
+          # ros deps
+          rclcpp_components::component rclcpp_components::component_manager)
 
 # ament macros cannot be in a CMake subdirectory, even rclcpp
 rclcpp_components_register_node(

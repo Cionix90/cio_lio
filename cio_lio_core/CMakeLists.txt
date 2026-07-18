@@ -27,6 +27,11 @@ if(POLICY CMP0135)
   cmake_policy(SET CMP0135 NEW)
 endif()
 
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Choose the type of build." FORCE)
+  set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS "Debug" "Release" "MinSizeRel" "RelWithDebInfo")
+endif()
+
 option(CIO_LIO_CORE_BUILD_TESTS "Build cio_lio_core C++ tests" ON)
 option(CIO_LIO_CORE_FETCH_CONTENT_DEPS
        "Fetch dependencies via FetchContent instead of using find_package" OFF)
@@ -66,7 +71,37 @@ else()
   endif()
 endif()
 
-add_subdirectory(cio_lio_core)
+add_library(cio_lio_core STATIC)
+
+add_library(cio_lio_core::core ALIAS cio_lio_core)
+
+compat_target_sources(
+  cio_lio_core
+  PRIVATE src/lio.cpp
+    src/preprocess_scan.cpp
+    src/process_timestamps.cpp
+  PUBLIC
+  FILE_SET
+  HEADERS
+  FILES include/cio_lio_core/lio.hpp
+    include/cio_lio_core/preprocess_scan.hpp
+    include/cio_lio_core/process_timestamps.hpp
+    include/cio_lio_core/profiler.hpp
+  BASE_DIRS include)
+
+target_link_libraries(
+  cio_lio_core
+  PRIVATE TBB::tbb
+  PUBLIC cio_lio_map::map)
+
+if(CIO_LIO_CORE_ENABLE_DEBUG_TOPICS)
+  target_compile_definitions(cio_lio_core PUBLIC CIO_LIO_ENABLE_DEBUG_TOPICS=1)
+endif()
+
+target_compile_features(cio_lio_core PUBLIC cxx_std_20)
+
+set_target_properties(cio_lio_core PROPERTIES POSITION_INDEPENDENT_CODE ON
+                                              EXPORT_NAME core)
 
 if(CIO_LIO_CORE_BUILD_AMENT_PACKAGE)
   find_package(ament_cmake REQUIRED)

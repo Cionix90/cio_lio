@@ -22,7 +22,7 @@
  * SOFTWARE.
  */
 
-#include "base_node.hpp"
+#include "cio_lio_ros/base_node.hpp"
 #include "cio_lio_map/bonxai_local_map.hpp"
 #include "cio_lio_core/process_timestamps.hpp"
 #include "cio_lio_ros/utils/utils.hpp"

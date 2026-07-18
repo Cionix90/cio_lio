@@ -23,7 +23,7 @@
  */
 
 #pragma once
-#include "base_node.hpp"
+#include "cio_lio_ros/base_node.hpp"
 // stl
 #include <atomic>
 #include <condition_variable>

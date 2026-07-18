@@ -27,6 +27,11 @@ if(POLICY CMP0135)
   cmake_policy(SET CMP0135 NEW)
 endif()
 
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Choose the type of build." FORCE)
+  set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS "Debug" "Release" "MinSizeRel" "RelWithDebInfo")
+endif()
+
 option(CIO_LIO_MAP_BUILD_TESTS "Build cio_lio_map C++ tests" ON)
 option(CIO_LIO_MAP_FETCH_CONTENT_DEPS
        "Fetch dependencies via FetchContent instead of using find_package" OFF)
@@ -41,7 +46,34 @@ find_package(Eigen3 3.4 REQUIRED CONFIG)
 find_package(Sophus REQUIRED CONFIG)
 
 add_subdirectory(Bonxai/bonxai_core)
-add_subdirectory(cio_lio_map)
+
+add_library(cio_lio_map STATIC)
+
+add_library(cio_lio_map::map ALIAS cio_lio_map)
+
+compat_target_sources(
+  cio_lio_map
+  PRIVATE src/bonxai_local_map.cpp
+    src/covariance_informed_cell.cpp
+    src/voxel_down_sample.cpp
+  PUBLIC
+  FILE_SET
+  HEADERS
+  FILES include/cio_lio_map/bonxai_local_map.hpp
+    include/cio_lio_map/covariance_informed_cell.hpp
+    include/cio_lio_map/util.hpp
+    include/cio_lio_map/voxel_cell.hpp
+    include/cio_lio_map/voxel_down_sample.hpp
+  BASE_DIRS include)
+
+target_link_libraries(
+  cio_lio_map
+  PUBLIC bonxai_core Sophus::Sophus Eigen3::Eigen)
+
+target_compile_features(cio_lio_map PUBLIC cxx_std_20)
+
+set_target_properties(cio_lio_map PROPERTIES POSITION_INDEPENDENT_CODE ON
+                                             EXPORT_NAME map)
 
 if(CIO_LIO_MAP_BUILD_AMENT_PACKAGE)
   find_package(ament_cmake REQUIRED)

@@ -1,4 +1,4 @@
-#include "covariance_informed_cell.hpp"
+#include "cio_lio_map/covariance_informed_cell.hpp"
 #include <Eigen/src/Core/Matrix.h>
 #include <sophus/so3.hpp>
 namespace cio_lio::map  {

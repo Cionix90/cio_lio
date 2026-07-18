@@ -21,7 +21,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-#include "voxel_down_sample.hpp"
+#include "cio_lio_map/voxel_down_sample.hpp"
 #include <Eigen/Core>
 #include <algorithm>
 #include <sophus/se3.hpp>

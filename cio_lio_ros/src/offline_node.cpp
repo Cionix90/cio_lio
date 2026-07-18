@@ -22,7 +22,7 @@
  * SOFTWARE.
  */
 
-#include "threaded_node.hpp"
+#include "cio_lio_ros/threaded_node.hpp"
 #include "cio_lio_core/profiler.hpp"
 #include "cio_lio_ros/utils/rosbag.hpp"
 // other

@@ -22,7 +22,7 @@
 // SOFTWARE.
 
 // copied and modified from kinematic icp
-#include "rosbag.hpp"
+#include "cio_lio_ros/utils/rosbag.hpp"
 // ROS
 #include <rclcpp/serialized_message.hpp>
 #include <rclcpp/version.h>
