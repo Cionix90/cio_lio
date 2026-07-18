@@ -50,13 +50,16 @@ jobs:
       - name: Configure build
         shell: bash
         run: |
-          cmake -G Ninja -S . -B build \
+          cmake -G Ninja -S cio_lio_core -B build \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-            -DCIO_LIO_FETCH_CONTENT_DEPS=ON \
-            -DCIO_LIO_BUILD_ROS=OFF \
-            -DCIO_LIO_BUILD_TESTS=OFF
+            -DCIO_LIO_MAP_FETCH_CONTENT_DEPS=ON \
+            -DCIO_LIO_CORE_FETCH_CONTENT_DEPS=ON \
+            -DCIO_LIO_MAP_BUILD_AMENT_PACKAGE=OFF \
+            -DCIO_LIO_CORE_BUILD_AMENT_PACKAGE=OFF \
+            -DCIO_LIO_MAP_BUILD_TESTS=OFF \
+            -DCIO_LIO_CORE_BUILD_TESTS=OFF
       - name: Build
         shell: bash
         run: cmake --build build

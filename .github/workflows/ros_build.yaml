@@ -10,7 +10,7 @@ jobs:
     outputs:
       continue_run: ${{ steps.check.outputs.continue_run }}
     env:
-      IGNORED_FOLDERS: "cio_lio/python|docs|tests/python|tests/core|cmake/dependencies/catch2"
+      IGNORED_FOLDERS: "python|docs|tests/python"
       IGNORED_FILES: "pyproject.toml|CHANGELOG.rst|LICENSE|README.md"
     steps:
       - uses: actions/checkout@v6
@@ -64,9 +64,16 @@ jobs:
         run: |
           . /opt/ros/${{ matrix.ros_distro }}/setup.sh
           colcon build --event-handlers console_direct+ \
-            --cmake-args -DCIO_LIO_FETCH_CONTENT_DEPS=ON -DCIO_LIO_BUILD_TESTS=ON
+            --cmake-args \
+            -DCIO_LIO_MAP_FETCH_CONTENT_DEPS=ON \
+            -DCIO_LIO_CORE_FETCH_CONTENT_DEPS=ON \
+            -DCIO_LIO_ROS_FETCH_CONTENT_DEPS=ON \
+            -DCIO_LIO_MAP_BUILD_TESTS=ON \
+            -DCIO_LIO_CORE_BUILD_TESTS=ON
       - name: Run core C++ tests via colcon
         run: |
           . /opt/ros/${{ matrix.ros_distro }}/setup.sh
-          colcon test --packages-select cio_lio --event-handlers console_direct+ --return-code-on-test-failure
+          # cio_lio_ros has no C++ unit tests yet (see CLAUDE.md); cio_lio is a
+          # trivial metapackage with nothing to test.
+          colcon test --packages-select cio_lio_map cio_lio_core --event-handlers console_direct+ --return-code-on-test-failure
           colcon test-result --verbose
