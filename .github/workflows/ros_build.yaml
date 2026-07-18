@@ -53,7 +53,6 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: Cionix90/cio_lio_msgs
-          token: ${{ secrets.CIO_LIO_MSGS_TOKEN }}
           fetch-depth: 0
           path: src/cio_lio_msgs
       - name: Install build tools
