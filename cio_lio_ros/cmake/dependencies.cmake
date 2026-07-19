@@ -33,6 +33,8 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.28")
   list(APPEND CIO_LIO_FETCHCONTENT_COMMON_FLAGS EXCLUDE_FROM_ALL)
 endif()
 
+include(${CMAKE_CURRENT_LIST_DIR}/mock_find_package.cmake)
+
 if(CIO_LIO_ROS_FETCH_CONTENT_DEPS)
   include(${CMAKE_CURRENT_LIST_DIR}/dependencies/json/nlohmann_json.cmake)
 endif()

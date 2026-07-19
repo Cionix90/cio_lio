@@ -39,8 +39,14 @@ include(cmake/dependencies.cmake)
 include(cmake/compat_target_sources.cmake)
 
 find_package(nlohmann_json REQUIRED CONFIG)
-find_package(Eigen3 3.4 REQUIRED CONFIG)
-find_package(Sophus REQUIRED CONFIG)
+
+# Eigen3::Eigen / Sophus::Sophus are owned by cio_lio_map and are not resolved here
+# directly: they flow in transitively via cio_lio_core::core -> cio_lio_map::map,
+# both in the imported path (cio_lio_core exports cio_lio_map as a dependency, which
+# itself exports Eigen3/Sophus) and in the sibling-source fallback path below (real
+# build-tree targets, propagated via PUBLIC target_link_libraries). Resolving them
+# here too would race the fallback's FetchContent and fail with a duplicate
+# Sophus::Sophus/Eigen3::Eigen target error.
 
 find_package(ament_cmake REQUIRED)
 

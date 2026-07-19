@@ -36,7 +36,7 @@ jobs:
         include:
           - { ros_distro: humble,  container_image: "osrf/ros:humble-desktop" }
           - { ros_distro: jazzy,   container_image: "osrf/ros:jazzy-desktop" }
-          - { ros_distro: kilted,  container_image: "osrf/ros:kilted-desktop" }
+          - { ros_distro: lyrical,  container_image: "osrf/ros:lyrical-desktop" }
           - { ros_distro: rolling, container_image: "osrf/ros:rolling-desktop" }
     container:
       image: ${{ matrix.container_image }}
