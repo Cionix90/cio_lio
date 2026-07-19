@@ -21,7 +21,7 @@
 # SOFTWARE.
 
 cmake_minimum_required(VERSION 3.22.0)
-project(cio_lio_map LANGUAGES CXX)
+project(cio_lio_map LANGUAGES C CXX)
 
 if(POLICY CMP0135)
   cmake_policy(SET CMP0135 NEW)
