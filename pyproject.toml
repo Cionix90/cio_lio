@@ -53,7 +53,7 @@ Homepage = "https://github.com/PRBonn/cio_lio"
 cio_lio = "cio_lio.cli:app"
 
 [tool.scikit-build]
-wheel.packages = ["cio_lio/python/cio_lio"]
+wheel.packages = ["python/cio_lio"]
 build-dir = "build/{wheel_tag}"
 build.verbose = true
 editable.mode = "redirect"
@@ -61,14 +61,18 @@ editable.rebuild = true
 editable.verbose = true
 
 [tool.scikit-build.cmake]
-source-dir = "cio_lio/python/pybind"
+source-dir = "python/pybind"
 version = ">=3.28"
 build-type = "Release"
 
 [tool.scikit-build.cmake.define]
 CMAKE_EXPORT_COMPILE_COMMANDS = "ON"
-CIO_LIO_FETCH_CONTENT_DEPS = "ON"
-CIO_LIO_BUILD_ROS = "OFF"
+CIO_LIO_MAP_FETCH_CONTENT_DEPS = "ON"
+CIO_LIO_CORE_FETCH_CONTENT_DEPS = "ON"
+CIO_LIO_MAP_BUILD_AMENT_PACKAGE = "OFF"
+CIO_LIO_CORE_BUILD_AMENT_PACKAGE = "OFF"
+CIO_LIO_MAP_BUILD_TESTS = "OFF"
+CIO_LIO_CORE_BUILD_TESTS = "OFF"
 
 [tool.cibuildwheel]
 environment = { GIT_LFS_SKIP_SMUDGE = "1" }

@@ -10,7 +10,7 @@ jobs:
     outputs:
       continue_run: ${{ steps.check.outputs.continue_run }}
     env:
-      IGNORED_FOLDERS: "cio_lio/ros|tests/core|cmake/dependencies/catch2|docs|launch|config"
+      IGNORED_FOLDERS: "cio_lio_ros|cio_lio_map/tests|cio_lio_core/tests|docs"
       IGNORED_FILES: "colcon.pkg|package.xml|rosdoc2.yaml|CHANGELOG.rst|LICENSE|README.md"
     steps:
       - uses: actions/checkout@v6
@@ -38,8 +38,8 @@ jobs:
           - ubuntu-22.04-arm
           - ubuntu-24.04
           - ubuntu-24.04-arm
-          - macos-14
-          - macos-15
+          - ubuntu-26.04
+          - ubuntu-26.04-arm
           - windows-2022
     env:
       GIT_LFS_SKIP_SMUDGE: 1
@@ -70,8 +70,8 @@ jobs:
           - ubuntu-22.04-arm
           - ubuntu-24.04
           - ubuntu-24.04-arm
-          - macos-14
-          - macos-15
+          - ubuntu-26.04
+          - ubuntu-26.04-arm
           - windows-2022
     env:
       GIT_LFS_SKIP_SMUDGE: 1
