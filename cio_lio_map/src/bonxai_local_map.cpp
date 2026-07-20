@@ -162,6 +162,11 @@ namespace cio_lio::map
             transformed_points.push_back(pose * point);
         }
         add_points(transformed_points);
+        remove_points_far_from_location(pose.translation());
+        if (++updates_since_last_release_ >= kReleaseMemoryEveryNUpdates) {
+            release_unused_memory();
+            updates_since_last_release_ = 0;
+        }
     }
 
     template <VoxelCellType CellType>

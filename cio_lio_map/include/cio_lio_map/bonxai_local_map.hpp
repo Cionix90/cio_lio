@@ -71,5 +71,7 @@ namespace cio_lio::map
             std::unique_ptr<Bonxai::VoxelGrid<CellType>> voxelgrid_;
             std::list<Bonxai::CoordT> cells_to_update_;
             static constexpr int kUpdateEveryNPoints = 8;
+            unsigned int updates_since_last_release_ = 0;
+            static constexpr unsigned int kReleaseMemoryEveryNUpdates = 50;
     };
 }
