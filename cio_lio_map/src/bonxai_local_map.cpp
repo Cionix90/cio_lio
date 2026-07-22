@@ -173,7 +173,9 @@ namespace cio_lio::map
     void BonxaiLocalMap<CellType>::pointcloud(std::vector<Eigen::Vector3d>& points) const
     {
         points.clear();
-        points.reserve(voxelgrid_->activeCellsCount() * CellType::maxPointsPerVoxel);
+        // Each cell currently synthesizes a single representative point (its
+        // mean) rather than returning stored raw points, see get_points().
+        points.reserve(voxelgrid_->activeCellsCount());
         typename Bonxai::VoxelGrid<CellType>::ConstAccessor accessor = voxelgrid_->createConstAccessor();
         voxelgrid_->forEachCell([&points,&accessor](const CellType& cov_info, const Bonxai::CoordT& )
         {
