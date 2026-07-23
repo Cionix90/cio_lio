@@ -2,28 +2,21 @@
 #include <Eigen/src/Core/Matrix.h>
 #include <sophus/so3.hpp>
 namespace cio_lio::map  {
-    
+
     CovarianceInformedCell::CovarianceInformedCell():
     accumulated_points_(0),
     mean_(Eigen::Vector3d::Zero()),
     covariance_sum_(Eigen::Matrix3d::Zero()),
-    covariance_(Eigen::Matrix3d::Identity()),
     information_matrix_(Eigen::Matrix3d::Identity()),
     dirty_(false)
-    {
-        points_.reserve(maxPointsPerVoxel);
-    };
+    {};
 
     CovarianceInformedCell::CovarianceInformedCell(const Eigen::Vector3d& init_point):
     accumulated_points_(1),
     mean_(init_point),
     covariance_sum_(Eigen::Matrix3d::Zero()),
-    covariance_(Eigen::Matrix3d::Identity()),
     information_matrix_(Eigen::Matrix3d::Identity())
-    {
-        points_.reserve(maxPointsPerVoxel);
-        points_.push_back(init_point);
-    };
+    {};
 
     void CovarianceInformedCell::add_point(const Eigen::Vector3d& point)
     {
@@ -33,10 +26,20 @@ namespace cio_lio::map  {
         const Eigen::Vector3d delta2 = point - mean_;
         covariance_sum_ += delta * delta2.transpose();
 
-        if (points_.size() < points_.capacity()) {
-            points_.push_back(point);
-        }
         dirty_ = true;
+    }
+
+    Eigen::Matrix3d CovarianceInformedCell::compute_covariance() const
+    {
+        if (accumulated_points_ < kMinPointsForCovariance)
+        {
+            return Eigen::Matrix3d::Identity();
+        }
+
+        const double kMinVariance = 1e-4;
+        Eigen::Matrix3d covariance = covariance_sum_ / (static_cast<double>(accumulated_points_) - 1);
+        covariance += kMinVariance * Eigen::Matrix3d::Identity();
+        return covariance;
     }
 
     void CovarianceInformedCell::update_information()
@@ -47,27 +50,23 @@ namespace cio_lio::map  {
 
         if (accumulated_points_ < kMinPointsForCovariance)
         {
-            covariance_ = Eigen::Matrix3d::Identity();
             information_matrix_ = Eigen::Matrix3d::Identity();
             dirty_ = false;
             return;
         }
 
-        covariance_ = covariance_sum_ / (static_cast<double>(accumulated_points_) - 1);
-        const double kMinVariance = 1e-4; 
-        covariance_ += kMinVariance * Eigen::Matrix3d::Identity();
-        information_matrix_ = covariance_.inverse();
+        information_matrix_ = compute_covariance().inverse();
         dirty_ = false;
     }
 
     void CovarianceInformedCell::get_points(PointList& points) const
     {
-        points = points_;
+        points.assign(1, mean_);
     }
 
     void CovarianceInformedCell::get_information(visualizeInformation& info) const
     {
-        info = std::make_tuple(mean_, covariance_, accumulated_points_);
+        info = std::make_tuple(mean_, compute_covariance(), accumulated_points_);
     }
 
     double CovarianceInformedCell::get_distance(const Eigen::Vector3d& point) const

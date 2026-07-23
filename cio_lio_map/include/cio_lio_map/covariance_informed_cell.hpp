@@ -28,11 +28,10 @@ namespace cio_lio::map {
             double get_distance(const Eigen::Vector3d& point) const;
             static constexpr std::size_t maxPointsPerVoxel = cio_lio::map::kMaxPointsPerVoxel;
         private:
-            PointList points_;
+            Eigen::Matrix3d compute_covariance() const;
             int accumulated_points_;
             Eigen::Vector3d mean_;
             Eigen::Matrix3d covariance_sum_;
-            Eigen::Matrix3d covariance_;
             Eigen::Matrix3d information_matrix_;
             bool dirty_{true};
             static constexpr int kMinPointsForCovariance = 5;
