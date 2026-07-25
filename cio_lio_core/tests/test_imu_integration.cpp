@@ -46,8 +46,8 @@ LIO::Config default_config() {
   cfg.min_range = 0.5;
   cfg.max_range = 50.0;
   cfg.voxel_size = 0.5;
+  cfg.scan_voxel_size = 0.5;
   cfg.deskew = true;
-  cfg.double_downsample = true;
   return cfg;
 }
 

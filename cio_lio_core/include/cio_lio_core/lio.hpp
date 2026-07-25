@@ -34,6 +34,9 @@ namespace cio_lio::core  {
         /** Size of voxel grid (m). */
         double voxel_size = 1.0;
 
+        /** Size of voxel grid used to downsample the incoming scan (m), independent from the map's own voxel_size. */
+        double scan_voxel_size = 1.0;
+
         /** Max points per voxel. */
         unsigned int max_points_per_voxel = 20;
 
@@ -58,11 +61,11 @@ namespace cio_lio::core  {
         /** Maximum expected jerk (m/s³). */
         double max_expected_jerk = 3;
 
-        /** Enable double downsampling. */
-        bool double_downsample = true;
-
         /** Minimum weight for orientation regularization. */
         double min_beta = 200;
+
+        /** Restrict ICP correspondence search to the query point's own cell instead of the surrounding 27. */
+        bool single_cell_search = true;
 
         /** Maximum allowed translation delta from the ICP prior before rejecting the update. */
         double max_pose_delta = 1.0;

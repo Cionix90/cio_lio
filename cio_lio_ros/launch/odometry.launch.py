@@ -127,6 +127,12 @@ configurable_parameters = [
         "description": "Voxel size for the local map (meters) used for odometry",
     },
     {
+        "name": "scan_voxel_size",
+        "default": "1.0",
+        "type": "float",
+        "description": "Voxel size used to downsample the incoming scan (meters), independent from voxel_size",
+    },
+    {
         "name": "max_points_per_voxel",
         "default": "20",
         "type": "int",
@@ -192,10 +198,10 @@ configurable_parameters = [
         "description": "Max expected jerk (m/s^3)",
     },
     {
-        "name": "double_downsample",
+        "name": "single_cell_search",
         "default": "true",
         "type": "bool",
-        "description": "Double downsample the input cloud before registration. Useful for dense Lidars. Can be disabled for sparse lidars.",
+        "description": "Restrict ICP correspondence search to the query point's own voxel cell instead of the surrounding 27.",
     },
     {
         "name": "min_beta",
