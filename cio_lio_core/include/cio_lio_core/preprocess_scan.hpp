@@ -9,7 +9,6 @@ namespace cio_lio::core {
 struct PreprocessingResult {
   Vector3dVector filtered_frame;
   Vector3dVector keypoints;
-  Vector3dVector map_frame; // populated only when config.double_downsample; empty otherwise
 };
 
 // clip and downsample the input cloud

@@ -28,6 +28,7 @@ namespace cio_lio::map
     {
         double voxel_size;
         double clipping_distance;
+        bool single_cell_search = true;
     };
     class covarianceInformation
     {
@@ -68,6 +69,7 @@ namespace cio_lio::map
             void add_points( const std::vector<Eigen::Vector3d>& points);
             void update_cells();
             double clipping_distance_;
+            bool single_cell_search_;
             std::unique_ptr<Bonxai::VoxelGrid<CellType>> voxelgrid_;
             std::list<Bonxai::CoordT> cells_to_update_;
             static constexpr int kUpdateEveryNPoints = 8;

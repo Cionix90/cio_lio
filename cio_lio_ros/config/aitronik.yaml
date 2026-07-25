@@ -24,6 +24,7 @@ odom_at_imu_rate: false
 # lio config
 deskew: false
 voxel_size: 1.0
+scan_voxel_size: 1.0
 max_points_per_voxel: 20
 max_range: 100.0
 min_range: 1.0
@@ -31,7 +32,7 @@ max_correspondence_distance: 0.5
 convergence_criterion: 0.00001
 max_num_threads: 0
 initialization_phase: false
-double_downsample: true
+single_cell_search: false
 max_expected_jerk: 3.0
 min_beta: 200.0
 max_pose_delta: 1.0

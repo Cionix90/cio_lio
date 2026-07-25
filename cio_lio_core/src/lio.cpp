@@ -244,7 +244,7 @@ inline Sophus::SO3d align_accel_to_z_world(const Eigen::Vector3d& accel) {
 
 namespace cio_lio::core {
     LIO::LIO(const Config& config_)
-        : config(config_), map(localMapConfiguration{.voxel_size = config_.voxel_size, .clipping_distance =config_.max_range}) {
+        : config(config_), map(localMapConfiguration{.voxel_size = config_.voxel_size, .clipping_distance =config_.max_range, .single_cell_search = config_.single_cell_search}) {
     // Pin TBB's worker pool to config.max_num_threads (0 = leave at TBB default).
     [[maybe_unused]] static const auto tbb_thread_limit = [&] {
         const int threads = config.max_num_threads > 0 ? config.max_num_threads : tbb::this_task_arena::max_concurrency();
@@ -295,7 +295,7 @@ namespace cio_lio::core {
     imu_state = lidar_state;
     auto preproc = preprocess_scan(scan, config);
     if (!config.initialization_phase) {
-        map.update(config.double_downsample ? preproc.map_frame : preproc.keypoints, lidar_state.pose);
+        map.update(preproc.keypoints, lidar_state.pose);
         std::cout << "[INFO] Odometry map frame initialized with first lidar scan.\n";
     }
     return std::move(preproc.filtered_frame);
@@ -474,7 +474,7 @@ namespace cio_lio::core {
         throw std::invalid_argument(error_msg);
     }
 
-    const Vector3dVector& map_input = config.double_downsample ? preproc_result.map_frame : preproc_result.keypoints;
+    const Vector3dVector& map_input = preproc_result.keypoints;
     bool accept_icp_update = true;
     Sophus::SE3d candidate_pose = initial_guess;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
