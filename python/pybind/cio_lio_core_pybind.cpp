@@ -76,7 +76,9 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_property_readonly("accepted_pose",
                               [](const LIO::ICPDebugInfo& self) { return self.accepted_pose.matrix(); })
       .def_readonly("accepted", &LIO::ICPDebugInfo::accepted)
-      .def_readonly("delta_norm", &LIO::ICPDebugInfo::delta_norm);
+      .def_readonly("delta_norm", &LIO::ICPDebugInfo::delta_norm)
+      .def_readonly("preprocess_time_ms", &LIO::ICPDebugInfo::preprocess_time_ms)
+      .def_readonly("icp_time_ms", &LIO::ICPDebugInfo::icp_time_ms);
 #endif
 
   py::class_<LIO>(m, "_LIO")

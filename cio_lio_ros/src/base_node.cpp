@@ -90,6 +90,8 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   debug_initial_guess_publisher = node->create_publisher<nav_msgs::msg::Odometry>("cio_lio/debug/initial_guess", publisher_qos);
   debug_optimized_pose_publisher = node->create_publisher<nav_msgs::msg::Odometry>("cio_lio/debug/optimized_pose", publisher_qos);
   debug_accepted_pose_publisher = node->create_publisher<nav_msgs::msg::Odometry>("cio_lio/debug/accepted_pose", publisher_qos);
+  debug_preprocess_time_publisher = node->create_publisher<std_msgs::msg::Float64>("cio_lio/debug/preprocess_time_ms", publisher_qos);
+  debug_icp_time_publisher = node->create_publisher<std_msgs::msg::Float64>("cio_lio/debug/icp_time_ms", publisher_qos);
 #endif
 
   publish_lidar_acceleration = node->declare_parameter<bool>("publish_lidar_acceleration", publish_lidar_acceleration);
@@ -293,6 +295,14 @@ void BaseNode::publish_lidar_outputs(const core::Vector3dVector& deskewed_frame)
     accepted_pose_msg.child_frame_id = base_frame;
     accepted_pose_msg.pose.pose = utils::sophus_to_pose(debug_info.accepted_pose);
     debug_accepted_pose_publisher->publish(accepted_pose_msg);
+
+    std_msgs::msg::Float64 preprocess_time_msg;
+    preprocess_time_msg.data = debug_info.preprocess_time_ms;
+    debug_preprocess_time_publisher->publish(preprocess_time_msg);
+
+    std_msgs::msg::Float64 icp_time_msg;
+    icp_time_msg.data = debug_info.icp_time_ms;
+    debug_icp_time_publisher->publish(icp_time_msg);
   }
 #endif
   if (publish_lidar_acceleration) {

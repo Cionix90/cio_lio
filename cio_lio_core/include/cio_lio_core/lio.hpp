@@ -84,6 +84,10 @@ namespace cio_lio::core  {
     Sophus::SE3d accepted_pose;
     bool accepted = false;
     double delta_norm = 0.0;
+    /** Wall-clock time spent deskewing/downsampling the scan (ms). Investigation-only, Task 22. */
+    double preprocess_time_ms = 0.0;
+    /** Wall-clock time spent in the ICP registration loop (ms). Investigation-only, Task 22. */
+    double icp_time_ms = 0.0;
   };
 
   std::optional<ICPDebugInfo> last_debug_info;

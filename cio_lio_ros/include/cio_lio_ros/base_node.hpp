@@ -45,6 +45,7 @@
 #include <rclcpp/node_options.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
+#include <std_msgs/msg/float64.hpp>
 #include <tf2_ros/buffer.h>
 #include <tf2_ros/transform_broadcaster.h>
 #include <tf2_ros/transform_listener.h>
@@ -96,6 +97,9 @@ public:
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr debug_initial_guess_publisher;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr debug_optimized_pose_publisher;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr debug_accepted_pose_publisher;
+  // Investigation-only, Task 22: per-scan phase timing.
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_preprocess_time_publisher;
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_icp_time_publisher;
 #endif
 
   // map publish thread
