@@ -16,15 +16,8 @@ PreprocessingResult preprocess_scan(const Vector3dVector& frame, const LIO::Conf
   });
   clipped_frame.shrink_to_fit();
 
-  if (config.double_downsample) {
-    Vector3dVector downsampled_frame = voxel_down_sample(clipped_frame, config.voxel_size * 0.5);
-    Vector3dVector keypoints = voxel_down_sample(downsampled_frame, config.voxel_size * 1.5);
-    return {.filtered_frame = std::move(clipped_frame),
-            .keypoints = std::move(keypoints),
-            .map_frame = std::move(downsampled_frame)};
-  }
-  Vector3dVector keypoints = voxel_down_sample(clipped_frame, config.voxel_size);
-  return {.filtered_frame = std::move(clipped_frame), .keypoints = std::move(keypoints), .map_frame = {}};
+  Vector3dVector keypoints = voxel_down_sample(clipped_frame, config.scan_voxel_size);
+  return {.filtered_frame = std::move(clipped_frame), .keypoints = std::move(keypoints)};
 }
 
 } // namespace cio_lio::core

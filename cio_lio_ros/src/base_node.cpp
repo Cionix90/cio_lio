@@ -44,6 +44,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    deskew,
                                    max_iterations,
                                    voxel_size,
+                                   scan_voxel_size,
                                    max_points_per_voxel,
                                    max_range,
                                    min_range,
@@ -52,7 +53,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    max_num_threads,
                                    initialization_phase,
                                    max_expected_jerk,
-                                   double_downsample,
+                                   single_cell_search,
                                    min_beta,
                                    max_pose_delta)
 } // namespace cio_lio::core
@@ -122,6 +123,7 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   lio_config.max_iterations =
       static_cast<size_t>(node->declare_parameter<int>("max_iterations", static_cast<int>(lio_config.max_iterations)));
   lio_config.voxel_size = node->declare_parameter<double>("voxel_size", lio_config.voxel_size);
+  lio_config.scan_voxel_size = node->declare_parameter<double>("scan_voxel_size", lio_config.scan_voxel_size);
   lio_config.max_points_per_voxel =
       static_cast<int>(node->declare_parameter<int>("max_points_per_voxel", static_cast<int>(lio_config.max_points_per_voxel)));
   lio_config.max_range = node->declare_parameter<double>("max_range", lio_config.max_range);
@@ -135,7 +137,7 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   lio_config.initialization_phase =
       node->declare_parameter<bool>("initialization_phase", lio_config.initialization_phase);
   lio_config.max_expected_jerk = node->declare_parameter<double>("max_expected_jerk", lio_config.max_expected_jerk);
-  lio_config.double_downsample = node->declare_parameter<bool>("double_downsample", lio_config.double_downsample);
+  lio_config.single_cell_search = node->declare_parameter<bool>("single_cell_search", lio_config.single_cell_search);
   lio_config.min_beta = node->declare_parameter<double>("min_beta", lio_config.min_beta);
   lio_config.max_pose_delta = node->declare_parameter<double>("max_pose_delta", lio_config.max_pose_delta);
   lio = std::make_unique<core::LIO>(lio_config);

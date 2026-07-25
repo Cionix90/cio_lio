@@ -113,6 +113,7 @@ constexpr double NOISY_GYRO_STDDEV = 5e-3;  // rad/s
 TEST_CASE("First scan: empty map -> populated, single pose at lidar_state.time", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
   const auto ts = linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END);
@@ -132,6 +133,7 @@ TEST_CASE("First scan: empty map -> populated, single pose at lidar_state.time",
 TEST_CASE("Identity registration: same cloud twice -> pose ~= identity", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -147,6 +149,7 @@ TEST_CASE("Identity registration: same cloud twice -> pose ~= identity", "[regis
 TEST_CASE("deskew = false: register_scan still produces a valid pose", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   cfg.deskew = false;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
@@ -163,6 +166,7 @@ TEST_CASE("deskew = false: register_scan still produces a valid pose", "[registe
 TEST_CASE("Pure translation: recover +1m in x", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -190,6 +194,7 @@ TEST_CASE("Pure translation: recover +1m in x", "[register_scan]") {
 TEST_CASE("Rejected ICP update falls back to the IMU-based prior state", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3;
+  cfg.scan_voxel_size = 0.3;
   cfg.max_pose_delta = 0.0;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
@@ -216,6 +221,7 @@ TEST_CASE("Rejected ICP update falls back to the IMU-based prior state", "[regis
 TEST_CASE("Pure rotation: recover 5 deg yaw", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -248,6 +254,7 @@ TEST_CASE("Pure rotation: recover 5 deg yaw", "[register_scan]") {
 TEST_CASE("Full SE(3): translation + rotation combined", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -282,6 +289,7 @@ TEST_CASE("Full SE(3): translation + rotation combined", "[register_scan]") {
 TEST_CASE("Noisy: pure translation +1m in x", "[register_scan][!mayfail]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -309,6 +317,7 @@ TEST_CASE("Noisy: pure translation +1m in x", "[register_scan][!mayfail]") {
 TEST_CASE("Noisy: pure rotation 5 deg yaw", "[register_scan][!mayfail]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -338,6 +347,7 @@ TEST_CASE("Noisy: pure rotation 5 deg yaw", "[register_scan][!mayfail]") {
 TEST_CASE("Noisy: full SE(3) translation + rotation", "[register_scan][!mayfail]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -368,6 +378,7 @@ TEST_CASE("Noisy: full SE(3) translation + rotation", "[register_scan][!mayfail]
 TEST_CASE("register_scan: empty timestamps throws instead of UB", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
   const TimestampVector empty_timestamps;

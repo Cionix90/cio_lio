@@ -95,6 +95,7 @@ namespace cio_lio::map
     template <VoxelCellType CellType>
     BonxaiLocalMap<CellType>::BonxaiLocalMap(const localMapConfiguration& config):
     clipping_distance_(config.clipping_distance),
+    single_cell_search_(config.single_cell_search),
     voxelgrid_(std::make_unique<Bonxai::VoxelGrid<CellType>>(config.voxel_size))
     {}
     template <VoxelCellType CellType>
@@ -239,18 +240,30 @@ namespace cio_lio::map
         typename Bonxai::VoxelGrid<CellType>::ConstAccessor accessor = voxelgrid_->createConstAccessor();
         Bonxai::CoordT coord = voxelgrid_->posToCoord(query);
         Bonxai::CoordT closest_coord = coord;
-        for(const auto& shift : voxel_shifts())
+        if(single_cell_search_)
         {
-            Bonxai::CoordT neighbor_coord = coord + shift;
-            
-            const CellType* cell = accessor.value(neighbor_coord);
+            const CellType* cell = accessor.value(coord);
             if(cell != nullptr)
             {
-                double distance = cell->get_distance(query);
-                if(distance < closest_distance)
+                closest_distance = cell->get_distance(query);
+                closest_coord = coord;
+            }
+        }
+        else
+        {
+            for(const auto& shift : voxel_shifts())
+            {
+                Bonxai::CoordT neighbor_coord = coord + shift;
+
+                const CellType* cell = accessor.value(neighbor_coord);
+                if(cell != nullptr)
                 {
-                    closest_distance = distance;
-                    closest_coord = neighbor_coord;
+                    double distance = cell->get_distance(query);
+                    if(distance < closest_distance)
+                    {
+                        closest_distance = distance;
+                        closest_coord = neighbor_coord;
+                    }
                 }
             }
         }
