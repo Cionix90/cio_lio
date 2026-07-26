@@ -29,6 +29,7 @@
 #include "cio_lio_map/util.hpp"
 // other
 #include <Eigen/Core>
+#include <chrono>
 #include <sophus/se3.hpp>
 // tbb
 #include <tbb/blocked_range.h>
@@ -489,8 +490,16 @@ namespace cio_lio::core {
     mean_body_acceleration = kf_step.updated.mean;
     body_acceleration_covariance = kf_step.updated.covariance;
 
-    SortBasedVoxelDownsampler* const sort_based_downsampler =
-        _sort_based_downsampler.has_value() ? &*_sort_based_downsampler : nullptr;
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+    const auto preprocess_start_time = std::chrono::steady_clock::now();
+#endif
+    auto preproc_result =
+        config.deskew ? preprocess_scan(deskew_scan(scan, timestamps, current_lidar_time, relative_pose_at_time), config)
+                        : preprocess_scan(scan, config);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+    const double preprocess_time_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - preprocess_start_time).count();
+#endif
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
     double clip_time_ms = 0.0;
