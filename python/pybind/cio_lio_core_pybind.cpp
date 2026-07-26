@@ -64,7 +64,10 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readwrite("max_expected_jerk", &LIO::Config::max_expected_jerk)
       .def_readwrite("single_cell_search", &LIO::Config::single_cell_search)
       .def_readwrite("min_beta", &LIO::Config::min_beta)
-      .def_readwrite("max_pose_delta", &LIO::Config::max_pose_delta);
+      .def_readwrite("max_pose_delta", &LIO::Config::max_pose_delta)
+      .def_readwrite("downsample_before_deskew", &LIO::Config::downsample_before_deskew)
+      .def_readwrite("deskew_time_bucket_eps", &LIO::Config::deskew_time_bucket_eps)
+      .def_readwrite("use_sort_based_downsampler", &LIO::Config::use_sort_based_downsampler);
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
   py::class_<LIO::ICPDebugInfo>(m, "_ICPDebugInfo")
@@ -77,7 +80,12 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_property_readonly("accepted_pose",
                               [](const LIO::ICPDebugInfo& self) { return self.accepted_pose.matrix(); })
       .def_readonly("accepted", &LIO::ICPDebugInfo::accepted)
-      .def_readonly("delta_norm", &LIO::ICPDebugInfo::delta_norm);
+      .def_readonly("delta_norm", &LIO::ICPDebugInfo::delta_norm)
+      .def_readonly("preprocess_time_ms", &LIO::ICPDebugInfo::preprocess_time_ms)
+      .def_readonly("clip_time_ms", &LIO::ICPDebugInfo::clip_time_ms)
+      .def_readonly("deskew_time_ms", &LIO::ICPDebugInfo::deskew_time_ms)
+      .def_readonly("downsample_time_ms", &LIO::ICPDebugInfo::downsample_time_ms)
+      .def_readonly("icp_time_ms", &LIO::ICPDebugInfo::icp_time_ms);
 #endif
 
   py::class_<LIO>(m, "_LIO")

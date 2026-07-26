@@ -53,6 +53,37 @@ std::vector<Eigen::Vector3d> voxel_down_sample(const std::vector<Eigen::Vector3d
   return frame_downsampled;
 }
 
+std::pair<Vector3dVector, TimestampVector> voxel_down_sample(const Vector3dVector& frame,
+                                                              const TimestampVector& timestamps,
+                                                              const double voxel_size) {
+  struct VoxelClosestWithTime {
+    Eigen::Vector3d point;
+    Nsec timestamp{0};
+    double sq_dist = std::numeric_limits<double>::infinity();
+  };
+  const double inv_voxel_size = 1.0 / voxel_size;
+  std::unordered_map<Eigen::Vector3i, VoxelClosestWithTime, VoxelHash> grid;
+  grid.reserve(frame.size());
+  for (size_t i = 0; i < frame.size(); ++i) {
+    const auto& point = frame[i];
+    const auto voxel = point_to_voxel(point, inv_voxel_size);
+    const double sq_dist = (point - voxel_center(voxel, voxel_size)).squaredNorm();
+    auto& entry = grid[voxel];
+    if (sq_dist < entry.sq_dist) {
+      entry = VoxelClosestWithTime{point, timestamps[i], sq_dist};
+    }
+  }
+  Vector3dVector points_downsampled;
+  TimestampVector timestamps_downsampled;
+  points_downsampled.reserve(grid.size());
+  timestamps_downsampled.reserve(grid.size());
+  std::for_each(grid.cbegin(), grid.cend(), [&](const auto& voxel_and_point) {
+    points_downsampled.emplace_back(voxel_and_point.second.point);
+    timestamps_downsampled.emplace_back(voxel_and_point.second.timestamp);
+  });
+  return {std::move(points_downsampled), std::move(timestamps_downsampled)};
+}
+
 } // namespace cio_lio::map
 
 

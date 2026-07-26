@@ -2,6 +2,7 @@
 #include "cio_lio_map/bonxai_local_map.hpp"
 #include "cio_lio_map/voxel_cell.hpp"
 #include "cio_lio_map/covariance_informed_cell.hpp"
+#include "cio_lio_map/sort_based_voxel_downsampler.hpp"
 #include "cio_lio_map/util.hpp"
 #include <optional>
 namespace cio_lio::core  {
@@ -14,6 +15,7 @@ namespace cio_lio::core  {
     using cio_lio::map::IntervalStats;
     using cio_lio::map::localMapConfiguration;
     using cio_lio::map::Nsec;
+    using cio_lio::map::SortBasedVoxelDownsampler;
     using cio_lio::map::square;
     using cio_lio::map::State;
     using cio_lio::map::TimestampVector;
@@ -69,6 +71,22 @@ namespace cio_lio::core  {
 
         /** Maximum allowed translation delta from the ICP prior before rejecting the update. */
         double max_pose_delta = 1.0;
+
+        /** Task 30, Option 1: run range-clip + voxel-downsample on the raw scan first, then deskew only
+         *  the surviving downsampled points, instead of deskewing the full-resolution scan before
+         *  clip/downsample (the default, glim does the reordered version). */
+        bool downsample_before_deskew = false;
+
+        /** Task 30, Option 2: bucket per-point timestamps within this epsilon (s) before computing the
+         *  relative deskewing pose, so the expensive per-point Lie-group exponential map is evaluated
+         *  once per bucket instead of once per point. 0.0 (default) disables bucketing, i.e. the
+         *  original per-point behavior. */
+        double deskew_time_bucket_eps = 0.0;
+
+        /** Task 30, Option 3 / Task 21: use the parallel sort-based voxel downsampler
+         *  (SortBasedVoxelDownsampler) instead of the single-threaded hash-map based voxel_down_sample
+         *  for scan downsampling. Same "closest point to voxel center" semantics either way. */
+        bool use_sort_based_downsampler = false;
     };
     /** Configuration parameters. */
   Config config;
@@ -87,6 +105,17 @@ namespace cio_lio::core  {
     Sophus::SE3d accepted_pose;
     bool accepted = false;
     double delta_norm = 0.0;
+    /** Wall-clock time spent deskewing/clipping/downsampling the scan (ms), i.e.
+     *  clip_time_ms + deskew_time_ms + downsample_time_ms. Investigation-only, Task 22. */
+    double preprocess_time_ms = 0.0;
+    /** Wall-clock time spent range-clipping the scan (ms). Investigation-only, Task 30. */
+    double clip_time_ms = 0.0;
+    /** Wall-clock time spent deskewing the scan (ms). Investigation-only, Task 30. */
+    double deskew_time_ms = 0.0;
+    /** Wall-clock time spent voxel-downsampling the scan (ms). Investigation-only, Task 30. */
+    double downsample_time_ms = 0.0;
+    /** Wall-clock time spent in the ICP registration loop (ms). Investigation-only, Task 22. */
+    double icp_time_ms = 0.0;
   };
 
   std::optional<ICPDebugInfo> last_debug_info;
@@ -168,5 +197,9 @@ private:
 
   /** Angular velocity of last true IMU measurement expressed in base frame. */
   Eigen::Vector3d _last_real_base_imu_ang_vel = Eigen::Vector3d::Zero();
+
+  /** Only constructed when config.use_sort_based_downsampler is set (Task 30, Option 3). Owns its own
+   *  reusable scratch buffers, so it must persist across calls rather than being constructed per-scan. */
+  std::optional<SortBasedVoxelDownsampler> _sort_based_downsampler;
     };
 }

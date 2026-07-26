@@ -26,6 +26,8 @@
 #include <cmath>
 #include <sophus/se3.hpp>
 #include <cstdint>
+#include <utility>
+#include "cio_lio_map/util.hpp"
 
 namespace cio_lio::map {
 
@@ -35,6 +37,13 @@ namespace cio_lio::map {
 };
 /// Voxelize point cloud keeping the original coordinates
 std::vector<Eigen::Vector3d> voxel_down_sample(const std::vector<Eigen::Vector3d>& frame, const double voxel_size);
+
+/// Voxelize point cloud keeping the original coordinates, also carrying through the timestamp of
+/// whichever raw point was kept as each voxel's closest-to-center representative (Task 30, Option 1:
+/// lets downsampling run before deskewing while still giving deskew a timestamp per surviving point).
+std::pair<Vector3dVector, TimestampVector> voxel_down_sample(const Vector3dVector& frame,
+                                                              const TimestampVector& timestamps,
+                                                              const double voxel_size);
 
 inline Eigen::Vector3i point_to_voxel(const Eigen::Vector3d& point, const double inv_voxel_size) {
   return {static_cast<int>(std::floor(point.x() * inv_voxel_size)),

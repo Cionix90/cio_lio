@@ -108,6 +108,36 @@ void feed_imu_noisy(LIO& lio, double t_start, double t_end, int n,
 // IMU-derived initial guess noticeably.
 constexpr double NOISY_ACCEL_STDDEV = 0.05; // m/s^2
 constexpr double NOISY_GYRO_STDDEV = 5e-3;  // rad/s
+
+// Shared body for the Task 30 preprocessing-option correctness checks below: same combined
+// translation+rotation scenario as "Full SE(3): translation + rotation combined", just
+// parameterized on cfg so each option (and their combination) can be exercised without
+// duplicating the whole scenario per flag.
+Sophus::SE3d run_full_se3_case(LIO::Config cfg) {
+  cfg.voxel_size = 0.3;
+  cfg.scan_voxel_size = 0.3;
+  LIO lio(cfg);
+  const auto cloud = make_hollow_cube();
+
+  lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
+
+  const double yaw = 3.0 * M_PI / 180.0;
+  const Eigen::Vector3d t(0.5, 0.3, 0.0);
+  const Eigen::Vector3d a_body = 2.0 * t / (DT * DT);
+  const Eigen::Vector3d imu_accel = a_body + Eigen::Vector3d{0.0, 0.0, GRAVITY_MAG};
+  const Eigen::Vector3d omega(0.0, 0.0, yaw / DT);
+  feed_imu(lio, FIRST_SCAN_END + 0.05, SECOND_SCAN_END - 0.05, 10, imu_accel, omega);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(yaw), t);
+  const Sophus::SE3d T_inv = T_expected.inverse();
+  Vector3dVector cloud2;
+  cloud2.reserve(cloud.size());
+  for (const auto& p : cloud) {
+    cloud2.emplace_back(T_inv * p);
+  }
+  lio.register_scan(cloud2, instant_timestamps(cloud2.size(), SECOND_SCAN_END));
+  return lio.lidar_state.pose;
+}
 } // namespace
 
 TEST_CASE("First scan: empty map -> populated, single pose at lidar_state.time", "[register_scan]") {
@@ -278,6 +308,49 @@ TEST_CASE("Full SE(3): translation + rotation combined", "[register_scan]") {
   lio.register_scan(cloud2, instant_timestamps(cloud2.size(), SECOND_SCAN_END));
 
   REQUIRE(approx_equal(lio.lidar_state.pose, T_expected, 1e-2));
+}
+
+// ===========================================================================
+// Task 30 preprocessing options: each must still recover the same Full SE(3)
+// pose as the baseline (within the same tolerance), individually and combined.
+// ===========================================================================
+
+TEST_CASE("Task 30, Option 1: downsample_before_deskew=true still recovers Full SE(3)", "[register_scan][task30]") {
+  LIO::Config cfg{};
+  cfg.downsample_before_deskew = true;
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("Task 30, Option 2: deskew_time_bucket_eps set still recovers Full SE(3)", "[register_scan][task30]") {
+  LIO::Config cfg{};
+  cfg.deskew_time_bucket_eps = 1e-4; // 0.1ms, glim's starting point
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("Task 30, Option 3: use_sort_based_downsampler=true still recovers Full SE(3)", "[register_scan][task30]") {
+  LIO::Config cfg{};
+  cfg.use_sort_based_downsampler = true;
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("Task 30: all three options combined still recover Full SE(3)", "[register_scan][task30]") {
+  LIO::Config cfg{};
+  cfg.downsample_before_deskew = true;
+  cfg.deskew_time_bucket_eps = 1e-4;
+  cfg.use_sort_based_downsampler = true;
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
 }
 
 // ===========================================================================

@@ -215,6 +215,24 @@ configurable_parameters = [
         "type": "float",
         "description": "Maximum allowed translation delta from the IMU-based initial guess before skipping map updates for the current scan.",
     },
+    {
+        "name": "downsample_before_deskew",
+        "default": "false",
+        "type": "bool",
+        "description": "Task 30, Option 1: run range-clip + voxel-downsample on the raw scan first, then deskew only the surviving downsampled points, instead of deskewing the full-resolution scan before clip/downsample.",
+    },
+    {
+        "name": "deskew_time_bucket_eps",
+        "default": "0.0",
+        "type": "float",
+        "description": "Task 30, Option 2: bucket per-point timestamps within this epsilon (s) before computing the relative deskewing pose, so it's computed once per bucket instead of once per point. 0.0 disables bucketing.",
+    },
+    {
+        "name": "use_sort_based_downsampler",
+        "default": "false",
+        "type": "bool",
+        "description": "Task 30, Option 3: use the parallel sort-based voxel downsampler instead of the single-threaded hash-map based one for scan downsampling.",
+    },
     # lidar per-point timestamp processing parameters
     {
         "name": "lidar_timestamps.multiplier_to_seconds",

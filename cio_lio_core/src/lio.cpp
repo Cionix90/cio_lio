@@ -42,6 +42,7 @@
 #include <numeric>
 #include <optional>
 #include <stdexcept>
+#include <unordered_map>
 
 
 namespace {
@@ -110,13 +111,35 @@ template <typename Functor>
 Vector3dVector deskew_scan(const Vector3dVector& frame,
                            const TimestampVector& timestamps,
                            const Nsec end_time,
-                           const Functor& relative_pose_at_time) {
+                           const Functor& relative_pose_at_time,
+                           const double time_bucket_eps_s = 0.0) {
   const Sophus::SE3d scan_to_scan_motion_inverse = relative_pose_at_time(end_time).inverse();
+
+  if (time_bucket_eps_s <= 0.0) {
+    Vector3dVector deskewed(frame.size());
+    std::transform(frame.cbegin(), frame.cend(), timestamps.cbegin(), deskewed.begin(),
+                   [&](const Eigen::Vector3d& point, const Nsec timestamp) {
+                     return (scan_to_scan_motion_inverse * relative_pose_at_time(timestamp)) * point;
+                   });
+    return deskewed;
+  }
+
+  // Task 30, Option 2: bucket per-point timestamps within time_bucket_eps_s so the expensive
+  // relative_pose_at_time() (a real Sophus::SE3d::exp()) runs once per bucket instead of once per
+  // raw point, then apply the cached pose via a cheap lookup + transform. Mirrors glim's
+  // CloudDeskewing::deskew (0.1ms-deduplicated bucket table + SLERP-once-per-bucket).
+  const int64_t bucket_ns = static_cast<int64_t>(time_bucket_eps_s * 1e9);
+  std::unordered_map<int64_t, Sophus::SE3d> bucket_pose_cache;
+  bucket_pose_cache.reserve(frame.size());
   Vector3dVector deskewed(frame.size());
-  std::transform(frame.cbegin(), frame.cend(), timestamps.cbegin(), deskewed.begin(),
-                 [&](const Eigen::Vector3d& point, const Nsec timestamp) {
-                   return (scan_to_scan_motion_inverse * relative_pose_at_time(timestamp)) * point;
-                 });
+  for (size_t i = 0; i < frame.size(); ++i) {
+    const int64_t bucket_key = timestamps[i].count() / bucket_ns;
+    auto [it, inserted] = bucket_pose_cache.try_emplace(bucket_key, Sophus::SE3d{});
+    if (inserted) {
+      it->second = relative_pose_at_time(timestamps[i]);
+    }
+    deskewed[i] = (scan_to_scan_motion_inverse * it->second) * frame[i];
+  }
   return deskewed;
 }
 
@@ -250,6 +273,10 @@ namespace cio_lio::core {
         const int threads = config.max_num_threads > 0 ? config.max_num_threads : tbb::this_task_arena::max_concurrency();
         return tbb::global_control(tbb::global_control::max_allowed_parallelism, static_cast<size_t>(threads));
     }();
+    if (config.use_sort_based_downsampler) {
+        const int threads = config.max_num_threads > 0 ? config.max_num_threads : tbb::this_task_arena::max_concurrency();
+        _sort_based_downsampler.emplace(threads);
+    }
     }
     // ==========================
     //          private
@@ -293,7 +320,8 @@ namespace cio_lio::core {
     Vector3dVector LIO::bootstrap_first_scan(const Vector3dVector& scan, const Nsec current_lidar_time) {
     lidar_state.time = current_lidar_time;
     imu_state = lidar_state;
-    auto preproc = preprocess_scan(scan, config);
+    auto preproc =
+        preprocess_scan(scan, config, _sort_based_downsampler.has_value() ? &*_sort_based_downsampler : nullptr);
     if (!config.initialization_phase) {
         map.update(preproc.keypoints, lidar_state.pose);
         std::cout << "[INFO] Odometry map frame initialized with first lidar scan.\n";
@@ -461,20 +489,89 @@ namespace cio_lio::core {
     mean_body_acceleration = kf_step.updated.mean;
     body_acceleration_covariance = kf_step.updated.covariance;
 
-    auto preproc_result =
-        config.deskew ? preprocess_scan(deskew_scan(scan, timestamps, current_lidar_time, relative_pose_at_time), config)
-                        : preprocess_scan(scan, config);
+    SortBasedVoxelDownsampler* const sort_based_downsampler =
+        _sort_based_downsampler.has_value() ? &*_sort_based_downsampler : nullptr;
 
-    if (preproc_result.keypoints.size() < 10) {
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+    double clip_time_ms = 0.0;
+    double deskew_time_ms = 0.0;
+    double downsample_time_ms = 0.0;
+#endif
+    Vector3dVector filtered_frame;
+    Vector3dVector keypoints;
+
+    if (config.downsample_before_deskew) {
+        // Task 30, Option 1: clip + downsample the raw scan first (glim's order), then deskew only
+        // the surviving, already-reduced points.
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+        const auto clip_start_time = std::chrono::steady_clock::now();
+#endif
+        auto [clipped_points, clipped_timestamps] = clip_scan(scan, timestamps, config);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+        clip_time_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - clip_start_time).count();
+        const auto downsample_start_time = std::chrono::steady_clock::now();
+#endif
+        auto [downsampled_points, downsampled_timestamps] = downsample_scan(clipped_points, clipped_timestamps, config);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+        downsample_time_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                                       downsample_start_time)
+                                 .count();
+        const auto deskew_start_time = std::chrono::steady_clock::now();
+#endif
+        Vector3dVector deskewed = config.deskew
+            ? deskew_scan(downsampled_points, downsampled_timestamps, current_lidar_time, relative_pose_at_time,
+                          config.deskew_time_bucket_eps)
+            : std::move(downsampled_points);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+        deskew_time_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - deskew_start_time).count();
+#endif
+        // Under this ordering there's only ever one resolution: what would otherwise be a separate
+        // full-resolution "filtered_frame" is the same downsampled+deskewed set as the ICP keypoints.
+        keypoints = deskewed;
+        filtered_frame = std::move(deskewed);
+    } else {
+        // Original order: deskew the full-resolution scan first, then clip + downsample.
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+        const auto deskew_start_time = std::chrono::steady_clock::now();
+#endif
+        Vector3dVector deskewed_scan = config.deskew
+            ? deskew_scan(scan, timestamps, current_lidar_time, relative_pose_at_time, config.deskew_time_bucket_eps)
+            : scan;
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+        deskew_time_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - deskew_start_time).count();
+        const auto clip_start_time = std::chrono::steady_clock::now();
+#endif
+        filtered_frame = clip_scan(deskewed_scan, config);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+        clip_time_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - clip_start_time).count();
+        const auto downsample_start_time = std::chrono::steady_clock::now();
+#endif
+        keypoints = downsample_scan(filtered_frame, config, sort_based_downsampler);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+        downsample_time_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                                       downsample_start_time)
+                                 .count();
+#endif
+    }
+
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+    const double preprocess_time_ms = clip_time_ms + deskew_time_ms + downsample_time_ms;
+#endif
+
+    if (keypoints.size() < 10) {
         const std::string error_msg =
-            "Keypoints for ICP registration = " + std::to_string(preproc_result.keypoints.size()) +
+            "Keypoints for ICP registration = " + std::to_string(keypoints.size()) +
             ", this is too little for ICP and likely unintended. Input scan size = " + std::to_string(scan.size()) +
             ". Config voxel size = " + std::to_string(config.voxel_size) +
             ". Either the input scan is corrupt (empty) or the downsampling is too aggressive.";
         throw std::invalid_argument(error_msg);
     }
 
-    const Vector3dVector& map_input = preproc_result.keypoints;
+    const Vector3dVector& map_input = keypoints;
     bool accept_icp_update = true;
     Sophus::SE3d candidate_pose = initial_guess;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
@@ -485,11 +582,22 @@ namespace cio_lio::core {
     debug_info.accepted_pose = initial_guess;
     debug_info.accepted = false;
     debug_info.delta_norm = 0.0;
+    debug_info.preprocess_time_ms = preprocess_time_ms;
+    debug_info.clip_time_ms = clip_time_ms;
+    debug_info.deskew_time_ms = deskew_time_ms;
+    debug_info.downsample_time_ms = downsample_time_ms;
 #endif
     bool map_is_empty = map.empty();
     if (!map_is_empty) {
         SCOPED_PROFILER("ICP");
-        const Sophus::SE3d optimized_pose = icp(preproc_result.keypoints, map, initial_guess, config, kf_step.info);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+        const auto icp_start_time = std::chrono::steady_clock::now();
+#endif
+        const Sophus::SE3d optimized_pose = icp(keypoints, map, initial_guess, config, kf_step.info);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+        debug_info.icp_time_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - icp_start_time).count();
+#endif
 
         const Sophus::SE3d motion = initial_guess.inverse() * optimized_pose;
         const double delta_norm = motion.translation().norm();
@@ -547,7 +655,7 @@ namespace cio_lio::core {
 
     poses_with_timestamps.emplace_back(lidar_state.time, lidar_state.pose);
 
-    return std::move(preproc_result.filtered_frame);
+    return std::move(filtered_frame);
     }
 
     Vector3dVector LIO::register_scan(const Sophus::SE3d& extrinsic_lidar2base,

@@ -96,6 +96,13 @@ public:
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr debug_initial_guess_publisher;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr debug_optimized_pose_publisher;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr debug_accepted_pose_publisher;
+  // Investigation-only, Task 22: per-scan phase timing.
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_preprocess_time_publisher;
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_icp_time_publisher;
+  // Investigation-only, Task 30: 3-way split of preprocess_time_ms.
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_clip_time_publisher;
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_deskew_time_publisher;
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_downsample_time_publisher;
 #endif
 
   // map publish thread

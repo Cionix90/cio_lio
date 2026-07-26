@@ -27,6 +27,8 @@
 #include <tuple>
 #include <vector>
 
+using cio_lio::map::Nsec;
+using cio_lio::map::TimestampVector;
 using cio_lio::map::voxel_down_sample;
 
 namespace {
@@ -83,4 +85,45 @@ TEST_CASE("voxel_down_sample: doubling voxel size collapses points", "[voxel_dow
   const auto large = voxel_down_sample(points, 1.0);
   REQUIRE(small.size() == 2);
   REQUIRE(large.size() == 1);
+}
+
+TEST_CASE("voxel_down_sample (timestamped overload): empty input -> empty output", "[voxel_down_sample]") {
+  const std::vector<Eigen::Vector3d> empty_points;
+  const TimestampVector empty_timestamps;
+  const auto [points, timestamps] = voxel_down_sample(empty_points, empty_timestamps, 0.5);
+  REQUIRE(points.empty());
+  REQUIRE(timestamps.empty());
+}
+
+TEST_CASE("voxel_down_sample (timestamped overload): kept timestamp matches kept point's original one",
+          "[voxel_down_sample]") {
+  const double voxel_size = 1.0;
+  const std::vector<Eigen::Vector3d> points = {{0.1, 0.1, 0.1}, {0.2, 0.3, 0.4}, {0.5, 0.5, 0.5}};
+  const TimestampVector timestamps = {Nsec(10), Nsec(20), Nsec(30)};
+
+  const auto [downsampled_points, downsampled_timestamps] = voxel_down_sample(points, timestamps, voxel_size);
+  REQUIRE(downsampled_points.size() == 1);
+  REQUIRE(downsampled_timestamps.size() == 1);
+
+  const auto it = std::find(points.cbegin(), points.cend(), downsampled_points.front());
+  REQUIRE(it != points.cend());
+  const size_t index = static_cast<size_t>(std::distance(points.cbegin(), it));
+  REQUIRE(downsampled_timestamps.front() == timestamps[index]);
+}
+
+TEST_CASE("voxel_down_sample (timestamped overload): matches the non-timestamped overload's point selection",
+          "[voxel_down_sample]") {
+  const double voxel_size = 0.5;
+  const std::vector<Eigen::Vector3d> points = {
+      {0.0, 0.0, 0.0}, {10.0, 0.0, 0.0}, {0.0, 10.0, 0.0}, {0.0, 0.0, 10.0}, {10.0, 10.0, 10.0}};
+  TimestampVector timestamps(points.size());
+  for (size_t i = 0; i < points.size(); ++i) {
+    timestamps[i] = Nsec(static_cast<int64_t>(i));
+  }
+
+  const auto without_timestamps = voxel_down_sample(points, voxel_size);
+  const auto [with_timestamps, kept_timestamps] = voxel_down_sample(points, timestamps, voxel_size);
+
+  REQUIRE(with_timestamps.size() == without_timestamps.size());
+  REQUIRE(as_voxel_set(with_timestamps, voxel_size) == as_voxel_set(without_timestamps, voxel_size));
 }

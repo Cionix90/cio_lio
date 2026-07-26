@@ -133,6 +133,18 @@ class LIOConfig:
         Minimum scaling on the orientation regularisation weight. Set to -1 to disable the cost.
     max_pose_delta : float, default 1.0
         Maximum allowed translation delta from the initial guess before skipping map updates for the current scan.
+    downsample_before_deskew : bool, default False
+        Task 30, Option 1. If True, run range-clip + voxel-downsample on the raw scan first, then
+        deskew only the surviving downsampled points, instead of deskewing the full-resolution scan
+        before clip/downsample.
+    deskew_time_bucket_eps : float, default 0.0
+        Task 30, Option 2. Bucket per-point timestamps within this epsilon (seconds) before computing
+        the relative deskewing pose, so the expensive per-point pose computation runs once per bucket
+        instead of once per point. 0.0 (default) disables bucketing.
+    use_sort_based_downsampler : bool, default False
+        Task 30, Option 3. Use the parallel sort-based voxel downsampler instead of the
+        single-threaded hash-map based one for scan downsampling. Same closest-point-to-voxel-center
+        semantics either way.
     """
 
     deskew: bool = True
@@ -150,6 +162,9 @@ class LIOConfig:
     single_cell_search: bool = True
     min_beta: float = 200.0
     max_pose_delta: float = 1.0
+    downsample_before_deskew: bool = False
+    deskew_time_bucket_eps: float = 0.0
+    use_sort_based_downsampler: bool = False
 
     def to_pybind(self) -> _LIOConfig:
         cfg = _LIOConfig()
