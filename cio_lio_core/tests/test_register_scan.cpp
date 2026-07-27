@@ -353,6 +353,49 @@ TEST_CASE("Task 30: all three options combined still recover Full SE(3)", "[regi
   REQUIRE(approx_equal(pose, T_expected, 1e-2));
 }
 
+TEST_CASE("use_sort_based_map_update=true still recovers Full SE(3)", "[register_scan]") {
+  LIO::Config cfg{};
+  cfg.use_sort_based_map_update = true;
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("Task 30 options + use_sort_based_map_update combined still recover Full SE(3)", "[register_scan][task30]") {
+  LIO::Config cfg{};
+  cfg.downsample_before_deskew = true;
+  cfg.deskew_time_bucket_eps = 1e-4;
+  cfg.use_sort_based_downsampler = true;
+  cfg.use_sort_based_map_update = true;
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("power-of-two scan_voxel_size + first-wins reduce, combined with map update sorting, still "
+          "recover Full SE(3)",
+          "[register_scan][task30]") {
+  // downsample_before_deskew is intentionally left at its default (false): that path uses the
+  // timestamp-carrying downsample_scan() overload, which never reads effective_scan_voxel_size()/
+  // use_first_wins_reduce (out of scope, see plan) -- so this test exercises the non-timestamp
+  // overload instead, where the new options are actually wired in.
+  // run_full_se3_case() sets voxel_size = scan_voxel_size = 0.3 internally; this override takes
+  // effect instead, since use_power_of_two_scan_voxel_size derives scan_voxel_size from voxel_size.
+  // step=1 -> scan_voxel_size = 0.3 / 2 = 0.15, finer than the map's own voxel_size.
+  LIO::Config cfg{};
+  cfg.use_sort_based_downsampler = true;
+  cfg.use_sort_based_map_update = true;
+  cfg.use_power_of_two_scan_voxel_size = true;
+  cfg.scan_voxel_log2_step = 1;
+  cfg.use_first_wins_reduce = true;
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
 // ===========================================================================
 // Noisy variants. The IMU-derived initial guess is perturbed by Gaussian noise;
 // ICP has to refine it. Tagged [!mayfail] so a borderline failure surfaces in

@@ -21,10 +21,13 @@
 // SOFTWARE.
 
 #include "cio_lio_core/preprocess_scan.hpp"
+#include <algorithm>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 using cio_lio::core::clip_scan;
 using cio_lio::core::downsample_scan;
+using cio_lio::core::effective_scan_voxel_size;
 using cio_lio::core::LIO;
 using cio_lio::core::Nsec;
 using cio_lio::core::preprocess_scan;
@@ -150,5 +153,65 @@ TEST_CASE("downsample_scan (timestamped overload): kept timestamp matches kept p
   REQUIRE(downsampled_points.size() == 1);
   REQUIRE(downsampled_timestamps.size() == 1);
   REQUIRE((downsampled_timestamps[0] == Nsec(10) || downsampled_timestamps[0] == Nsec(20)));
+}
+
+TEST_CASE("effective_scan_voxel_size: gate off leaves scan_voxel_size unchanged", "[effective_scan_voxel_size]") {
+  LIO::Config cfg = default_config();
+  cfg.voxel_size = 1.0;
+  cfg.scan_voxel_size = 0.3; // arbitrary, unrelated to voxel_size
+  cfg.use_power_of_two_scan_voxel_size = false;
+  cfg.scan_voxel_log2_step = 5; // must be ignored while the gate is off
+
+  REQUIRE(effective_scan_voxel_size(cfg) == cfg.scan_voxel_size);
+}
+
+TEST_CASE("effective_scan_voxel_size: matches the user's own example (voxel_size=1.0, step=3 -> 1/8)",
+          "[effective_scan_voxel_size]") {
+  LIO::Config cfg = default_config();
+  cfg.voxel_size = 1.0;
+  cfg.use_power_of_two_scan_voxel_size = true;
+  cfg.scan_voxel_log2_step = 3;
+
+  REQUIRE(effective_scan_voxel_size(cfg) == Catch::Approx(0.125));
+}
+
+TEST_CASE("effective_scan_voxel_size: step=0 means the same size as voxel_size", "[effective_scan_voxel_size]") {
+  LIO::Config cfg = default_config();
+  cfg.voxel_size = 0.7;
+  cfg.use_power_of_two_scan_voxel_size = true;
+  cfg.scan_voxel_log2_step = 0;
+
+  REQUIRE(effective_scan_voxel_size(cfg) == Catch::Approx(0.7));
+}
+
+TEST_CASE("effective_scan_voxel_size: negative step makes the scan voxel coarser than voxel_size",
+          "[effective_scan_voxel_size]") {
+  LIO::Config cfg = default_config();
+  cfg.voxel_size = 0.5;
+  cfg.use_power_of_two_scan_voxel_size = true;
+  cfg.scan_voxel_log2_step = -2;
+
+  REQUIRE(effective_scan_voxel_size(cfg) == Catch::Approx(2.0)); // 0.5 * 2^2
+}
+
+TEST_CASE("downsample_scan: use_first_wins_reduce dispatches FirstWins instead of ClosestToCenter",
+          "[preprocess_scan]") {
+  LIO::Config cfg = default_config();
+  cfg.scan_voxel_size = 1.0;
+  cfg.use_sort_based_downsampler = true;
+  cfg.use_first_wins_reduce = true;
+
+  // First point in the voxel is far from center; a later point is exactly centered. FirstWins must
+  // keep the first one, unlike the default ClosestToCenter strategy (already covered by the
+  // sibling "with use_sort_based_downsampler set" test above).
+  Vector3dVector frame = {{0.05, 0.05, 0.05}, {0.5, 0.5, 0.5}, {10.5, 10.5, 10.5}};
+  SortBasedVoxelDownsampler downsampler(4);
+  const auto keypoints = downsample_scan(frame, cfg, &downsampler);
+  REQUIRE(keypoints.size() == 2);
+
+  const bool kept_first_point =
+      std::any_of(keypoints.begin(), keypoints.end(),
+                  [](const Eigen::Vector3d& p) { return p.isApprox(Eigen::Vector3d(0.05, 0.05, 0.05)); });
+  REQUIRE(kept_first_point);
 }
 

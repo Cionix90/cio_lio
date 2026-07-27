@@ -42,6 +42,16 @@ downsample_before_deskew: false
 deskew_time_bucket_eps: 0.0
 use_sort_based_downsampler: false
 
+# Sort-based batched map insertion -- default off (baseline behavior),
+# overridden via CLI per pilot run.
+use_sort_based_map_update: false
+
+# Power-of-two scan_voxel_size ratio + first-wins sort-based downsampling --
+# default off (baseline behavior), overridden via CLI per pilot run.
+use_power_of_two_scan_voxel_size: false
+scan_voxel_log2_step: 0
+use_first_wins_reduce: false
+
 rviz: true
 rviz_config_file: config/default.rviz
 # Lidar per-point timestamp processing - set when the heuristic fails.

@@ -268,7 +268,7 @@ inline Sophus::SO3d align_accel_to_z_world(const Eigen::Vector3d& accel) {
 
 namespace cio_lio::core {
     LIO::LIO(const Config& config_)
-        : config(config_), map(localMapConfiguration{.voxel_size = config_.voxel_size, .clipping_distance =config_.max_range, .single_cell_search = config_.single_cell_search}) {
+        : config(config_), map(localMapConfiguration{.voxel_size = config_.voxel_size, .clipping_distance =config_.max_range, .single_cell_search = config_.single_cell_search, .use_sort_based_map_update = config_.use_sort_based_map_update}) {
     // Pin TBB's worker pool to config.max_num_threads (0 = leave at TBB default).
     [[maybe_unused]] static const auto tbb_thread_limit = [&] {
         const int threads = config.max_num_threads > 0 ? config.max_num_threads : tbb::this_task_arena::max_concurrency();
@@ -491,17 +491,6 @@ namespace cio_lio::core {
     body_acceleration_covariance = kf_step.updated.covariance;
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
-    const auto preprocess_start_time = std::chrono::steady_clock::now();
-#endif
-    auto preproc_result =
-        config.deskew ? preprocess_scan(deskew_scan(scan, timestamps, current_lidar_time, relative_pose_at_time), config)
-                        : preprocess_scan(scan, config);
-#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
-    const double preprocess_time_ms =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - preprocess_start_time).count();
-#endif
-
-#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
     double clip_time_ms = 0.0;
     double deskew_time_ms = 0.0;
     double downsample_time_ms = 0.0;
@@ -559,7 +548,8 @@ namespace cio_lio::core {
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - clip_start_time).count();
         const auto downsample_start_time = std::chrono::steady_clock::now();
 #endif
-        keypoints = downsample_scan(filtered_frame, config, sort_based_downsampler);
+        keypoints = downsample_scan(filtered_frame, config,
+                                     _sort_based_downsampler.has_value() ? &*_sort_based_downsampler : nullptr);
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         downsample_time_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                                        downsample_start_time)
@@ -654,7 +644,14 @@ namespace cio_lio::core {
     interval_stats.reset();
 
     if (map_is_empty || accept_icp_update) {
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+        const auto map_update_start_time = std::chrono::steady_clock::now();
+#endif
         map.update(map_input, lidar_state.pose);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+        debug_info.map_update_time_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - map_update_start_time).count();
+#endif
     }
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
     debug_info.accepted = accept_icp_update;
@@ -680,5 +677,14 @@ namespace cio_lio::core {
     Vector3dVector frame = register_scan(transformed_scan, timestamps);
     transform_points(extrinsic_lidar2base.inverse(), frame);
     return frame;
+    }
+
+    double effective_scan_voxel_size(const LIO::Config& config) {
+        if (!config.use_power_of_two_scan_voxel_size) {
+            return config.scan_voxel_size;
+        }
+        return config.scan_voxel_log2_step >= 0
+                   ? config.voxel_size / static_cast<double>(1 << config.scan_voxel_log2_step)
+                   : config.voxel_size * static_cast<double>(1 << (-config.scan_voxel_log2_step));
     }
 };

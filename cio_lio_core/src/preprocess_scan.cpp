@@ -41,10 +41,13 @@ std::pair<Vector3dVector, TimestampVector> clip_scan(const Vector3dVector& frame
 Vector3dVector downsample_scan(const Vector3dVector& frame,
                                const LIO::Config& config,
                                SortBasedVoxelDownsampler* sort_based_downsampler) {
+  const double scan_voxel_size = effective_scan_voxel_size(config);
   if (config.use_sort_based_downsampler && sort_based_downsampler != nullptr) {
-    return sort_based_downsampler->downsample(frame, config.scan_voxel_size);
+    const auto strategy =
+        config.use_first_wins_reduce ? cio_lio::map::ReduceStrategy::FirstWins : cio_lio::map::ReduceStrategy::ClosestToCenter;
+    return sort_based_downsampler->downsample(frame, scan_voxel_size, strategy);
   }
-  return voxel_down_sample(frame, config.scan_voxel_size);
+  return voxel_down_sample(frame, scan_voxel_size);
 }
 
 std::pair<Vector3dVector, TimestampVector> downsample_scan(const Vector3dVector& frame,

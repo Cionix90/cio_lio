@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <limits>
 #include "cio_lio_map/covariance_informed_cell.hpp"
+#include "cio_lio_map/voxel_key_packing.hpp"
+#include <tbb/parallel_sort.h>
 
 namespace {
 
@@ -96,6 +98,7 @@ namespace cio_lio::map
     BonxaiLocalMap<CellType>::BonxaiLocalMap(const localMapConfiguration& config):
     clipping_distance_(config.clipping_distance),
     single_cell_search_(config.single_cell_search),
+    use_sort_based_map_update_(config.use_sort_based_map_update),
     voxelgrid_(std::make_unique<Bonxai::VoxelGrid<CellType>>(config.voxel_size))
     {}
     template <VoxelCellType CellType>
@@ -113,6 +116,10 @@ namespace cio_lio::map
     template <VoxelCellType CellType>
     void BonxaiLocalMap<CellType>::add_points(const std::vector<Eigen::Vector3d>& points)
     {
+        if (use_sort_based_map_update_) {
+            add_points_sorted(points);
+            return;
+        }
         typename Bonxai::VoxelGrid<CellType>::Accessor accessor = voxelgrid_->createAccessor();
         Bonxai::CoordT coord = Bonxai::CoordT();
         CellType* cov_info = nullptr;
@@ -151,6 +158,62 @@ namespace cio_lio::map
                 }
             }
             cells_to_update_.clear();
+        }
+    }
+
+    template <VoxelCellType CellType>
+    void BonxaiLocalMap<CellType>::add_points_sorted(const std::vector<Eigen::Vector3d>& points)
+    {
+        const size_t n = points.size();
+        if (n == 0) {
+            return;
+        }
+
+        if (map_key_index_scratch_.capacity() < n) {
+            map_key_index_scratch_.reserve(n);
+        }
+        map_key_index_scratch_.resize(n);
+
+        // One posToCoord() per point -- identical to the legacy loop -- plus a 63-bit key pack.
+        // The key is always derived from this same CoordT, never recomputed independently from the
+        // raw point, so two points assigned to the same cell always sort to the same key.
+        for (size_t i = 0; i < n; ++i) {
+            const Bonxai::CoordT coord = voxelgrid_->posToCoord(points[i]);
+            map_key_index_scratch_[i] = {pack_voxel_key(coord), static_cast<uint32_t>(i)};
+        }
+
+        if (n >= kMapSortSerialFallbackThreshold) {
+            tbb::parallel_sort(map_key_index_scratch_.begin(), map_key_index_scratch_.end());
+        } else {
+            std::sort(map_key_index_scratch_.begin(), map_key_index_scratch_.end());
+        }
+
+        // One accessor, sequential: one lookup/insertion per unique cell touched in this batch, and
+        // exactly one update_information() per touched cell (supersedes kUpdateEveryNPoints/
+        // cells_to_update_, which only the legacy loop above still uses).
+        typename Bonxai::VoxelGrid<CellType>::Accessor accessor = voxelgrid_->createAccessor();
+        size_t i = 0;
+        while (i < n) {
+            const uint64_t key = map_key_index_scratch_[i].first;
+            const Bonxai::CoordT coord = unpack_voxel_key(key);
+            size_t j = i + 1;
+            while (j < n && map_key_index_scratch_[j].first == key) {
+                ++j;
+            }
+
+            const size_t first_point_index = map_key_index_scratch_[i].second;
+            CellType* cell = accessor.value(coord);
+            if (cell == nullptr) {
+                accessor.setValue(coord, CellType(points[first_point_index]));
+                cell = accessor.value(coord);
+            } else {
+                cell->add_point(points[first_point_index]);
+            }
+            for (size_t k = i + 1; k < j; ++k) {
+                cell->add_point(points[map_key_index_scratch_[k].second]);
+            }
+            cell->update_information();
+            i = j;
         }
     }
     template <VoxelCellType CellType>

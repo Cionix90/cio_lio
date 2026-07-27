@@ -87,6 +87,30 @@ namespace cio_lio::core  {
          *  (SortBasedVoxelDownsampler) instead of the single-threaded hash-map based voxel_down_sample
          *  for scan downsampling. Same "closest point to voxel center" semantics either way. */
         bool use_sort_based_downsampler = false;
+
+        /** Sort-based batched map insertion: packs a 63-bit key per point at the map's own
+         *  voxel_size, sorts, then does one Bonxai accessor lookup per unique cell touched instead
+         *  of one per point (see BonxaiLocalMap::add_points_sorted()). Default off, preserves the
+         *  existing per-point insertion behavior. */
+        bool use_sort_based_map_update = false;
+
+        /** Express scan_voxel_size as a power-of-two ratio of voxel_size instead of an independent
+         *  value -- see scan_voxel_log2_step. Default off, preserves scan_voxel_size as configured. */
+        bool use_power_of_two_scan_voxel_size = false;
+
+        /** Only meaningful when use_power_of_two_scan_voxel_size is set. The effective scan voxel
+         *  size becomes voxel_size / 2^step for step >= 0 (finer than the map's own voxel_size), or
+         *  voxel_size * 2^|step| for step < 0 (coarser). step = 0 means the same size as voxel_size.
+         *  See effective_scan_voxel_size(). */
+        int scan_voxel_log2_step = 0;
+
+        /** Only meaningful when use_sort_based_downsampler is also set: use
+         *  SortBasedVoxelDownsampler::ReduceStrategy::FirstWins (keep whichever point is encountered
+         *  first per voxel) instead of ClosestToCenter (keep the point closest to the voxel center),
+         *  skipping the per-point distance computation entirely. No effect on the hash-map based
+         *  voxel_down_sample path (used when use_sort_based_downsampler is false), which has no
+         *  notion of reduce strategy. */
+        bool use_first_wins_reduce = false;
     };
     /** Configuration parameters. */
   Config config;
@@ -116,6 +140,9 @@ namespace cio_lio::core  {
     double downsample_time_ms = 0.0;
     /** Wall-clock time spent in the ICP registration loop (ms). Investigation-only, Task 22. */
     double icp_time_ms = 0.0;
+    /** Wall-clock time spent updating the persistent map (add_points + remove_points_far_from_location +
+     *  periodic release_unused_memory), i.e. the map.update() call after ICP. Investigation-only. */
+    double map_update_time_ms = 0.0;
   };
 
   std::optional<ICPDebugInfo> last_debug_info;
@@ -202,4 +229,9 @@ private:
    *  reusable scratch buffers, so it must persist across calls rather than being constructed per-scan. */
   std::optional<SortBasedVoxelDownsampler> _sort_based_downsampler;
     };
-}
+
+  /** Returns config.scan_voxel_size unchanged when config.use_power_of_two_scan_voxel_size is false;
+   *  otherwise returns config.voxel_size scaled by the power-of-two ratio config.scan_voxel_log2_step
+   *  encodes (see LIO::Config::scan_voxel_log2_step's doc comment for the exact sign convention). */
+  double effective_scan_voxel_size(const LIO::Config& config);
+} // namespace cio_lio::core

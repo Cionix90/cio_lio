@@ -58,7 +58,11 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    max_pose_delta,
                                    downsample_before_deskew,
                                    deskew_time_bucket_eps,
-                                   use_sort_based_downsampler)
+                                   use_sort_based_downsampler,
+                                   use_sort_based_map_update,
+                                   use_power_of_two_scan_voxel_size,
+                                   scan_voxel_log2_step,
+                                   use_first_wins_reduce)
 } // namespace cio_lio::core
 
 namespace cio_lio::ros {
@@ -99,6 +103,7 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   debug_clip_time_publisher = node->create_publisher<std_msgs::msg::Float64>("cio_lio/debug/clip_time_ms", publisher_qos);
   debug_deskew_time_publisher = node->create_publisher<std_msgs::msg::Float64>("cio_lio/debug/deskew_time_ms", publisher_qos);
   debug_downsample_time_publisher = node->create_publisher<std_msgs::msg::Float64>("cio_lio/debug/downsample_time_ms", publisher_qos);
+  debug_map_update_time_publisher = node->create_publisher<std_msgs::msg::Float64>("cio_lio/debug/map_update_time_ms", publisher_qos);
 #endif
 
   publish_lidar_acceleration = node->declare_parameter<bool>("publish_lidar_acceleration", publish_lidar_acceleration);
@@ -154,6 +159,14 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
       node->declare_parameter<double>("deskew_time_bucket_eps", lio_config.deskew_time_bucket_eps);
   lio_config.use_sort_based_downsampler =
       node->declare_parameter<bool>("use_sort_based_downsampler", lio_config.use_sort_based_downsampler);
+  lio_config.use_sort_based_map_update =
+      node->declare_parameter<bool>("use_sort_based_map_update", lio_config.use_sort_based_map_update);
+  lio_config.use_power_of_two_scan_voxel_size =
+      node->declare_parameter<bool>("use_power_of_two_scan_voxel_size", lio_config.use_power_of_two_scan_voxel_size);
+  lio_config.scan_voxel_log2_step =
+      node->declare_parameter<int>("scan_voxel_log2_step", lio_config.scan_voxel_log2_step);
+  lio_config.use_first_wins_reduce =
+      node->declare_parameter<bool>("use_first_wins_reduce", lio_config.use_first_wins_reduce);
   lio = std::make_unique<core::LIO>(lio_config);
 
   // Lidar per-point timestamp processing params, namespaced under lidar_timestamps.*
@@ -329,6 +342,10 @@ void BaseNode::publish_lidar_outputs(const core::Vector3dVector& deskewed_frame)
     std_msgs::msg::Float64 downsample_time_msg;
     downsample_time_msg.data = debug_info.downsample_time_ms;
     debug_downsample_time_publisher->publish(downsample_time_msg);
+
+    std_msgs::msg::Float64 map_update_time_msg;
+    map_update_time_msg.data = debug_info.map_update_time_ms;
+    debug_map_update_time_publisher->publish(map_update_time_msg);
   }
 #endif
   if (publish_lidar_acceleration) {

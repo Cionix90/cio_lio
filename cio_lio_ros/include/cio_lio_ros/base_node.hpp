@@ -104,6 +104,8 @@ public:
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_clip_time_publisher;
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_deskew_time_publisher;
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_downsample_time_publisher;
+  // Investigation-only: cost of map.update() after ICP.
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_map_update_time_publisher;
 #endif
 
   // map publish thread

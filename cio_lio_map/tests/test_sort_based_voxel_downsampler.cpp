@@ -30,6 +30,7 @@
 #include <tuple>
 #include <vector>
 
+using cio_lio::map::ReduceStrategy;
 using cio_lio::map::SortBasedVoxelDownsampler;
 using cio_lio::map::voxel_down_sample;
 
@@ -162,4 +163,68 @@ TEST_CASE("SortBasedVoxelDownsampler: repeated calls on frames of varying size r
     REQUIRE(result.size() <= cloud.size());
     REQUIRE(result.size() == as_voxel_set(cloud, voxel_size).size());
   }
+}
+
+TEST_CASE("SortBasedVoxelDownsampler: ReduceStrategy::FirstWins keeps the point with the smallest original index, not the closest to center",
+          "[sort_based_voxel_downsampler]") {
+  // Two voxels (size 1.0): {0,0,0} and {10,10,10}. Within each voxel, the point placed *first* in
+  // the input is deliberately far from the voxel center, while a later point is exactly centered --
+  // ClosestToCenter would pick the centered one, FirstWins must pick the first-in-input one instead.
+  const std::vector<Eigen::Vector3d> points = {
+      {0.05, 0.05, 0.05},   // first in voxel {0,0,0}, far from center -- FirstWins must keep this
+      {0.5, 0.5, 0.5},      // later, exact center of voxel {0,0,0}
+      {10.9, 10.1, 10.9},   // first in voxel {10,10,10}, far from center -- FirstWins must keep this
+      {10.5, 10.5, 10.5},   // later, exact center of voxel {10,10,10}
+  };
+  SortBasedVoxelDownsampler downsampler(4);
+  auto result = downsampler.downsample(points, 1.0, ReduceStrategy::FirstWins);
+  std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.x() < b.x(); });
+
+  REQUIRE(result.size() == 2);
+  REQUIRE(result[0].isApprox(Eigen::Vector3d(0.05, 0.05, 0.05)));
+  REQUIRE(result[1].isApprox(Eigen::Vector3d(10.9, 10.1, 10.9)));
+}
+
+TEST_CASE("SortBasedVoxelDownsampler: FirstWins and ClosestToCenter reduce to the same voxel set/count",
+          "[sort_based_voxel_downsampler]") {
+  const double voxel_size = 0.3;
+  const auto points = random_cloud(400, 4.0, /*seed=*/17);
+  SortBasedVoxelDownsampler downsampler(4);
+
+  auto first_wins_result = downsampler.downsample(points, voxel_size, ReduceStrategy::FirstWins);
+  auto closest_result = downsampler.downsample(points, voxel_size, ReduceStrategy::ClosestToCenter);
+
+  REQUIRE(first_wins_result.size() == closest_result.size());
+  REQUIRE(as_voxel_set(first_wins_result, voxel_size) == as_voxel_set(closest_result, voxel_size));
+}
+
+TEST_CASE("SortBasedVoxelDownsampler: FirstWins below-threshold serial path matches forced-parallel path",
+          "[sort_based_voxel_downsampler]") {
+  const double voxel_size = 0.25;
+  const auto small_cloud = random_cloud(500, 3.0, /*seed=*/99);
+  SortBasedVoxelDownsampler downsampler_a(1);
+  SortBasedVoxelDownsampler downsampler_b(8);
+
+  auto result_a = downsampler_a.downsample(small_cloud, voxel_size, ReduceStrategy::FirstWins);
+  auto result_b = downsampler_b.downsample(small_cloud, voxel_size, ReduceStrategy::FirstWins);
+
+  REQUIRE(result_a.size() == result_b.size());
+  std::sort(result_a.begin(), result_a.end(),
+            [](const auto& a, const auto& b) { return std::tie(a.x(), a.y(), a.z()) < std::tie(b.x(), b.y(), b.z()); });
+  std::sort(result_b.begin(), result_b.end(),
+            [](const auto& a, const auto& b) { return std::tie(a.x(), a.y(), a.z()) < std::tie(b.x(), b.y(), b.z()); });
+  for (size_t i = 0; i < result_a.size(); ++i) {
+    REQUIRE(result_a[i].isApprox(result_b[i]));
+  }
+}
+
+TEST_CASE("SortBasedVoxelDownsampler: FirstWins large cloud above the parallel threshold matches the voxel set",
+          "[sort_based_voxel_downsampler]") {
+  const double voxel_size = 0.2;
+  const auto large_cloud = random_cloud(5000, 6.0, /*seed=*/123);
+  SortBasedVoxelDownsampler downsampler(4);
+  auto first_wins_result = downsampler.downsample(large_cloud, voxel_size, ReduceStrategy::FirstWins);
+
+  REQUIRE(first_wins_result.size() <= large_cloud.size());
+  REQUIRE(as_voxel_set(first_wins_result, voxel_size).size() == first_wins_result.size());
 }

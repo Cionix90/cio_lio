@@ -233,6 +233,30 @@ configurable_parameters = [
         "type": "bool",
         "description": "Task 30, Option 3: use the parallel sort-based voxel downsampler instead of the single-threaded hash-map based one for scan downsampling.",
     },
+    {
+        "name": "use_sort_based_map_update",
+        "default": "false",
+        "type": "bool",
+        "description": "Sort-based batched map insertion: packs a 63-bit key per point at the map's own voxel_size, sorts, then does one Bonxai accessor lookup per unique cell touched instead of one per point.",
+    },
+    {
+        "name": "use_power_of_two_scan_voxel_size",
+        "default": "false",
+        "type": "bool",
+        "description": "Express scan_voxel_size as a power-of-two ratio of voxel_size (see scan_voxel_log2_step) instead of an independent value.",
+    },
+    {
+        "name": "scan_voxel_log2_step",
+        "default": "0",
+        "type": "int",
+        "description": "Only used when use_power_of_two_scan_voxel_size is set. scan_voxel_size = voxel_size / 2^step for step >= 0 (finer), or voxel_size * 2^|step| for step < 0 (coarser). step = 0 means the same size as voxel_size.",
+    },
+    {
+        "name": "use_first_wins_reduce",
+        "default": "false",
+        "type": "bool",
+        "description": "Only used when use_sort_based_downsampler is also set: keep whichever point is encountered first per voxel instead of the one closest to the voxel center, skipping the per-point distance computation.",
+    },
     # lidar per-point timestamp processing parameters
     {
         "name": "lidar_timestamps.multiplier_to_seconds",

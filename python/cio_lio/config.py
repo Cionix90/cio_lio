@@ -145,6 +145,20 @@ class LIOConfig:
         Task 30, Option 3. Use the parallel sort-based voxel downsampler instead of the
         single-threaded hash-map based one for scan downsampling. Same closest-point-to-voxel-center
         semantics either way.
+    use_sort_based_map_update : bool, default False
+        Sort-based batched map insertion: packs a 63-bit key per point at the map's own voxel_size,
+        sorts, then does one Bonxai accessor lookup per unique cell touched instead of one per point.
+    use_power_of_two_scan_voxel_size : bool, default False
+        Express scan_voxel_size as a power-of-two ratio of voxel_size (see scan_voxel_log2_step)
+        instead of an independent value.
+    scan_voxel_log2_step : int, default 0
+        Only used when use_power_of_two_scan_voxel_size is set. scan_voxel_size becomes
+        voxel_size / 2^step for step >= 0 (finer), or voxel_size * 2^|step| for step < 0 (coarser).
+        step = 0 means the same size as voxel_size.
+    use_first_wins_reduce : bool, default False
+        Only used when use_sort_based_downsampler is also set: keep whichever point is encountered
+        first per voxel instead of the one closest to the voxel center, skipping the per-point
+        distance computation.
     """
 
     deskew: bool = True
@@ -165,6 +179,10 @@ class LIOConfig:
     downsample_before_deskew: bool = False
     deskew_time_bucket_eps: float = 0.0
     use_sort_based_downsampler: bool = False
+    use_sort_based_map_update: bool = False
+    use_power_of_two_scan_voxel_size: bool = False
+    scan_voxel_log2_step: int = 0
+    use_first_wins_reduce: bool = False
 
     def to_pybind(self) -> _LIOConfig:
         cfg = _LIOConfig()

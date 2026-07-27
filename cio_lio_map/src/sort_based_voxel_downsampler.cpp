@@ -49,7 +49,8 @@ SortBasedVoxelDownsampler::SortBasedVoxelDownsampler(const int num_threads) : _n
   (void)_num_threads; // only used to size the initial scratch reservation, see header comment
 }
 
-Vector3dVector SortBasedVoxelDownsampler::downsample(const Vector3dVector& frame, const double voxel_size) {
+Vector3dVector SortBasedVoxelDownsampler::downsample(const Vector3dVector& frame, const double voxel_size,
+                                                      const ReduceStrategy strategy) {
   if (frame.empty()) {
     return {};
   }
@@ -105,17 +106,21 @@ Vector3dVector SortBasedVoxelDownsampler::downsample(const Vector3dVector& frame
       while (j < n && _key_index_scratch[j].first == key) {
         ++j;
       }
-      size_t closest_index = _key_index_scratch[i].second;
-      double closest_sq_dist = sq_dist_to_center(closest_index);
-      for (size_t k = i + 1; k < j; ++k) {
-        const size_t point_index = _key_index_scratch[k].second;
-        const double sq_dist = sq_dist_to_center(point_index);
-        if (sq_dist < closest_sq_dist) {
-          closest_sq_dist = sq_dist;
-          closest_index = point_index;
+      size_t representative_index = _key_index_scratch[i].second;
+      if (strategy == ReduceStrategy::ClosestToCenter) {
+        double closest_sq_dist = sq_dist_to_center(representative_index);
+        for (size_t k = i + 1; k < j; ++k) {
+          const size_t point_index = _key_index_scratch[k].second;
+          const double sq_dist = sq_dist_to_center(point_index);
+          if (sq_dist < closest_sq_dist) {
+            closest_sq_dist = sq_dist;
+            representative_index = point_index;
+          }
         }
       }
-      output[output_offset.fetch_add(1)] = frame[closest_index];
+      // ReduceStrategy::FirstWins: representative_index is already the run's first element
+      // (_key_index_scratch[i].second) -- nothing further to do, no distance computation needed.
+      output[output_offset.fetch_add(1)] = frame[representative_index];
       i = j;
     }
   };

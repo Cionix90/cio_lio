@@ -39,6 +39,18 @@ namespace cio_lio::map {
  * semantics (matching voxel_down_sample) instead of averaging, so switching downsamplers is a pure
  * performance change, not an accuracy one.
  */
+/** Which representative point to keep per voxel run once points are grouped by voxel key. */
+enum class ReduceStrategy {
+  /** Keep the point closest to the voxel's geometric center (original semantics, matches
+   *  voxel_down_sample). Requires computing a squared distance for every point in the run. */
+  ClosestToCenter,
+  /** Keep whichever point is encountered first in the (arbitrary, pre-sort) input order for that
+   *  voxel -- cheaper, skips the distance computation entirely. The reduction ratio (how many
+   *  voxels survive) is identical to ClosestToCenter; only which point represents each voxel
+   *  differs. */
+  FirstWins,
+};
+
 class SortBasedVoxelDownsampler {
 public:
   /** @param num_threads Only used to size the initial scratch-buffer reservation; actual TBB
@@ -46,7 +58,8 @@ public:
   explicit SortBasedVoxelDownsampler(int num_threads);
 
   /** Drop-in replacement for the free-function voxel_down_sample(frame, voxel_size). */
-  Vector3dVector downsample(const Vector3dVector& frame, double voxel_size);
+  Vector3dVector downsample(const Vector3dVector& frame, double voxel_size,
+                             ReduceStrategy strategy = ReduceStrategy::ClosestToCenter);
 
 private:
   /** Below this input size, run a plain serial loop instead of dispatching to TBB (avoids
