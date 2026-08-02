@@ -268,7 +268,7 @@ inline Sophus::SO3d align_accel_to_z_world(const Eigen::Vector3d& accel) {
 
 namespace cio_lio::core {
     LIO::LIO(const Config& config_)
-        : config(config_), map(localMapConfiguration{.voxel_size = config_.voxel_size, .clipping_distance =config_.max_range, .single_cell_search = config_.single_cell_search, .use_sort_based_map_update = config_.use_sort_based_map_update}) {
+        : config(config_), map(localMapConfiguration{.voxel_size = effective_voxel_size(config_), .clipping_distance =config_.max_range, .single_cell_search = config_.single_cell_search, .use_sort_based_map_update = config_.use_sort_based_map_update}) {
     // Pin TBB's worker pool to config.max_num_threads (0 = leave at TBB default).
     [[maybe_unused]] static const auto tbb_thread_limit = [&] {
         const int threads = config.max_num_threads > 0 ? config.max_num_threads : tbb::this_task_arena::max_concurrency();
@@ -277,6 +277,14 @@ namespace cio_lio::core {
     if (config.use_sort_based_downsampler) {
         const int threads = config.max_num_threads > 0 ? config.max_num_threads : tbb::this_task_arena::max_concurrency();
         _sort_based_downsampler.emplace(threads);
+    }
+    if (config.use_per_scan_gaussian_map_input) {
+        const int threads = config.max_num_threads > 0 ? config.max_num_threads : tbb::this_task_arena::max_concurrency();
+        _gaussian_aggregator.emplace(threads);
+    }
+    if (config.use_hierarchical_voxel_sizes) {
+        const int threads = config.max_num_threads > 0 ? config.max_num_threads : tbb::this_task_arena::max_concurrency();
+        _hierarchical_indexer.emplace(threads);
     }
     }
     // ==========================
@@ -321,10 +329,33 @@ namespace cio_lio::core {
     Vector3dVector LIO::bootstrap_first_scan(const Vector3dVector& scan, const Nsec current_lidar_time) {
     lidar_state.time = current_lidar_time;
     imu_state = lidar_state;
+
+    if (_hierarchical_indexer.has_value()) {
+        // Hierarchical path bypasses preprocess_scan()/downsample_scan() entirely -- keypoints
+        // aren't needed here (no ICP happens against an empty map), only map_input_gaussians.
+        Vector3dVector filtered_frame = clip_scan(scan, config);
+        if (!config.initialization_phase) {
+            const auto strategy =
+                config.use_first_wins_reduce ? ReduceStrategy::FirstWins : ReduceStrategy::ClosestToCenter;
+            const auto hierarchical_result =
+                _hierarchical_indexer->compute(filtered_frame, config.preprocess_voxel_size,
+                                                config.map_voxel_multiplier, config.icp_voxel_multiplier, strategy);
+            map.update_with_gaussians(hierarchical_result.map_input_gaussians, lidar_state.pose);
+            std::cout << "[INFO] Odometry map frame initialized with first lidar scan.\n";
+        }
+        return filtered_frame;
+    }
+
     auto preproc =
         preprocess_scan(scan, config, _sort_based_downsampler.has_value() ? &*_sort_based_downsampler : nullptr);
     if (!config.initialization_phase) {
-        map.update(preproc.keypoints, lidar_state.pose);
+        if (_gaussian_aggregator.has_value()) {
+            const auto gaussians =
+                _gaussian_aggregator->compute(preproc.filtered_frame, effective_scan_voxel_size(config));
+            map.update_with_gaussians(gaussians, lidar_state.pose);
+        } else {
+            map.update(preproc.keypoints, lidar_state.pose);
+        }
         std::cout << "[INFO] Odometry map frame initialized with first lidar scan.\n";
     }
     return std::move(preproc.filtered_frame);
@@ -494,11 +525,91 @@ namespace cio_lio::core {
     double clip_time_ms = 0.0;
     double deskew_time_ms = 0.0;
     double downsample_time_ms = 0.0;
+    double gaussian_aggregation_time_ms = 0.0;
+    double hierarchical_preprocess_time_ms = 0.0;
 #endif
     Vector3dVector filtered_frame;
     Vector3dVector keypoints;
+    std::vector<VoxelGaussian> map_input_gaussians;
 
-    if (config.downsample_before_deskew) {
+    if (_hierarchical_indexer.has_value()) {
+        // Task 32: use_hierarchical_voxel_sizes now composes with downsample_before_deskew instead of
+        // only being reachable when it's false (which silently discarded the reordering's benefit for
+        // anyone who enabled both). Outer split is hierarchical-or-not; downsample_before_deskew
+        // becomes the inner decision that picks which side deskewing happens on.
+        const auto strategy =
+            config.use_first_wins_reduce ? ReduceStrategy::FirstWins : ReduceStrategy::ClosestToCenter;
+        if (config.downsample_before_deskew) {
+            // Clip the raw scan first (glim's order), then run the hierarchical base pass on the
+            // still-undeskewed clipped points -- HierarchicalScanIndexer's timestamp-carrying overload
+            // deskews each finest preprocess-voxel's representative point/Gaussian internally, right
+            // after the base pass builds it, before either coarser regroup runs. deskew_time_ms stays
+            // 0.0 here, same convention as downsample_time_ms/gaussian_aggregation_time_ms elsewhere:
+            // folded into hierarchical_preprocess_time_ms since it now happens inside that one pass.
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+            const auto clip_start_time = std::chrono::steady_clock::now();
+#endif
+            auto [clipped_points, clipped_timestamps] = clip_scan(scan, timestamps, config);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+            clip_time_ms =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - clip_start_time).count();
+            const auto hierarchical_start_time = std::chrono::steady_clock::now();
+#endif
+            HierarchicalPreprocessResult hierarchical_result;
+            if (config.deskew) {
+                const Sophus::SE3d scan_to_scan_motion_inverse = relative_pose_at_time(current_lidar_time).inverse();
+                hierarchical_result = _hierarchical_indexer->compute(
+                    clipped_points, clipped_timestamps, config.preprocess_voxel_size, config.map_voxel_multiplier,
+                    config.icp_voxel_multiplier,
+                    [&](const Nsec t) -> Sophus::SE3d { return scan_to_scan_motion_inverse * relative_pose_at_time(t); },
+                    strategy);
+            } else {
+                hierarchical_result = _hierarchical_indexer->compute(clipped_points, config.preprocess_voxel_size,
+                                                                      config.map_voxel_multiplier,
+                                                                      config.icp_voxel_multiplier, strategy);
+            }
+            keypoints = std::move(hierarchical_result.keypoints);
+            map_input_gaussians = std::move(hierarchical_result.map_input_gaussians);
+            // No separate full-resolution filtered_frame under this ordering, same reasoning as the
+            // non-hierarchical downsample_before_deskew branch below.
+            filtered_frame = keypoints;
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+            hierarchical_preprocess_time_ms = std::chrono::duration<double, std::milli>(
+                                                   std::chrono::steady_clock::now() - hierarchical_start_time)
+                                                  .count();
+#endif
+        } else {
+            // Original order: deskew the full-resolution scan first, then clip, then the hierarchical
+            // base pass on the already-deskewed points (unchanged behavior).
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+            const auto deskew_start_time = std::chrono::steady_clock::now();
+#endif
+            Vector3dVector deskewed_scan = config.deskew
+                ? deskew_scan(scan, timestamps, current_lidar_time, relative_pose_at_time, config.deskew_time_bucket_eps)
+                : scan;
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+            deskew_time_ms =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - deskew_start_time).count();
+            const auto clip_start_time = std::chrono::steady_clock::now();
+#endif
+            filtered_frame = clip_scan(deskewed_scan, config);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+            clip_time_ms =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - clip_start_time).count();
+            const auto hierarchical_start_time = std::chrono::steady_clock::now();
+#endif
+            auto hierarchical_result =
+                _hierarchical_indexer->compute(filtered_frame, config.preprocess_voxel_size,
+                                                config.map_voxel_multiplier, config.icp_voxel_multiplier, strategy);
+            keypoints = std::move(hierarchical_result.keypoints);
+            map_input_gaussians = std::move(hierarchical_result.map_input_gaussians);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+            hierarchical_preprocess_time_ms = std::chrono::duration<double, std::milli>(
+                                                   std::chrono::steady_clock::now() - hierarchical_start_time)
+                                                  .count();
+#endif
+        }
+    } else if (config.downsample_before_deskew) {
         // Task 30, Option 1: clip + downsample the raw scan first (glim's order), then deskew only
         // the surviving, already-reduced points.
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
@@ -529,6 +640,21 @@ namespace cio_lio::core {
         // full-resolution "filtered_frame" is the same downsampled+deskewed set as the ICP keypoints.
         keypoints = deskewed;
         filtered_frame = std::move(deskewed);
+        if (_gaussian_aggregator.has_value()) {
+            // filtered_frame == keypoints here (already ~1 point/voxel), so each resulting
+            // VoxelGaussian just degenerates to count == 1 -- equivalent to feeding the map raw
+            // points one at a time, not a regression, just no aggregation benefit under this
+            // ordering (see use_per_scan_gaussian_map_input's doc comment).
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+            const auto gaussian_start_time = std::chrono::steady_clock::now();
+#endif
+            map_input_gaussians = _gaussian_aggregator->compute(filtered_frame, effective_scan_voxel_size(config));
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+            gaussian_aggregation_time_ms = std::chrono::duration<double, std::milli>(
+                                                std::chrono::steady_clock::now() - gaussian_start_time)
+                                               .count();
+#endif
+        }
     } else {
         // Original order: deskew the full-resolution scan first, then clip + downsample.
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
@@ -546,6 +672,8 @@ namespace cio_lio::core {
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         clip_time_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - clip_start_time).count();
+#endif
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         const auto downsample_start_time = std::chrono::steady_clock::now();
 #endif
         keypoints = downsample_scan(filtered_frame, config,
@@ -555,6 +683,17 @@ namespace cio_lio::core {
                                                                        downsample_start_time)
                                  .count();
 #endif
+        if (_gaussian_aggregator.has_value()) {
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+            const auto gaussian_start_time = std::chrono::steady_clock::now();
+#endif
+            map_input_gaussians = _gaussian_aggregator->compute(filtered_frame, effective_scan_voxel_size(config));
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+            gaussian_aggregation_time_ms = std::chrono::duration<double, std::milli>(
+                                                std::chrono::steady_clock::now() - gaussian_start_time)
+                                               .count();
+#endif
+        }
     }
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
@@ -565,7 +704,7 @@ namespace cio_lio::core {
         const std::string error_msg =
             "Keypoints for ICP registration = " + std::to_string(keypoints.size()) +
             ", this is too little for ICP and likely unintended. Input scan size = " + std::to_string(scan.size()) +
-            ". Config voxel size = " + std::to_string(config.voxel_size) +
+            ". Config voxel size = " + std::to_string(effective_voxel_size(config)) +
             ". Either the input scan is corrupt (empty) or the downsampling is too aggressive.";
         throw std::invalid_argument(error_msg);
     }
@@ -585,6 +724,8 @@ namespace cio_lio::core {
     debug_info.clip_time_ms = clip_time_ms;
     debug_info.deskew_time_ms = deskew_time_ms;
     debug_info.downsample_time_ms = downsample_time_ms;
+    debug_info.gaussian_aggregation_time_ms = gaussian_aggregation_time_ms;
+    debug_info.hierarchical_preprocess_time_ms = hierarchical_preprocess_time_ms;
 #endif
     bool map_is_empty = map.empty();
     if (!map_is_empty) {
@@ -647,7 +788,11 @@ namespace cio_lio::core {
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         const auto map_update_start_time = std::chrono::steady_clock::now();
 #endif
-        map.update(map_input, lidar_state.pose);
+        if (_gaussian_aggregator.has_value() || _hierarchical_indexer.has_value()) {
+            map.update_with_gaussians(map_input_gaussians, lidar_state.pose);
+        } else {
+            map.update(map_input, lidar_state.pose);
+        }
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         debug_info.map_update_time_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - map_update_start_time).count();
@@ -679,7 +824,17 @@ namespace cio_lio::core {
     return frame;
     }
 
+    double effective_voxel_size(const LIO::Config& config) {
+        if (!config.use_hierarchical_voxel_sizes) {
+            return config.voxel_size;
+        }
+        return config.preprocess_voxel_size * static_cast<double>(config.map_voxel_multiplier);
+    }
+
     double effective_scan_voxel_size(const LIO::Config& config) {
+        if (config.use_hierarchical_voxel_sizes) {
+            return config.preprocess_voxel_size * static_cast<double>(config.icp_voxel_multiplier);
+        }
         if (!config.use_power_of_two_scan_voxel_size) {
             return config.scan_voxel_size;
         }

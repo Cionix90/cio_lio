@@ -396,6 +396,125 @@ TEST_CASE("power-of-two scan_voxel_size + first-wins reduce, combined with map u
   REQUIRE(approx_equal(pose, T_expected, 1e-2));
 }
 
+TEST_CASE("use_per_scan_gaussian_map_input=true still recovers Full SE(3)", "[register_scan]") {
+  // ICP itself is unaffected by this flag (keypoints are computed exactly as before, see the
+  // flag's doc comment) -- it only changes what update()s the map after registration. With only
+  // two scans in run_full_se3_case(), the map is seeded once, at the first (bootstrap) scan, whose
+  // pose is identity -- exactly the case where update_with_gaussians() matches update() exactly
+  // (see BonxaiLocalMap::update_with_gaussians()'s doc comment), so this is expected to pass with
+  // the same tolerance as the baseline, not just approximately.
+  LIO::Config cfg{};
+  cfg.use_per_scan_gaussian_map_input = true;
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("Task 30 options + use_sort_based_map_update + use_per_scan_gaussian_map_input combined still "
+          "recover Full SE(3)",
+          "[register_scan][task30]") {
+  LIO::Config cfg{};
+  cfg.downsample_before_deskew = true;
+  cfg.deskew_time_bucket_eps = 1e-4;
+  cfg.use_sort_based_downsampler = true;
+  cfg.use_sort_based_map_update = true;
+  cfg.use_per_scan_gaussian_map_input = true;
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("use_hierarchical_voxel_sizes=true still recovers Full SE(3)", "[register_scan]") {
+  // run_full_se3_case() overwrites cfg.voxel_size/scan_voxel_size to 0.3, but those fields are
+  // ignored by effective_voxel_size()/effective_scan_voxel_size() once use_hierarchical_voxel_sizes
+  // is set -- preprocess_voxel_size * {map,icp}_voxel_multiplier (0.1 * 3 = 0.3) take over instead,
+  // matching the same 0.3 resolution as the baseline for a fair comparison.
+  LIO::Config cfg{};
+  cfg.use_hierarchical_voxel_sizes = true;
+  cfg.preprocess_voxel_size = 0.1;
+  cfg.map_voxel_multiplier = 3;
+  cfg.icp_voxel_multiplier = 3;
+  cfg.use_first_wins_reduce = true; // recommended for this path, see Config's doc comment
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("use_hierarchical_voxel_sizes=true with ClosestToCenter still recovers Full SE(3)",
+          "[register_scan]") {
+  LIO::Config cfg{};
+  cfg.use_hierarchical_voxel_sizes = true;
+  cfg.preprocess_voxel_size = 0.1;
+  cfg.map_voxel_multiplier = 3;
+  cfg.icp_voxel_multiplier = 3;
+  cfg.use_first_wins_reduce = false; // exercises ClosestToCenter at both hierarchy levels
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("use_hierarchical_voxel_sizes=true with independent map/ICP multipliers still recovers "
+          "Full SE(3)",
+          "[register_scan]") {
+  // map_voxel_multiplier != icp_voxel_multiplier: map voxel (0.4) coarser than ICP voxel (0.2),
+  // the realistic configuration this feature targets (see reports/map_update_batching.md).
+  LIO::Config cfg{};
+  cfg.use_hierarchical_voxel_sizes = true;
+  cfg.preprocess_voxel_size = 0.1;
+  cfg.map_voxel_multiplier = 4;
+  cfg.icp_voxel_multiplier = 2;
+  cfg.use_first_wins_reduce = true;
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("Task 32: downsample_before_deskew=true + use_hierarchical_voxel_sizes=true combined still "
+          "recover Full SE(3)",
+          "[register_scan][task32]") {
+  // Before Task 32, use_hierarchical_voxel_sizes was only reachable when downsample_before_deskew
+  // was false -- this is the direct regression test for the two now composing (deskewing happens
+  // inside HierarchicalScanIndexer's timestamp-carrying compute() overload instead of on the full
+  // scan up front).
+  LIO::Config cfg{};
+  cfg.downsample_before_deskew = true;
+  cfg.use_hierarchical_voxel_sizes = true;
+  cfg.preprocess_voxel_size = 0.1;
+  cfg.map_voxel_multiplier = 3;
+  cfg.icp_voxel_multiplier = 3;
+  cfg.use_first_wins_reduce = true;
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("Task 32: downsample_before_deskew=true + use_hierarchical_voxel_sizes=true + "
+          "deskew_time_bucket_eps combined still recover Full SE(3)",
+          "[register_scan][task32]") {
+  // deskew_time_bucket_eps only affects deskew_scan()'s own per-point loop (the non-hierarchical
+  // path); the hierarchical timestamp overload doesn't bucket (it's already O(P), P = occupied
+  // preprocess-voxels, not O(n)) -- this confirms setting it alongside hierarchical mode is at
+  // least harmless (silently unused on this path), not a correctness hazard.
+  LIO::Config cfg{};
+  cfg.downsample_before_deskew = true;
+  cfg.use_hierarchical_voxel_sizes = true;
+  cfg.preprocess_voxel_size = 0.1;
+  cfg.map_voxel_multiplier = 3;
+  cfg.icp_voxel_multiplier = 3;
+  cfg.use_first_wins_reduce = true;
+  cfg.deskew_time_bucket_eps = 1e-4;
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
 // ===========================================================================
 // Noisy variants. The IMU-derived initial guess is perturbed by Gaussian noise;
 // ICP has to refine it. Tagged [!mayfail] so a borderline failure surfaces in
