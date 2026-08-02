@@ -118,16 +118,22 @@ namespace cio_lio::core  {
          *  See effective_scan_voxel_size(). */
         int scan_voxel_log2_step = 0;
 
-        /** Only meaningful when use_sort_based_downsampler or use_hierarchical_voxel_sizes is set:
-         *  use ReduceStrategy::FirstWins (keep whichever point is encountered first per voxel)
-         *  instead of ClosestToCenter (keep the point closest to the voxel center), skipping the
-         *  per-point distance computation entirely. No effect on the hash-map based
-         *  voxel_down_sample path (used when neither flag is set), which has no notion of reduce
-         *  strategy. For use_hierarchical_voxel_sizes specifically, FirstWins is recommended: it
-         *  composes exactly across the voxel hierarchy (bit-identical to a flat single-pass
-         *  FirstWins at ICP resolution), while ClosestToCenter does not (see
-         *  HierarchicalScanIndexer's class doc comment). */
-        bool use_first_wins_reduce = false;
+        /** Selects ReduceStrategy::FirstWins (keep whichever point is encountered first per voxel)
+         *  instead of ClosestToCenter (keep the point closest to the voxel center) for whichever
+         *  downsampler is actually in use -- the plain hash-map based voxel_down_sample (used when
+         *  neither use_sort_based_downsampler nor use_hierarchical_voxel_sizes is set), the
+         *  sort-based one, or the hierarchical indexer's base pass, all honor this flag as of Task
+         *  32 (previously it had no effect on the hash-map path). FirstWins skips the per-point
+         *  distance computation entirely, and -- under Config::downsample_before_deskew -- also
+         *  avoids relying on "distance to voxel center" computed in the raw, still-skewed scan
+         *  frame, where that distance isn't necessarily meaningful once the surviving point is
+         *  later deskewed (see Task 32's follow-up investigation for the motivating case: this was
+         *  found while explaining why align/ICP time increased after downsample_before_deskew
+         *  became the default). For use_hierarchical_voxel_sizes specifically, FirstWins is also
+         *  recommended for a second, independent reason: it composes exactly across the voxel
+         *  hierarchy (bit-identical to a flat single-pass FirstWins at ICP resolution), while
+         *  ClosestToCenter does not (see HierarchicalScanIndexer's class doc comment). */
+        bool use_first_wins_reduce = true;
 
         /** Per-scan Gaussian map input: instead of feeding the map one representative point per
          *  voxel (the ICP keypoints), compute one VoxelGaussian (mean, covariance, count) per

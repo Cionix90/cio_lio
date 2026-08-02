@@ -42,18 +42,20 @@ Vector3dVector downsample_scan(const Vector3dVector& frame,
                                const LIO::Config& config,
                                SortBasedVoxelDownsampler* sort_based_downsampler) {
   const double scan_voxel_size = effective_scan_voxel_size(config);
+  const auto strategy =
+      config.use_first_wins_reduce ? cio_lio::map::ReduceStrategy::FirstWins : cio_lio::map::ReduceStrategy::ClosestToCenter;
   if (config.use_sort_based_downsampler && sort_based_downsampler != nullptr) {
-    const auto strategy =
-        config.use_first_wins_reduce ? cio_lio::map::ReduceStrategy::FirstWins : cio_lio::map::ReduceStrategy::ClosestToCenter;
     return sort_based_downsampler->downsample(frame, scan_voxel_size, strategy);
   }
-  return voxel_down_sample(frame, scan_voxel_size);
+  return voxel_down_sample(frame, scan_voxel_size, strategy);
 }
 
 std::pair<Vector3dVector, TimestampVector> downsample_scan(const Vector3dVector& frame,
                                                             const TimestampVector& timestamps,
                                                             const LIO::Config& config) {
-  return voxel_down_sample(frame, timestamps, config.scan_voxel_size);
+  const auto strategy =
+      config.use_first_wins_reduce ? cio_lio::map::ReduceStrategy::FirstWins : cio_lio::map::ReduceStrategy::ClosestToCenter;
+  return voxel_down_sample(frame, timestamps, config.scan_voxel_size, strategy);
 }
 
 PreprocessingResult preprocess_scan(const Vector3dVector& frame,

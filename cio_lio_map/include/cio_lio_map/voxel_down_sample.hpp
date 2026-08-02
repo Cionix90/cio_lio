@@ -35,15 +35,37 @@ namespace cio_lio::map {
   Eigen::Vector3d point;
   double sq_dist = std::numeric_limits<double>::infinity();
 };
-/// Voxelize point cloud keeping the original coordinates
-std::vector<Eigen::Vector3d> voxel_down_sample(const std::vector<Eigen::Vector3d>& frame, const double voxel_size);
+
+/** Which representative point to keep per voxel once points are grouped by voxel key. Shared by
+ *  every downsampler in this package (this hash-map based one, SortBasedVoxelDownsampler,
+ *  HierarchicalScanIndexer) so a caller's choice of strategy is consistent regardless of which
+ *  concrete downsampler config.use_sort_based_downsampler/use_hierarchical_voxel_sizes select. */
+enum class ReduceStrategy {
+  /** Keep the point closest to the voxel's geometric center. Requires computing a squared
+   *  distance for every point in the voxel. Only meaningful in the frame the distance is computed
+   *  in -- under Config::downsample_before_deskew, that's the *raw, still-skewed* scan frame, so
+   *  "closest to center" there is closest to center of the skewed points, not of where those
+   *  points would actually be after deskewing; see Task 32's follow-up investigation. */
+  ClosestToCenter,
+  /** Keep whichever point is encountered first in the input's own order for that voxel -- cheaper
+   *  (skips the distance computation entirely) and, unlike ClosestToCenter, doesn't rely on
+   *  distances computed in a frame that may not be the one that matters. The reduction ratio (how
+   *  many voxels survive) is identical either way; only which point represents each voxel
+   *  differs. */
+  FirstWins,
+};
+
+/// Voxelize point cloud keeping the original coordinates.
+std::vector<Eigen::Vector3d> voxel_down_sample(const std::vector<Eigen::Vector3d>& frame, const double voxel_size,
+                                               ReduceStrategy strategy = ReduceStrategy::ClosestToCenter);
 
 /// Voxelize point cloud keeping the original coordinates, also carrying through the timestamp of
-/// whichever raw point was kept as each voxel's closest-to-center representative (Task 30, Option 1:
-/// lets downsampling run before deskewing while still giving deskew a timestamp per surviving point).
+/// whichever raw point was kept as each voxel's representative (Task 30, Option 1: lets
+/// downsampling run before deskewing while still giving deskew a timestamp per surviving point).
 std::pair<Vector3dVector, TimestampVector> voxel_down_sample(const Vector3dVector& frame,
                                                               const TimestampVector& timestamps,
-                                                              const double voxel_size);
+                                                              const double voxel_size,
+                                                              ReduceStrategy strategy = ReduceStrategy::ClosestToCenter);
 
 inline Eigen::Vector3i point_to_voxel(const Eigen::Vector3d& point, const double inv_voxel_size) {
   return {static_cast<int>(std::floor(point.x() * inv_voxel_size)),

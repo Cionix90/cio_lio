@@ -33,19 +33,27 @@ namespace cio_lio::map {
 // https://github.com/PRBonn/kiss-icp/pull/347
 // although it does lead to worse odometry performance in certain situations
 
-std::vector<Eigen::Vector3d> voxel_down_sample(const std::vector<Eigen::Vector3d>& frame, const double voxel_size) {
+std::vector<Eigen::Vector3d> voxel_down_sample(const std::vector<Eigen::Vector3d>& frame, const double voxel_size,
+                                               const ReduceStrategy strategy) {
   const double inv_voxel_size = 1.0 / voxel_size;
   std::unordered_map<Eigen::Vector3i, VoxelClosest, VoxelHash> grid;
   grid.reserve(frame.size());
-  std::for_each(frame.cbegin(), frame.cend(),
-                [&](const auto& point) {
-                  const auto voxel = point_to_voxel(point, inv_voxel_size);
-                  const double sq_dist = (point - voxel_center(voxel, voxel_size)).squaredNorm();
-                  auto& entry = grid[voxel];
-                  if (sq_dist < entry.sq_dist) {
-                    entry = VoxelClosest{point, sq_dist};
-                  }
-                   });
+  if (strategy == ReduceStrategy::FirstWins) {
+    std::for_each(frame.cbegin(), frame.cend(), [&](const auto& point) {
+      const auto voxel = point_to_voxel(point, inv_voxel_size);
+      grid.try_emplace(voxel, VoxelClosest{point, 0.0});
+    });
+  } else {
+    std::for_each(frame.cbegin(), frame.cend(),
+                  [&](const auto& point) {
+                    const auto voxel = point_to_voxel(point, inv_voxel_size);
+                    const double sq_dist = (point - voxel_center(voxel, voxel_size)).squaredNorm();
+                    auto& entry = grid[voxel];
+                    if (sq_dist < entry.sq_dist) {
+                      entry = VoxelClosest{point, sq_dist};
+                    }
+                     });
+  }
   std::vector<Eigen::Vector3d> frame_downsampled;
   frame_downsampled.reserve(grid.size());
   std::for_each(grid.cbegin(), grid.cend(),
@@ -55,7 +63,8 @@ std::vector<Eigen::Vector3d> voxel_down_sample(const std::vector<Eigen::Vector3d
 
 std::pair<Vector3dVector, TimestampVector> voxel_down_sample(const Vector3dVector& frame,
                                                               const TimestampVector& timestamps,
-                                                              const double voxel_size) {
+                                                              const double voxel_size,
+                                                              const ReduceStrategy strategy) {
   struct VoxelClosestWithTime {
     Eigen::Vector3d point;
     Nsec timestamp{0};
@@ -64,13 +73,20 @@ std::pair<Vector3dVector, TimestampVector> voxel_down_sample(const Vector3dVecto
   const double inv_voxel_size = 1.0 / voxel_size;
   std::unordered_map<Eigen::Vector3i, VoxelClosestWithTime, VoxelHash> grid;
   grid.reserve(frame.size());
-  for (size_t i = 0; i < frame.size(); ++i) {
-    const auto& point = frame[i];
-    const auto voxel = point_to_voxel(point, inv_voxel_size);
-    const double sq_dist = (point - voxel_center(voxel, voxel_size)).squaredNorm();
-    auto& entry = grid[voxel];
-    if (sq_dist < entry.sq_dist) {
-      entry = VoxelClosestWithTime{point, timestamps[i], sq_dist};
+  if (strategy == ReduceStrategy::FirstWins) {
+    for (size_t i = 0; i < frame.size(); ++i) {
+      const auto voxel = point_to_voxel(frame[i], inv_voxel_size);
+      grid.try_emplace(voxel, VoxelClosestWithTime{frame[i], timestamps[i], 0.0});
+    }
+  } else {
+    for (size_t i = 0; i < frame.size(); ++i) {
+      const auto& point = frame[i];
+      const auto voxel = point_to_voxel(point, inv_voxel_size);
+      const double sq_dist = (point - voxel_center(voxel, voxel_size)).squaredNorm();
+      auto& entry = grid[voxel];
+      if (sq_dist < entry.sq_dist) {
+        entry = VoxelClosestWithTime{point, timestamps[i], sq_dist};
+      }
     }
   }
   Vector3dVector points_downsampled;

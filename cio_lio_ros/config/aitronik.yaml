@@ -38,6 +38,7 @@ min_beta: 200.0
 max_pose_delta: 1.0
 downsample_before_deskew: true
 deskew_time_bucket_eps: 0.001
+use_first_wins_reduce: true
 rviz: true
 rviz_config_file: config/default.rviz
 # Lidar per-point timestamp processing - set when the heuristic fails.
