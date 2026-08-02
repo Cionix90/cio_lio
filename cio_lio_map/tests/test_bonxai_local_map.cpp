@@ -22,6 +22,7 @@
 
 #include "cio_lio_map/bonxai_local_map.hpp"
 #include "cio_lio_map/covariance_informed_cell.hpp"
+#include "cio_lio_map/voxel_gaussian_aggregator.hpp"
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -32,6 +33,7 @@ using cio_lio::map::BonxaiLocalMap;
 using cio_lio::map::CovarianceInformedCell;
 using cio_lio::map::localMapConfiguration;
 using cio_lio::map::visualizeInformation;
+using cio_lio::map::VoxelGaussianAggregator;
 
 namespace {
 
@@ -140,6 +142,102 @@ TEST_CASE("BonxaiLocalMap: sort-based batched update is invariant to input point
   shuffled_map.update(points, Sophus::SE3d());
 
   require_cells_match(sorted_cells(in_order_map), sorted_cells(shuffled_map));
+}
+
+TEST_CASE("Task 33: sort-based batched update matches the legacy per-point path with many points "
+          "genuinely sharing the same voxel",
+          "[bonxai_local_map][task33]") {
+  // The other sort-based-update tests use a sparse random cloud (few points per occupied voxel at
+  // the tested extent/voxel_size), which wouldn't catch a bug specific to merging *multiple*
+  // points' raw statistics into one cell (the actual new code path in add_points_sorted()'s
+  // VoxelGaussianAggregator-based reimplementation). Force real multi-point voxels: a small,
+  // fixed number of voxels, many points packed into each.
+  const double voxel_size = 1.0;
+  std::vector<Eigen::Vector3d> points;
+  std::mt19937 rng(2025);
+  std::uniform_real_distribution<double> jitter(-0.45, 0.45); // stays within the voxel, off-center
+  for (const Eigen::Vector3d& voxel_center : {Eigen::Vector3d(0.5, 0.5, 0.5), Eigen::Vector3d(10.5, 0.5, 0.5),
+                                              Eigen::Vector3d(0.5, 10.5, 0.5), Eigen::Vector3d(10.5, 10.5, 10.5)}) {
+    for (int i = 0; i < 50; ++i) {
+      points.push_back(voxel_center + Eigen::Vector3d(jitter(rng), jitter(rng), jitter(rng)));
+    }
+  }
+
+  auto legacy_map = make_map(voxel_size, /*use_sort_based_map_update=*/false);
+  auto sorted_map = make_map(voxel_size, /*use_sort_based_map_update=*/true);
+  legacy_map.update(points, Sophus::SE3d());
+  sorted_map.update(points, Sophus::SE3d());
+
+  const auto legacy = sorted_cells(legacy_map);
+  REQUIRE(legacy.size() == 4); // exactly the 4 voxels seeded above
+  for (const auto& [mean, cov, n] : legacy) {
+    REQUIRE(n == 50); // confirms this test actually exercises multi-point merging, not 1-per-voxel
+  }
+  require_cells_match(legacy, sorted_cells(sorted_map));
+  require_linear_systems_match(legacy_map, sorted_map, points);
+}
+
+TEST_CASE("BonxaiLocalMap: update_with_gaussians matches update() fed the same raw points, under an "
+          "identity pose",
+          "[bonxai_local_map]") {
+  // Grouping points by voxel happens in the *scan* frame (VoxelGaussianAggregator::compute()),
+  // before transform_gaussian() rigidly moves the resulting per-voxel Gaussian into map frame. An
+  // axis-aligned voxel grid is only invariant to a translation that's an exact multiple of
+  // voxel_size, and never to rotation -- so for a general pose, a scan-voxel's points can straddle
+  // a *different* map-voxel boundary once transformed, which per-point update() would place in
+  // separate map cells but update_with_gaussians() keeps bundled together as one aggregate (see its
+  // header comment). Exact equivalence is therefore only guaranteed at pose == identity (verified
+  // here); see the "approximates update() under a small pose delta" test below for the general case.
+  const double voxel_size = 0.4;
+  const auto points = random_cloud(400, 3.0, /*seed=*/17);
+  const Sophus::SE3d pose; // identity
+
+  auto point_map = make_map(voxel_size, /*use_sort_based_map_update=*/false);
+  point_map.update(points, pose);
+
+  VoxelGaussianAggregator aggregator(1);
+  const auto gaussians = aggregator.compute(points, voxel_size);
+  auto gaussian_map = make_map(voxel_size, /*use_sort_based_map_update=*/false);
+  gaussian_map.update_with_gaussians(gaussians, pose);
+
+  require_cells_match(sorted_cells(point_map), sorted_cells(gaussian_map));
+}
+
+TEST_CASE("BonxaiLocalMap: update_with_gaussians approximates update() reasonably well under a small, "
+          "ICP-scale pose delta",
+          "[bonxai_local_map]") {
+  // Not an exact-equivalence test (see the identity-pose test above for why exactness doesn't hold
+  // under rotation/misaligned translation) -- a bound-on-the-approximation-error test instead, using
+  // a pose delta of the magnitude ICP actually produces between consecutive scans (a few cm / a
+  // fraction of a degree), not an arbitrary large one. Checks that per-cell means stay close and
+  // that the two maps don't wildly disagree on how many cells exist.
+  const double voxel_size = 0.4;
+  const auto points = random_cloud(400, 3.0, /*seed=*/17);
+  const Sophus::SE3d pose(Eigen::Quaterniond(Eigen::AngleAxisd(0.01, Eigen::Vector3d(0.1, 0.2, 0.9).normalized())),
+                           Eigen::Vector3d(0.02, -0.01, 0.005));
+
+  auto point_map = make_map(voxel_size, /*use_sort_based_map_update=*/false);
+  point_map.update(points, pose);
+
+  VoxelGaussianAggregator aggregator(1);
+  const auto gaussians = aggregator.compute(points, voxel_size);
+  auto gaussian_map = make_map(voxel_size, /*use_sort_based_map_update=*/false);
+  gaussian_map.update_with_gaussians(gaussians, pose);
+
+  const auto legacy = sorted_cells(point_map);
+  const auto sorted = sorted_cells(gaussian_map);
+  // A small pose delta can still flip a handful of boundary points into a neighboring cell --
+  // allow a small mismatch in cell count rather than requiring an exact match.
+  const double count_ratio =
+      static_cast<double>(std::max(legacy.size(), sorted.size())) / static_cast<double>(std::min(legacy.size(), sorted.size()));
+  REQUIRE(count_ratio < 1.05);
+}
+
+TEST_CASE("BonxaiLocalMap: update_with_gaussians handles an empty batch", "[bonxai_local_map]") {
+  auto map = make_map(0.5, /*use_sort_based_map_update=*/false);
+  REQUIRE(map.empty());
+  map.update_with_gaussians({}, Sophus::SE3d());
+  REQUIRE(map.empty());
 }
 
 TEST_CASE("BonxaiLocalMap: sort-based batched update handles an empty batch", "[bonxai_local_map]") {

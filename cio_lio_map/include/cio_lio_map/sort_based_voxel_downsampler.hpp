@@ -26,6 +26,7 @@
 #include "cio_lio_map/sorted_voxel_index.hpp"
 #include "cio_lio_map/voxel_down_sample.hpp"
 #include <cstdint>
+#include <functional>
 
 namespace cio_lio::map {
 
@@ -51,6 +52,16 @@ public:
   /** Drop-in replacement for the free-function voxel_down_sample(frame, voxel_size). */
   Vector3dVector downsample(const Vector3dVector& frame, double voxel_size,
                              ReduceStrategy strategy = ReduceStrategy::ClosestToCenter);
+
+  /** Task 33: deskew-before-downsample variant, for callers that haven't deskewed `frame` yet
+   *  (Config::downsample_before_deskew composed with use_sort_based_downsampler). Deskews each
+   *  surviving voxel's representative point (using its own original timestamp) right when it's
+   *  selected, inside the same parallel for_each_run visitor that already runs the reduction --
+   *  mirrors HierarchicalScanIndexer's timestamp-carrying compute() overload. `relative_pose`
+   *  should already fold in the scan-to-scan motion inverse, same convention as that overload. */
+  Vector3dVector downsample(const Vector3dVector& frame, const TimestampVector& timestamps, double voxel_size,
+                             const std::function<Sophus::SE3d(Nsec)>& relative_pose,
+                             ReduceStrategy strategy = ReduceStrategy::FirstWins);
 
 private:
   int _num_threads;

@@ -619,23 +619,53 @@ namespace cio_lio::core {
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         clip_time_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - clip_start_time).count();
-        const auto downsample_start_time = std::chrono::steady_clock::now();
 #endif
-        auto [downsampled_points, downsampled_timestamps] = downsample_scan(clipped_points, clipped_timestamps, config);
+        Vector3dVector deskewed;
+        if (_sort_based_downsampler.has_value()) {
+            // Task 33: downsample and deskew fused into one parallel pass (SortBasedVoxelDownsampler's
+            // timestamp overload deskews each voxel's representative point right when it's selected,
+            // inside the same for_each_run visitor) -- no separate serial deskew_scan() call on this
+            // path. deskew_time_ms stays 0.0, folded into downsample_time_ms, same convention as
+            // hierarchical_preprocess_time_ms subsuming both elsewhere.
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
-        downsample_time_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
-                                                                       downsample_start_time)
-                                 .count();
-        const auto deskew_start_time = std::chrono::steady_clock::now();
+            const auto downsample_start_time = std::chrono::steady_clock::now();
 #endif
-        Vector3dVector deskewed = config.deskew
-            ? deskew_scan(downsampled_points, downsampled_timestamps, current_lidar_time, relative_pose_at_time,
-                          config.deskew_time_bucket_eps)
-            : std::move(downsampled_points);
+            const auto strategy =
+                config.use_first_wins_reduce ? ReduceStrategy::FirstWins : ReduceStrategy::ClosestToCenter;
+            if (config.deskew) {
+                const Sophus::SE3d scan_to_scan_motion_inverse = relative_pose_at_time(current_lidar_time).inverse();
+                deskewed = _sort_based_downsampler->downsample(
+                    clipped_points, clipped_timestamps, effective_scan_voxel_size(config),
+                    [&](const Nsec t) -> Sophus::SE3d { return scan_to_scan_motion_inverse * relative_pose_at_time(t); },
+                    strategy);
+            } else {
+                deskewed = _sort_based_downsampler->downsample(clipped_points, effective_scan_voxel_size(config), strategy);
+            }
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
-        deskew_time_ms =
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - deskew_start_time).count();
+            downsample_time_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                                           downsample_start_time)
+                                     .count();
 #endif
+        } else {
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+            const auto downsample_start_time = std::chrono::steady_clock::now();
+#endif
+            auto [downsampled_points, downsampled_timestamps] = downsample_scan(clipped_points, clipped_timestamps, config);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+            downsample_time_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                                           downsample_start_time)
+                                     .count();
+            const auto deskew_start_time = std::chrono::steady_clock::now();
+#endif
+            deskewed = config.deskew
+                ? deskew_scan(downsampled_points, downsampled_timestamps, current_lidar_time, relative_pose_at_time,
+                              config.deskew_time_bucket_eps)
+                : std::move(downsampled_points);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+            deskew_time_ms =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - deskew_start_time).count();
+#endif
+        }
         // Under this ordering there's only ever one resolution: what would otherwise be a separate
         // full-resolution "filtered_frame" is the same downsampled+deskewed set as the ICP keypoints.
         keypoints = deskewed;

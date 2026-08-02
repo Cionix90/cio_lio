@@ -342,6 +342,61 @@ TEST_CASE("Task 30, Option 3: use_sort_based_downsampler=true still recovers Ful
   REQUIRE(approx_equal(pose, T_expected, 1e-2));
 }
 
+TEST_CASE("Task 33: downsample_before_deskew=true + use_sort_based_downsampler=true explicitly "
+          "together still recover Full SE(3)",
+          "[register_scan][task33]") {
+  // Explicit even though both already default true today -- exercises
+  // SortBasedVoxelDownsampler's timestamp-carrying overload (deskew fused into the parallel
+  // reduce), not the hash-map path, regardless of how the defaults evolve later.
+  LIO::Config cfg{};
+  cfg.downsample_before_deskew = true;
+  cfg.use_sort_based_downsampler = true;
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("Task 33: downsample_before_deskew=true + use_sort_based_downsampler=true with deskew "
+          "disabled still recovers a valid pose",
+          "[register_scan][task33]") {
+  // config.deskew=false takes the sort-based downsampler's plain (points-only) overload instead
+  // of the timestamp+deskew one -- a distinct branch from the case above, not exercised by any
+  // existing test.
+  LIO::Config cfg{};
+  cfg.voxel_size = 0.3;
+  cfg.scan_voxel_size = 0.3;
+  cfg.downsample_before_deskew = true;
+  cfg.use_sort_based_downsampler = true;
+  cfg.deskew = false;
+  LIO lio(cfg);
+  const auto cloud = make_hollow_cube();
+
+  lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
+  feed_static_imu(lio, FIRST_SCAN_END + 0.05, SECOND_SCAN_END - 0.05, 10);
+  lio.register_scan(cloud, instant_timestamps(cloud.size(), SECOND_SCAN_END));
+
+  REQUIRE(lio.poses_with_timestamps.size() == 2);
+  REQUIRE(lio.lidar_state.pose.translation().norm() < 1e-2);
+  REQUIRE(lio.lidar_state.pose.so3().log().norm() < 1e-3);
+}
+
+// (the pre-existing "use_sort_based_map_update=true still recovers Full SE(3)" test above already
+// regresses Task 33's add_points_sorted() reimplementation -- no need to duplicate it here.)
+
+TEST_CASE("Task 33: downsample_before_deskew + use_sort_based_downsampler + "
+          "use_sort_based_map_update all combined still recover Full SE(3)",
+          "[register_scan][task33]") {
+  LIO::Config cfg{};
+  cfg.downsample_before_deskew = true;
+  cfg.use_sort_based_downsampler = true;
+  cfg.use_sort_based_map_update = true;
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
 TEST_CASE("Task 30: all three options combined still recover Full SE(3)", "[register_scan][task30]") {
   LIO::Config cfg{};
   cfg.downsample_before_deskew = true;

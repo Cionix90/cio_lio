@@ -6,7 +6,14 @@
 #include <limits>
 #include "cio_lio_map/covariance_informed_cell.hpp"
 #include "cio_lio_map/voxel_key_packing.hpp"
-#include <tbb/parallel_sort.h>
+#include <tbb/blocked_range.h>
+#include <tbb/parallel_for.h>
+
+namespace {
+// Task 33: same serial-fallback convention as SortedVoxelIndex -- avoids tbb::parallel_for
+// overhead on the small batches a single scan often produces.
+constexpr size_t kTransformParallelThreshold = 1024;
+} // namespace
 
 namespace {
 
@@ -164,66 +171,31 @@ namespace cio_lio::map
     template <VoxelCellType CellType>
     void BonxaiLocalMap<CellType>::add_points_sorted(const std::vector<Eigen::Vector3d>& points)
     {
-        const size_t n = points.size();
-        if (n == 0) {
+        // Task 33: build one VoxelGaussian raw-statistics aggregate per touched map voxel in
+        // parallel (VoxelGaussianAggregator::compute(), already parallel and already tested), then
+        // commit via add_gaussians()'s existing O(unique-voxels) serial accessor loop -- collapses
+        // this from O(points) serial Welford accumulation (the legacy shape) down to O(unique
+        // voxels) serial work, without touching Bonxai's tree at all outside that final commit.
+        if (points.empty()) {
             return;
         }
-
-        if (map_key_index_scratch_.capacity() < n) {
-            map_key_index_scratch_.reserve(n);
-        }
-        map_key_index_scratch_.resize(n);
-
-        // One posToCoord() per point -- identical to the legacy loop -- plus a 63-bit key pack.
-        // The key is always derived from this same CoordT, never recomputed independently from the
-        // raw point, so two points assigned to the same cell always sort to the same key.
-        for (size_t i = 0; i < n; ++i) {
-            const Bonxai::CoordT coord = voxelgrid_->posToCoord(points[i]);
-            map_key_index_scratch_[i] = {pack_voxel_key(coord), static_cast<uint32_t>(i)};
-        }
-
-        if (n >= kMapSortSerialFallbackThreshold) {
-            tbb::parallel_sort(map_key_index_scratch_.begin(), map_key_index_scratch_.end());
-        } else {
-            std::sort(map_key_index_scratch_.begin(), map_key_index_scratch_.end());
-        }
-
-        // One accessor, sequential: one lookup/insertion per unique cell touched in this batch, and
-        // exactly one update_information() per touched cell (supersedes kUpdateEveryNPoints/
-        // cells_to_update_, which only the legacy loop above still uses).
-        typename Bonxai::VoxelGrid<CellType>::Accessor accessor = voxelgrid_->createAccessor();
-        size_t i = 0;
-        while (i < n) {
-            const uint64_t key = map_key_index_scratch_[i].first;
-            const Bonxai::CoordT coord = unpack_voxel_key(key);
-            size_t j = i + 1;
-            while (j < n && map_key_index_scratch_[j].first == key) {
-                ++j;
-            }
-
-            const size_t first_point_index = map_key_index_scratch_[i].second;
-            CellType* cell = accessor.value(coord);
-            if (cell == nullptr) {
-                accessor.setValue(coord, CellType(points[first_point_index]));
-                cell = accessor.value(coord);
-            } else {
-                cell->add_point(points[first_point_index]);
-            }
-            for (size_t k = i + 1; k < j; ++k) {
-                cell->add_point(points[map_key_index_scratch_[k].second]);
-            }
-            cell->update_information();
-            i = j;
-        }
+        add_gaussians(_map_gaussian_aggregator.compute(points, voxelgrid_->voxelSize()));
     }
     template <VoxelCellType CellType>
     void BonxaiLocalMap<CellType>::update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose)
     {
-        std::vector<Eigen::Vector3d> transformed_points;
-        transformed_points.reserve(points.size());
-        for(const auto& point : points)
-        {
-            transformed_points.push_back(pose * point);
+        // Task 33: pure per-point transform, no shared state -- embarrassingly parallel.
+        std::vector<Eigen::Vector3d> transformed_points(points.size());
+        if (points.size() >= kTransformParallelThreshold) {
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, points.size(), 32), [&](const tbb::blocked_range<size_t>& r) {
+                for (size_t i = r.begin(); i < r.end(); ++i) {
+                    transformed_points[i] = pose * points[i];
+                }
+            });
+        } else {
+            for (size_t i = 0; i < points.size(); ++i) {
+                transformed_points[i] = pose * points[i];
+            }
         }
         add_points(transformed_points);
         remove_points_far_from_location(pose.translation());
@@ -231,6 +203,62 @@ namespace cio_lio::map
             release_unused_memory();
             updates_since_last_release_ = 0;
         }
+    }
+
+    template <VoxelCellType CellType>
+    void BonxaiLocalMap<CellType>::update_with_gaussians(const std::vector<VoxelGaussian>& gaussians,
+                                                          const Sophus::SE3d& pose)
+    {
+        // Task 33: transform_gaussian() is a pure O(1)-per-gaussian rigid transform, no shared
+        // state -- embarrassingly parallel, same threshold convention as update() above.
+        std::vector<VoxelGaussian> transformed_gaussians(gaussians.size());
+        if (gaussians.size() >= kTransformParallelThreshold) {
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, gaussians.size(), 32), [&](const tbb::blocked_range<size_t>& r) {
+                for (size_t i = r.begin(); i < r.end(); ++i) {
+                    transformed_gaussians[i] = transform_gaussian(pose, gaussians[i]);
+                }
+            });
+        } else {
+            for (size_t i = 0; i < gaussians.size(); ++i) {
+                transformed_gaussians[i] = transform_gaussian(pose, gaussians[i]);
+            }
+        }
+        add_gaussians(transformed_gaussians);
+        remove_points_far_from_location(pose.translation());
+        if (++updates_since_last_release_ >= kReleaseMemoryEveryNUpdates) {
+            release_unused_memory();
+            updates_since_last_release_ = 0;
+        }
+    }
+
+    template <VoxelCellType CellType>
+    void BonxaiLocalMap<CellType>::add_gaussians(const std::vector<VoxelGaussian>& gaussians)
+    {
+        const size_t n = gaussians.size();
+        if (n == 0) {
+            return;
+        }
+
+        gaussian_index_.build(n, [&](size_t i) { return pack_voxel_key(voxelgrid_->posToCoord(gaussians[i].mean)); });
+
+        // Sequential, same reasoning as add_points_sorted(): Bonxai::VoxelGrid's accessor is not
+        // safe for concurrent insertion (see Task R3 in the project plan).
+        typename Bonxai::VoxelGrid<CellType>::Accessor accessor = voxelgrid_->createAccessor();
+        gaussian_index_.for_each_run(
+            [&](uint64_t key, const uint32_t* indices, size_t count) {
+                const Bonxai::CoordT coord = unpack_voxel_key(key);
+                CellType* cell = accessor.value(coord);
+                if (cell == nullptr) {
+                    accessor.setValue(coord, CellType());
+                    cell = accessor.value(coord);
+                }
+                for (size_t k = 0; k < count; ++k) {
+                    const VoxelGaussian& gaussian = gaussians[indices[k]];
+                    cell->merge_aggregate(gaussian.mean, gaussian.covariance_sum, gaussian.count);
+                }
+                cell->update_information();
+            },
+            /*allow_parallel=*/false);
     }
 
     template <VoxelCellType CellType>

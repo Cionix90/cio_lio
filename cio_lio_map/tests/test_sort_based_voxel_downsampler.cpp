@@ -30,8 +30,10 @@
 #include <tuple>
 #include <vector>
 
+using cio_lio::map::Nsec;
 using cio_lio::map::ReduceStrategy;
 using cio_lio::map::SortBasedVoxelDownsampler;
+using cio_lio::map::TimestampVector;
 using cio_lio::map::voxel_down_sample;
 
 namespace {
@@ -227,4 +229,65 @@ TEST_CASE("SortBasedVoxelDownsampler: FirstWins large cloud above the parallel t
 
   REQUIRE(first_wins_result.size() <= large_cloud.size());
   REQUIRE(as_voxel_set(first_wins_result, voxel_size).size() == first_wins_result.size());
+}
+
+// Task 33: timestamp-carrying overload, deskewing fused into the same parallel for_each_run
+// visitor that selects each voxel's representative point (mirrors the analogous
+// HierarchicalScanIndexer tests added for Task 32).
+
+TEST_CASE("SortBasedVoxelDownsampler: timestamp overload with a constant relative_pose exactly "
+          "matches rigidly transforming the plain overload's output",
+          "[sort_based_voxel_downsampler][task33]") {
+  const double voxel_size = 0.3;
+  const auto frame = random_cloud(2000, 4.0, /*seed=*/55);
+  const TimestampVector timestamps(frame.size(), Nsec(987654321));
+  const Sophus::SE3d pose(Sophus::SO3d::exp(Eigen::Vector3d(0.05, 0.1, -0.15)), Eigen::Vector3d(-0.5, 1.0, 0.2));
+
+  SortBasedVoxelDownsampler deskewed_downsampler(4);
+  const auto deskewed = deskewed_downsampler.downsample(
+      frame, timestamps, voxel_size, [&](const Nsec) -> Sophus::SE3d { return pose; }, ReduceStrategy::FirstWins);
+
+  SortBasedVoxelDownsampler plain_downsampler(4);
+  const auto plain = plain_downsampler.downsample(frame, voxel_size, ReduceStrategy::FirstWins);
+
+  // Voxel membership and representative-point selection both happen in the raw frame -- with a
+  // pose constant across every point, deskewing degenerates to a single rigid transform of the
+  // plain result, not a different partition (same argument as the HierarchicalScanIndexer test).
+  REQUIRE(deskewed.size() == plain.size());
+  std::set<std::tuple<double, double, double>> deskewed_points;
+  for (const auto& p : deskewed) {
+    deskewed_points.insert({p.x(), p.y(), p.z()});
+  }
+  std::set<std::tuple<double, double, double>> transformed_plain_points;
+  for (const auto& p : plain) {
+    const Eigen::Vector3d transformed = pose * p;
+    transformed_plain_points.insert({transformed.x(), transformed.y(), transformed.z()});
+  }
+  REQUIRE(deskewed_points == transformed_plain_points);
+}
+
+TEST_CASE("SortBasedVoxelDownsampler: timestamp overload applies each voxel's own representative "
+          "point's timestamp, not a single scan-wide pose",
+          "[sort_based_voxel_downsampler][task33]") {
+  // One point per voxel (well-separated), each with a distinct timestamp and therefore a distinct
+  // pose -- directly exercises per-voxel (not per-scan) deskewing.
+  const double voxel_size = 1.0;
+  const std::vector<Eigen::Vector3d> frame = {
+      {0.0, 0.0, 0.0}, {10.0, 0.0, 0.0}, {0.0, 10.0, 0.0}, {0.0, 0.0, 10.0}, {10.0, 10.0, 10.0},
+  };
+  const TimestampVector timestamps = {Nsec(0), Nsec(1), Nsec(2), Nsec(3), Nsec(4)};
+  const auto relative_pose = [](const Nsec t) -> Sophus::SE3d {
+    return Sophus::SE3d(Sophus::SO3d(), Eigen::Vector3d(static_cast<double>(t.count()), 0.0, 0.0));
+  };
+
+  SortBasedVoxelDownsampler downsampler(4);
+  const auto result = downsampler.downsample(frame, timestamps, voxel_size, relative_pose, ReduceStrategy::FirstWins);
+
+  REQUIRE(result.size() == frame.size());
+  for (size_t i = 0; i < frame.size(); ++i) {
+    const Eigen::Vector3d expected = relative_pose(timestamps[i]) * frame[i];
+    const bool found = std::any_of(result.begin(), result.end(),
+                                   [&](const Eigen::Vector3d& p) { return p.isApprox(expected, 1e-9); });
+    REQUIRE(found);
+  }
 }
