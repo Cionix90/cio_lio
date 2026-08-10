@@ -44,6 +44,7 @@ include(cmake/compat_target_sources.cmake)
 
 find_package(Eigen3 3.4 REQUIRED CONFIG)
 find_package(Sophus REQUIRED CONFIG)
+find_package(TBB REQUIRED CONFIG)
 
 add_subdirectory(Bonxai/bonxai_core)
 
@@ -56,19 +57,25 @@ compat_target_sources(
   PRIVATE src/bonxai_local_map.cpp
     src/covariance_informed_cell.cpp
     src/voxel_down_sample.cpp
+    src/voxel_gaussian.cpp
+    src/decoupled_voxel_index.cpp
   PUBLIC
   FILE_SET
   HEADERS
   FILES include/cio_lio_map/bonxai_local_map.hpp
     include/cio_lio_map/covariance_informed_cell.hpp
+    include/cio_lio_map/decoupled_voxel_index.hpp
     include/cio_lio_map/util.hpp
     include/cio_lio_map/voxel_cell.hpp
     include/cio_lio_map/voxel_down_sample.hpp
+    include/cio_lio_map/voxel_gaussian.hpp
+    include/cio_lio_map/voxel_multiplier_math.hpp
   BASE_DIRS include)
 
 target_link_libraries(
   cio_lio_map
-  PUBLIC bonxai_core Sophus::Sophus Eigen3::Eigen)
+  PUBLIC bonxai_core Sophus::Sophus Eigen3::Eigen
+  PRIVATE TBB::tbb)
 
 target_compile_features(cio_lio_map PUBLIC cxx_std_20)
 
@@ -92,7 +99,7 @@ if(CIO_LIO_MAP_BUILD_AMENT_PACKAGE)
       FILE_SET HEADERS)
 
     ament_export_targets(cio_lio_mapTargets HAS_LIBRARY_TARGET)
-    ament_export_dependencies(Eigen3 Sophus)
+    ament_export_dependencies(Eigen3 Sophus TBB)
 
     # bonxai_core is header-only (INTERFACE) and declares no FILE_SET of its
     # own, so its public headers must be installed explicitly for the

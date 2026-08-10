@@ -40,6 +40,7 @@ if(CIO_LIO_MAP_FETCH_CONTENT_DEPS)
   include(${CMAKE_CURRENT_LIST_DIR}/dependencies/tsl_robin/tsl_robin.cmake)
   include(${CMAKE_CURRENT_LIST_DIR}/dependencies/eigen/eigen.cmake)
   include(${CMAKE_CURRENT_LIST_DIR}/dependencies/sophus/sophus.cmake)
+  include(${CMAKE_CURRENT_LIST_DIR}/dependencies/tbb/tbb.cmake)
 endif()
 
 if(CIO_LIO_MAP_BUILD_TESTS)

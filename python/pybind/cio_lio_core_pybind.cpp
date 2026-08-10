@@ -53,17 +53,23 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readwrite("deskew", &LIO::Config::deskew)
       .def_readwrite("max_iterations", &LIO::Config::max_iterations)
       .def_readwrite("voxel_size", &LIO::Config::voxel_size)
+      .def_readwrite("scan_voxel_size", &LIO::Config::scan_voxel_size)
       .def_readwrite("max_points_per_voxel", &LIO::Config::max_points_per_voxel)
       .def_readwrite("max_range", &LIO::Config::max_range)
       .def_readwrite("min_range", &LIO::Config::min_range)
       .def_readwrite("convergence_criterion", &LIO::Config::convergence_criterion)
-      .def_readwrite("max_correspondence_distance", &LIO::Config::max_correspondence_distance)
+      .def_readwrite("max_correspondence_distance_multiplier", &LIO::Config::max_correspondence_distance_multiplier)
       .def_readwrite("max_num_threads", &LIO::Config::max_num_threads)
       .def_readwrite("initialization_phase", &LIO::Config::initialization_phase)
       .def_readwrite("max_expected_jerk", &LIO::Config::max_expected_jerk)
-      .def_readwrite("double_downsample", &LIO::Config::double_downsample)
+      .def_readwrite("single_cell_search", &LIO::Config::single_cell_search)
       .def_readwrite("min_beta", &LIO::Config::min_beta)
-      .def_readwrite("max_pose_delta", &LIO::Config::max_pose_delta);
+      .def_readwrite("max_pose_delta", &LIO::Config::max_pose_delta)
+      .def_readwrite("deskew_time_bucket_eps", &LIO::Config::deskew_time_bucket_eps)
+      .def_readwrite("use_first_wins_reduce", &LIO::Config::use_first_wins_reduce)
+      .def_readwrite("use_decoupled_downsampling", &LIO::Config::use_decoupled_downsampling)
+      .def_readwrite("preprocess_voxel_size", &LIO::Config::preprocess_voxel_size)
+      .def_readwrite("icp_voxel_multiplier", &LIO::Config::icp_voxel_multiplier);
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
   py::class_<LIO::ICPDebugInfo>(m, "_ICPDebugInfo")
@@ -76,7 +82,14 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_property_readonly("accepted_pose",
                               [](const LIO::ICPDebugInfo& self) { return self.accepted_pose.matrix(); })
       .def_readonly("accepted", &LIO::ICPDebugInfo::accepted)
-      .def_readonly("delta_norm", &LIO::ICPDebugInfo::delta_norm);
+      .def_readonly("delta_norm", &LIO::ICPDebugInfo::delta_norm)
+      .def_readonly("preprocess_time_ms", &LIO::ICPDebugInfo::preprocess_time_ms)
+      .def_readonly("clip_time_ms", &LIO::ICPDebugInfo::clip_time_ms)
+      .def_readonly("deskew_time_ms", &LIO::ICPDebugInfo::deskew_time_ms)
+      .def_readonly("downsample_time_ms", &LIO::ICPDebugInfo::downsample_time_ms)
+      .def_readonly("icp_time_ms", &LIO::ICPDebugInfo::icp_time_ms)
+      .def_readonly("map_update_time_ms", &LIO::ICPDebugInfo::map_update_time_ms)
+      .def_readonly("decoupled_preprocess_time_ms", &LIO::ICPDebugInfo::decoupled_preprocess_time_ms);
 #endif
 
   py::class_<LIO>(m, "_LIO")

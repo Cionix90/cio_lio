@@ -57,7 +57,7 @@ These are the core odometry parameters, shared by both the Python `LIOConfig` an
 | `max_points_per_voxel` | `20` | Max points stored per voxel. |
 | `max_range` | `100.0` | Max usable LiDAR range (meters); points beyond this are dropped. |
 | `min_range` | `1.0` | Min usable LiDAR range (meters); points closer than this are dropped. |
-| `max_correspondence_distance` | `0.5` | Max distance for associating a scan point with a map point during ICP (meters). |
+| `max_correspondence_distance_multiplier` | `1.0` | Max distance for associating a scan point with a map point during ICP, as a multiplier of the effective ICP resolution rather than a fixed value in meters. |
 | `convergence_criterion` | `1e-5` | ICP optimization stopping threshold. |
 | `max_iterations` | `100` | Max ICP iterations per scan. |
 | `max_num_threads` | `0` | Thread count used for data association (`0` = autodetect). |

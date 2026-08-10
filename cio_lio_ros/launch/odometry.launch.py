@@ -127,6 +127,12 @@ configurable_parameters = [
         "description": "Voxel size for the local map (meters) used for odometry",
     },
     {
+        "name": "scan_voxel_size",
+        "default": "1.0",
+        "type": "float",
+        "description": "Voxel size used to downsample the incoming scan (meters), independent from voxel_size",
+    },
+    {
         "name": "max_points_per_voxel",
         "default": "20",
         "type": "int",
@@ -145,10 +151,13 @@ configurable_parameters = [
         "description": "Min valid LiDAR range (meters)",
     },
     {
-        "name": "max_correspondence_distance",
-        "default": "0.5",
+        "name": "max_correspondence_distance_multiplier",
+        "default": "1.0",
         "type": "float",
-        "description": "ICP correspondence distance threshold (meters)",
+        "description": "ICP correspondence distance threshold, as a multiplier of the effective "
+                        "ICP resolution (preprocess_voxel_size * icp_voxel_multiplier under "
+                        "hierarchical/decoupled modes, scan_voxel_size otherwise) rather than a "
+                        "fixed value in meters",
     },
     {
         "name": "convergence_criterion",
@@ -161,6 +170,12 @@ configurable_parameters = [
         "default": "0",
         "type": "int",
         "description": "Number of threads used for data association in ICP",
+    },
+    {
+        "name": "preprocess_num_threads",
+        "default": "0",
+        "type": "int",
+        "description": "Task 39/40: thread cap for preprocess()'s own parallel work (the decoupled scan indexer, when active), isolated into its own dedicated tbb::task_arena instead of sharing the pool align_and_update()'s ICP parallel_reduce uses. 0 disables the dedicated arena (preprocess() runs inline on the shared max_num_threads pool, the pre-existing behavior).",
     },
     {
         "name": "publish_deskewed_scan",
@@ -192,10 +207,10 @@ configurable_parameters = [
         "description": "Max expected jerk (m/s^3)",
     },
     {
-        "name": "double_downsample",
+        "name": "single_cell_search",
         "default": "true",
         "type": "bool",
-        "description": "Double downsample the input cloud before registration. Useful for dense Lidars. Can be disabled for sparse lidars.",
+        "description": "Restrict ICP correspondence search to the query point's own voxel cell instead of the surrounding 27.",
     },
     {
         "name": "min_beta",
@@ -208,6 +223,36 @@ configurable_parameters = [
         "default": "1.0",
         "type": "float",
         "description": "Maximum allowed translation delta from the IMU-based initial guess before skipping map updates for the current scan.",
+    },
+    {
+        "name": "deskew_time_bucket_eps",
+        "default": "0.0",
+        "type": "float",
+        "description": "Task 30, Option 2: bucket per-point timestamps within this epsilon (s) before computing the relative deskewing pose, so it's computed once per bucket instead of once per point. 0.0 disables bucketing.",
+    },
+    {
+        "name": "use_first_wins_reduce",
+        "default": "false",
+        "type": "bool",
+        "description": "Keep whichever point is encountered first per voxel instead of the one closest to the voxel center, skipping the per-point distance computation. Recommended when use_decoupled_downsampling is set, see that flag's description.",
+    },
+    {
+        "name": "use_decoupled_downsampling",
+        "default": "false",
+        "type": "bool",
+        "description": "Task 44: decouples ICP keypoint resolution from map input resolution in the flat pipeline. DecoupledScanIndexer runs one shared base pass over the scan at preprocess_voxel_size, then a cheap regroup to icp_voxel_multiplier resolution for ICP keypoints; the map is fed the denser base-pass output directly through its existing plain per-point path (voxel_size, the map's own grid resolution, stays independent). Validated (2026-08-09): -68% cpu_usage_mean vs. the coupled flat pipeline at matching ICP resolution -- the recommended flat-pipeline configuration.",
+    },
+    {
+        "name": "preprocess_voxel_size",
+        "default": "1.0",
+        "type": "float",
+        "description": "Only used when use_decoupled_downsampling is set. The finest voxel resolution, at which DecoupledScanIndexer's shared base pass runs. scan_voxel_size (ICP) becomes derived from this times icp_voxel_multiplier -- voxel_size (the map) stays independent.",
+    },
+    {
+        "name": "icp_voxel_multiplier",
+        "default": "1",
+        "type": "int",
+        "description": "Only used when use_decoupled_downsampling is set. scan_voxel_size becomes preprocess_voxel_size * icp_voxel_multiplier. Must be a positive integer.",
     },
     # lidar per-point timestamp processing parameters
     {

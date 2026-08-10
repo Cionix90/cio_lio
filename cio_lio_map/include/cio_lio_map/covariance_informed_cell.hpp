@@ -21,6 +21,13 @@ namespace cio_lio::map {
             CovarianceInformedCell();
             explicit CovarianceInformedCell(const Eigen::Vector3d& init_point);
             void add_point(const Eigen::Vector3d& point);
+            /** Merges an externally-computed Gaussian aggregate (mean, sum of squared deviations
+             *  from that mean, point count) into this cell's own running aggregate, using the
+             *  parallel/batched combination formula (matrix generalization of Chan et al. 1979) --
+             *  equivalent to having called add_point() for every point that produced the external
+             *  aggregate, without revisiting those points individually. A no-op when other_count <= 0. */
+            void merge_aggregate(const Eigen::Vector3d& other_mean, const Eigen::Matrix3d& other_covariance_sum,
+                                  int other_count);
             void get_points(PointList& points) const;
             void get_information(visualizeInformation& info) const;
             void update_information();

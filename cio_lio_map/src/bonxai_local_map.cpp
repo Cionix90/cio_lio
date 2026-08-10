@@ -5,12 +5,23 @@
 #include <algorithm>
 #include <limits>
 #include "cio_lio_map/covariance_informed_cell.hpp"
+#include <tbb/blocked_range.h>
+#include <tbb/parallel_for.h>
+
+namespace {
+// Task 33: same serial-fallback convention used elsewhere in this codebase -- avoids tbb::parallel_for
+// overhead on the small batches a single scan often produces.
+constexpr size_t kTransformParallelThreshold = 1024;
+} // namespace
 
 namespace {
 
 
-inline std::array<Bonxai::CoordT, 27> voxel_shifts() noexcept {
-  return {
+inline const std::array<Bonxai::CoordT, 27>& voxel_shifts() noexcept {
+  // Task 38: materialized once (thread-safe "magic static" init) instead of rebuilding this 27-entry
+  // table on every call -- this runs once per ICP query point on the default (single_cell_search=false)
+  // correspondence-search path.
+  static const std::array<Bonxai::CoordT, 27> shifts = {
       Bonxai::CoordT(-1,-1,-1), Bonxai::CoordT(-1, -1, 0), Bonxai::CoordT(-1, -1, 1), //
       Bonxai::CoordT(-1, 0, -1),  Bonxai::CoordT(-1, 0, 0),  Bonxai::CoordT(-1, 0, 1),  //
       Bonxai::CoordT(-1, 1, -1),  Bonxai::CoordT(-1, 1, 0),  Bonxai::CoordT(-1, 1, 1),  //
@@ -20,6 +31,7 @@ inline std::array<Bonxai::CoordT, 27> voxel_shifts() noexcept {
       Bonxai::CoordT(1, -1, -1),  Bonxai::CoordT(1, -1, 0),  Bonxai::CoordT(1, -1, 1),  //
       Bonxai::CoordT(1, 0, -1),   Bonxai::CoordT(1, 0, 0),   Bonxai::CoordT(1, 0, 1),   //
       Bonxai::CoordT(1, 1, -1),   Bonxai::CoordT(1, 1, 0),   Bonxai::CoordT(1, 1, 1)};
+  return shifts;
 }
 }
 namespace cio_lio::map
@@ -95,6 +107,7 @@ namespace cio_lio::map
     template <VoxelCellType CellType>
     BonxaiLocalMap<CellType>::BonxaiLocalMap(const localMapConfiguration& config):
     clipping_distance_(config.clipping_distance),
+    single_cell_search_(config.single_cell_search),
     voxelgrid_(std::make_unique<Bonxai::VoxelGrid<CellType>>(config.voxel_size))
     {}
     template <VoxelCellType CellType>
@@ -116,6 +129,7 @@ namespace cio_lio::map
         Bonxai::CoordT coord = Bonxai::CoordT();
         CellType* cov_info = nullptr;
         int point_counter = 0;
+        cells_to_update_count_ = 0;
         for(const auto& point : points)
         {
            coord = voxelgrid_->posToCoord(point);
@@ -128,38 +142,58 @@ namespace cio_lio::map
            {
               cov_info->add_point(point);
            }
-           cells_to_update_.push_back(coord);
+           // Task 38: dedup within this small (<=kUpdateEveryNPoints) buffer -- a cell hit more than
+           // once before the next flush would otherwise get its update_information() (a 3x3 inverse)
+           // rerun redundantly on unchanged-since-last-call data. Cheap linear scan over <=8 entries.
+           bool already_pending = false;
+           for (size_t i = 0; i < cells_to_update_count_; ++i) {
+               if (cells_to_update_[i] == coord) {
+                   already_pending = true;
+                   break;
+               }
+           }
+           if (!already_pending) {
+               cells_to_update_[cells_to_update_count_++] = coord;
+           }
            ++point_counter;
 
            if (point_counter % kUpdateEveryNPoints == 0) {
-               for (const auto& update_coord : cells_to_update_) {
-                   CellType* update_info = accessor.value(update_coord);
+               for (size_t i = 0; i < cells_to_update_count_; ++i) {
+                   CellType* update_info = accessor.value(cells_to_update_[i]);
                    if (update_info != nullptr) {
                        update_info->update_information();
                    }
                }
-               cells_to_update_.clear();
+               cells_to_update_count_ = 0;
            }
         }
 
-        if (!cells_to_update_.empty()) {
-            for (const auto& update_coord : cells_to_update_) {
-                CellType* update_info = accessor.value(update_coord);
+        if (cells_to_update_count_ != 0) {
+            for (size_t i = 0; i < cells_to_update_count_; ++i) {
+                CellType* update_info = accessor.value(cells_to_update_[i]);
                 if (update_info != nullptr) {
                     update_info->update_information();
                 }
             }
-            cells_to_update_.clear();
+            cells_to_update_count_ = 0;
         }
     }
+
     template <VoxelCellType CellType>
     void BonxaiLocalMap<CellType>::update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose)
     {
-        std::vector<Eigen::Vector3d> transformed_points;
-        transformed_points.reserve(points.size());
-        for(const auto& point : points)
-        {
-            transformed_points.push_back(pose * point);
+        // Task 33: pure per-point transform, no shared state -- embarrassingly parallel.
+        std::vector<Eigen::Vector3d> transformed_points(points.size());
+        if (points.size() >= kTransformParallelThreshold) {
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, points.size(), 32), [&](const tbb::blocked_range<size_t>& r) {
+                for (size_t i = r.begin(); i < r.end(); ++i) {
+                    transformed_points[i] = pose * points[i];
+                }
+            });
+        } else {
+            for (size_t i = 0; i < points.size(); ++i) {
+                transformed_points[i] = pose * points[i];
+            }
         }
         add_points(transformed_points);
         remove_points_far_from_location(pose.translation());
@@ -230,27 +264,37 @@ namespace cio_lio::map
         });
     }
     template <VoxelCellType CellType>
-    bool BonxaiLocalMap<CellType>::get_closest_neighbor(const Eigen::Vector3d& query, LinearSystem& ls,double& closest_distance) const
+    bool BonxaiLocalMap<CellType>::get_closest_neighbor(ConstAccessor& accessor, const Eigen::Vector3d& query,
+                                                        LinearSystem& ls, double& closest_distance) const
     {
         bool found = false;
-        Eigen::Vector3d closest_neighbor = Eigen::Vector3d::Zero();
-        Eigen::Matrix3d closest_information = Eigen::Matrix3d::Zero();
         closest_distance = std::numeric_limits<double>::max();
-        typename Bonxai::VoxelGrid<CellType>::ConstAccessor accessor = voxelgrid_->createConstAccessor();
         Bonxai::CoordT coord = voxelgrid_->posToCoord(query);
         Bonxai::CoordT closest_coord = coord;
-        for(const auto& shift : voxel_shifts())
+        if(single_cell_search_)
         {
-            Bonxai::CoordT neighbor_coord = coord + shift;
-            
-            const CellType* cell = accessor.value(neighbor_coord);
+            const CellType* cell = accessor.value(coord);
             if(cell != nullptr)
             {
-                double distance = cell->get_distance(query);
-                if(distance < closest_distance)
+                closest_distance = cell->get_distance(query);
+                closest_coord = coord;
+            }
+        }
+        else
+        {
+            for(const auto& shift : voxel_shifts())
+            {
+                Bonxai::CoordT neighbor_coord = coord + shift;
+
+                const CellType* cell = accessor.value(neighbor_coord);
+                if(cell != nullptr)
                 {
-                    closest_distance = distance;
-                    closest_coord = neighbor_coord;
+                    double distance = cell->get_distance(query);
+                    if(distance < closest_distance)
+                    {
+                        closest_distance = distance;
+                        closest_coord = neighbor_coord;
+                    }
                 }
             }
         }
@@ -264,6 +308,20 @@ namespace cio_lio::map
             }
         }
         return found;
+    }
+
+    template <VoxelCellType CellType>
+    bool BonxaiLocalMap<CellType>::get_closest_neighbor(const Eigen::Vector3d& query, LinearSystem& ls,
+                                                        double& closest_distance) const
+    {
+        ConstAccessor accessor = create_const_accessor();
+        return get_closest_neighbor(accessor, query, ls, closest_distance);
+    }
+
+    template <VoxelCellType CellType>
+    typename BonxaiLocalMap<CellType>::ConstAccessor BonxaiLocalMap<CellType>::create_const_accessor() const
+    {
+        return voxelgrid_->createConstAccessor();
     }
 
 template class BonxaiLocalMap<CovarianceInformedCell>;

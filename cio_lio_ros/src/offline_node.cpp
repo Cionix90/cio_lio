@@ -110,12 +110,23 @@ public:
       publish_bag_progress();
     }
     while (rclcpp::ok()) {
+      // wait for the preprocess buffer to drain - leftover IMU after the last lidar scan is harmless
+      bool preprocess_drained = false;
       {
-        // wait for the registration buffer to drain - leftover IMU after the last lidar scan is harmless
         std::lock_guard<std::mutex> lock(buffer_mutex);
-        if (lidar_buffer.empty() && !registration_busy.load()) {
-          break;
-        }
+        preprocess_drained = lidar_buffer.empty() && !preprocess_busy.load();
+      }
+      // Task 34: also wait for the odometry stage (ICP align + map update, now decoupled onto its own
+      // thread) to fully drain -- otherwise the offline node could exit while the last 1-2 scans are still
+      // mid-flight in odometry_queue/odometry_thread, silently truncating the run. Each mutex is locked
+      // only briefly to read its own condition -- never held across the sleep below.
+      bool odometry_drained = false;
+      if (preprocess_drained) {
+        std::lock_guard<std::mutex> lock(odometry_mutex);
+        odometry_drained = odometry_queue.empty() && !odometry_busy.load();
+      }
+      if (preprocess_drained && odometry_drained) {
+        break;
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }

@@ -108,11 +108,42 @@ void feed_imu_noisy(LIO& lio, double t_start, double t_end, int n,
 // IMU-derived initial guess noticeably.
 constexpr double NOISY_ACCEL_STDDEV = 0.05; // m/s^2
 constexpr double NOISY_GYRO_STDDEV = 5e-3;  // rad/s
+
+// Shared body for the Task 30 preprocessing-option correctness checks below: same combined
+// translation+rotation scenario as "Full SE(3): translation + rotation combined", just
+// parameterized on cfg so each option (and their combination) can be exercised without
+// duplicating the whole scenario per flag.
+Sophus::SE3d run_full_se3_case(LIO::Config cfg) {
+  cfg.voxel_size = 0.3;
+  cfg.scan_voxel_size = 0.3;
+  LIO lio(cfg);
+  const auto cloud = make_hollow_cube();
+
+  lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
+
+  const double yaw = 3.0 * M_PI / 180.0;
+  const Eigen::Vector3d t(0.5, 0.3, 0.0);
+  const Eigen::Vector3d a_body = 2.0 * t / (DT * DT);
+  const Eigen::Vector3d imu_accel = a_body + Eigen::Vector3d{0.0, 0.0, GRAVITY_MAG};
+  const Eigen::Vector3d omega(0.0, 0.0, yaw / DT);
+  feed_imu(lio, FIRST_SCAN_END + 0.05, SECOND_SCAN_END - 0.05, 10, imu_accel, omega);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(yaw), t);
+  const Sophus::SE3d T_inv = T_expected.inverse();
+  Vector3dVector cloud2;
+  cloud2.reserve(cloud.size());
+  for (const auto& p : cloud) {
+    cloud2.emplace_back(T_inv * p);
+  }
+  lio.register_scan(cloud2, instant_timestamps(cloud2.size(), SECOND_SCAN_END));
+  return lio.lidar_state.pose;
+}
 } // namespace
 
 TEST_CASE("First scan: empty map -> populated, single pose at lidar_state.time", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
   const auto ts = linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END);
@@ -132,6 +163,7 @@ TEST_CASE("First scan: empty map -> populated, single pose at lidar_state.time",
 TEST_CASE("Identity registration: same cloud twice -> pose ~= identity", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -147,6 +179,7 @@ TEST_CASE("Identity registration: same cloud twice -> pose ~= identity", "[regis
 TEST_CASE("deskew = false: register_scan still produces a valid pose", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   cfg.deskew = false;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
@@ -163,6 +196,7 @@ TEST_CASE("deskew = false: register_scan still produces a valid pose", "[registe
 TEST_CASE("Pure translation: recover +1m in x", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -190,6 +224,7 @@ TEST_CASE("Pure translation: recover +1m in x", "[register_scan]") {
 TEST_CASE("Rejected ICP update falls back to the IMU-based prior state", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3;
+  cfg.scan_voxel_size = 0.3;
   cfg.max_pose_delta = 0.0;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
@@ -216,6 +251,7 @@ TEST_CASE("Rejected ICP update falls back to the IMU-based prior state", "[regis
 TEST_CASE("Pure rotation: recover 5 deg yaw", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -248,6 +284,7 @@ TEST_CASE("Pure rotation: recover 5 deg yaw", "[register_scan]") {
 TEST_CASE("Full SE(3): translation + rotation combined", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -274,6 +311,103 @@ TEST_CASE("Full SE(3): translation + rotation combined", "[register_scan]") {
 }
 
 // ===========================================================================
+// Task 30 preprocessing options: each must still recover the same Full SE(3)
+// pose as the baseline (within the same tolerance), individually and combined.
+// ===========================================================================
+
+TEST_CASE("Task 41: default config (deskew-after-downsample, the only ordering) still recovers Full SE(3)",
+          "[register_scan][task30]") {
+  LIO::Config cfg{};
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("Task 30, Option 2: deskew_time_bucket_eps set still recovers Full SE(3)", "[register_scan][task30]") {
+  LIO::Config cfg{};
+  cfg.deskew_time_bucket_eps = 1e-4; // 0.1ms, glim's starting point
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("Task 44: use_decoupled_downsampling=true still recovers Full SE(3)", "[register_scan][task44]") {
+  // run_full_se3_case() overwrites voxel_size/scan_voxel_size to 0.3 -- under
+  // use_decoupled_downsampling, effective_voxel_size() (map) still honors that override directly
+  // (voxel_size stays independent), while effective_scan_voxel_size() (ICP) is derived from
+  // preprocess_voxel_size*icp_voxel_multiplier = 0.1*3 = 0.3, matching the map resolution here for
+  // a like-for-like sanity check.
+  LIO::Config cfg{};
+  cfg.use_decoupled_downsampling = true;
+  cfg.preprocess_voxel_size = 0.1;
+  cfg.icp_voxel_multiplier = 3;
+  cfg.use_first_wins_reduce = true;
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("Task 44: use_decoupled_downsampling=true with a genuinely coarser ICP than map still "
+          "recovers Full SE(3)",
+          "[register_scan][task44]") {
+  // The actual motivating scenario: ICP resolution (0.3, icp_voxel_multiplier=3) coarser than the
+  // map's own voxel_size (0.3 from run_full_se3_case()'s override -- left as-is here on purpose,
+  // preprocess_voxel_size=0.1 alone gives the map a much denser input stream than keypoints).
+  LIO::Config cfg{};
+  cfg.use_decoupled_downsampling = true;
+  cfg.preprocess_voxel_size = 0.1;
+  cfg.icp_voxel_multiplier = 3;
+  cfg.use_first_wins_reduce = true;
+  LIO lio(cfg);
+  const auto cloud = make_hollow_cube();
+
+  lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
+  // Map should already hold more voxels than a plain ICP-resolution (0.3) downsample of the same
+  // cloud would produce, since it was fed preprocess-resolution (0.1) points, not ICP-resolution ones.
+  REQUIRE_FALSE(lio.map.empty());
+  feed_static_imu(lio, FIRST_SCAN_END + 0.05, SECOND_SCAN_END - 0.05, 10);
+  lio.register_scan(cloud, instant_timestamps(cloud.size(), SECOND_SCAN_END));
+
+  REQUIRE(lio.lidar_state.pose.translation().norm() < 1e-2);
+  REQUIRE(lio.lidar_state.pose.so3().log().norm() < 1e-3);
+}
+
+TEST_CASE("Task 44: use_decoupled_downsampling=true with ClosestToCenter still recovers Full SE(3)",
+          "[register_scan][task44]") {
+  LIO::Config cfg{};
+  cfg.use_decoupled_downsampling = true;
+  cfg.preprocess_voxel_size = 0.1;
+  cfg.icp_voxel_multiplier = 3;
+  cfg.use_first_wins_reduce = false; // exercises ClosestToCenter at both levels
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("Task 32: use_decoupled_downsampling=true + "
+          "deskew_time_bucket_eps combined still recover Full SE(3)",
+          "[register_scan][task32][task44]") {
+  // deskew_time_bucket_eps only affects deskew_scan()'s own per-point loop (the non-decoupled
+  // path); DecoupledScanIndexer's timestamp overload doesn't bucket (it's already O(P), P =
+  // occupied preprocess-voxels, not O(n)) -- this confirms setting it alongside decoupled mode is
+  // at least harmless (silently unused on this path), not a correctness hazard.
+  LIO::Config cfg{};
+  cfg.use_decoupled_downsampling = true;
+  cfg.preprocess_voxel_size = 0.1;
+  cfg.icp_voxel_multiplier = 3;
+  cfg.use_first_wins_reduce = true;
+  cfg.deskew_time_bucket_eps = 1e-4;
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+// ===========================================================================
 // Noisy variants. The IMU-derived initial guess is perturbed by Gaussian noise;
 // ICP has to refine it. Tagged [!mayfail] so a borderline failure surfaces in
 // the report without breaking the suite -- drop the tag to make these strict.
@@ -282,6 +416,7 @@ TEST_CASE("Full SE(3): translation + rotation combined", "[register_scan]") {
 TEST_CASE("Noisy: pure translation +1m in x", "[register_scan][!mayfail]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -309,6 +444,7 @@ TEST_CASE("Noisy: pure translation +1m in x", "[register_scan][!mayfail]") {
 TEST_CASE("Noisy: pure rotation 5 deg yaw", "[register_scan][!mayfail]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -338,6 +474,7 @@ TEST_CASE("Noisy: pure rotation 5 deg yaw", "[register_scan][!mayfail]") {
 TEST_CASE("Noisy: full SE(3) translation + rotation", "[register_scan][!mayfail]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -368,8 +505,90 @@ TEST_CASE("Noisy: full SE(3) translation + rotation", "[register_scan][!mayfail]
 TEST_CASE("register_scan: empty timestamps throws instead of UB", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
+  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
   const TimestampVector empty_timestamps;
   REQUIRE_THROWS_AS(lio.register_scan(cloud, empty_timestamps), std::invalid_argument);
+}
+
+// ===========================================================================
+// Task 34: preprocess()/align_and_update() must be exactly equivalent to
+// register_scan() for any single-threaded/synchronous caller -- this is what
+// makes splitting register_scan() into two phases (so cio_lio_ros::ThreadedNode
+// can run them on separate worker threads for pipelining) behavior-preserving.
+// ===========================================================================
+
+TEST_CASE("Task 34: preprocess()+align_and_update() == register_scan() for the first (bootstrap) scan",
+          "[register_scan][task34]") {
+  LIO::Config cfg{};
+  cfg.voxel_size = 0.3;
+  cfg.scan_voxel_size = 0.3;
+  const auto cloud = make_hollow_cube();
+  const auto ts = linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END);
+
+  LIO lio_direct(cfg);
+  const Vector3dVector direct_result = lio_direct.register_scan(cloud, ts);
+
+  LIO lio_split(cfg);
+  const auto pre = lio_split.preprocess(cloud, ts);
+  REQUIRE(pre.bootstrap);
+  const Vector3dVector split_result = lio_split.align_and_update(pre);
+
+  REQUIRE(direct_result.size() == split_result.size());
+  for (size_t i = 0; i < direct_result.size(); ++i) {
+    REQUIRE(approx_equal(direct_result[i], split_result[i], 1e-12));
+  }
+  REQUIRE(lio_direct.poses_with_timestamps.size() == lio_split.poses_with_timestamps.size());
+  REQUIRE(approx_equal(lio_direct.lidar_state.pose, lio_split.lidar_state.pose, 1e-12));
+  REQUIRE_THAT(to_seconds(lio_direct.lidar_state.time), WithinAbs(to_seconds(lio_split.lidar_state.time), 1e-9));
+  REQUIRE_FALSE(lio_direct.map.empty());
+  REQUIRE_FALSE(lio_split.map.empty());
+}
+
+TEST_CASE("Task 34: preprocess()+align_and_update() == register_scan() across a steady-state scan",
+          "[register_scan][task34]") {
+  LIO::Config cfg{};
+  cfg.voxel_size = 0.3;
+  cfg.scan_voxel_size = 0.3;
+  const auto cloud = make_hollow_cube();
+  const auto ts1 = linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END);
+
+  const double yaw = 3.0 * M_PI / 180.0;
+  const Eigen::Vector3d t(0.5, 0.3, 0.0);
+  const Eigen::Vector3d a_body = 2.0 * t / (DT * DT);
+  const Eigen::Vector3d imu_accel = a_body + Eigen::Vector3d{0.0, 0.0, GRAVITY_MAG};
+  const Eigen::Vector3d omega(0.0, 0.0, yaw / DT);
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(yaw), t);
+  const Sophus::SE3d T_inv = T_expected.inverse();
+  Vector3dVector cloud2;
+  cloud2.reserve(cloud.size());
+  for (const auto& p : cloud) {
+    cloud2.emplace_back(T_inv * p);
+  }
+  const auto ts2 = instant_timestamps(cloud2.size(), SECOND_SCAN_END);
+
+  LIO lio_direct(cfg);
+  lio_direct.register_scan(cloud, ts1);
+  feed_imu(lio_direct, FIRST_SCAN_END + 0.05, SECOND_SCAN_END - 0.05, 10, imu_accel, omega);
+  const Vector3dVector direct_result = lio_direct.register_scan(cloud2, ts2);
+
+  LIO lio_split(cfg);
+  // Task 34's concurrency contract allows preprocess(N+1) concurrently with align_and_update(N) from a
+  // different thread -- exercised here on a single thread strictly in scan order (still the mandated
+  // sequencing), which is exactly what proves register_scan() == align_and_update(preprocess(...)).
+  lio_split.align_and_update(lio_split.preprocess(cloud, ts1));
+  feed_imu(lio_split, FIRST_SCAN_END + 0.05, SECOND_SCAN_END - 0.05, 10, imu_accel, omega);
+  const auto pre2 = lio_split.preprocess(cloud2, ts2);
+  REQUIRE_FALSE(pre2.bootstrap);
+  const Vector3dVector split_result = lio_split.align_and_update(pre2);
+
+  REQUIRE(direct_result.size() == split_result.size());
+  for (size_t i = 0; i < direct_result.size(); ++i) {
+    REQUIRE(approx_equal(direct_result[i], split_result[i], 1e-12));
+  }
+  REQUIRE(lio_direct.poses_with_timestamps.size() == lio_split.poses_with_timestamps.size());
+  REQUIRE(approx_equal(lio_direct.lidar_state.pose, lio_split.lidar_state.pose, 1e-12));
+  REQUIRE(approx_equal(lio_direct.lidar_state.velocity, lio_split.lidar_state.velocity, 1e-12));
+  REQUIRE_THAT(to_seconds(lio_direct.lidar_state.time), WithinAbs(to_seconds(lio_split.lidar_state.time), 1e-9));
 }

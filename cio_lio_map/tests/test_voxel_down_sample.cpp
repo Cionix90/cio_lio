@@ -27,6 +27,9 @@
 #include <tuple>
 #include <vector>
 
+using cio_lio::map::Nsec;
+using cio_lio::map::ReduceStrategy;
+using cio_lio::map::TimestampVector;
 using cio_lio::map::voxel_down_sample;
 
 namespace {
@@ -83,4 +86,99 @@ TEST_CASE("voxel_down_sample: doubling voxel size collapses points", "[voxel_dow
   const auto large = voxel_down_sample(points, 1.0);
   REQUIRE(small.size() == 2);
   REQUIRE(large.size() == 1);
+}
+
+TEST_CASE("voxel_down_sample (timestamped overload): empty input -> empty output", "[voxel_down_sample]") {
+  const std::vector<Eigen::Vector3d> empty_points;
+  const TimestampVector empty_timestamps;
+  const auto [points, timestamps] = voxel_down_sample(empty_points, empty_timestamps, 0.5);
+  REQUIRE(points.empty());
+  REQUIRE(timestamps.empty());
+}
+
+TEST_CASE("voxel_down_sample (timestamped overload): kept timestamp matches kept point's original one",
+          "[voxel_down_sample]") {
+  const double voxel_size = 1.0;
+  const std::vector<Eigen::Vector3d> points = {{0.1, 0.1, 0.1}, {0.2, 0.3, 0.4}, {0.5, 0.5, 0.5}};
+  const TimestampVector timestamps = {Nsec(10), Nsec(20), Nsec(30)};
+
+  const auto [downsampled_points, downsampled_timestamps] = voxel_down_sample(points, timestamps, voxel_size);
+  REQUIRE(downsampled_points.size() == 1);
+  REQUIRE(downsampled_timestamps.size() == 1);
+
+  const auto it = std::find(points.cbegin(), points.cend(), downsampled_points.front());
+  REQUIRE(it != points.cend());
+  const size_t index = static_cast<size_t>(std::distance(points.cbegin(), it));
+  REQUIRE(downsampled_timestamps.front() == timestamps[index]);
+}
+
+TEST_CASE("voxel_down_sample (timestamped overload): matches the non-timestamped overload's point selection",
+          "[voxel_down_sample]") {
+  const double voxel_size = 0.5;
+  const std::vector<Eigen::Vector3d> points = {
+      {0.0, 0.0, 0.0}, {10.0, 0.0, 0.0}, {0.0, 10.0, 0.0}, {0.0, 0.0, 10.0}, {10.0, 10.0, 10.0}};
+  TimestampVector timestamps(points.size());
+  for (size_t i = 0; i < points.size(); ++i) {
+    timestamps[i] = Nsec(static_cast<int64_t>(i));
+  }
+
+  const auto without_timestamps = voxel_down_sample(points, voxel_size);
+  const auto [with_timestamps, kept_timestamps] = voxel_down_sample(points, timestamps, voxel_size);
+
+  REQUIRE(with_timestamps.size() == without_timestamps.size());
+  REQUIRE(as_voxel_set(with_timestamps, voxel_size) == as_voxel_set(without_timestamps, voxel_size));
+}
+
+// Task 32 follow-up: the plain hash-map downsampler previously had no ReduceStrategy concept at
+// all (always ClosestToCenter, hardcoded) -- these are the direct regression tests for it now
+// honoring FirstWins too.
+
+TEST_CASE("voxel_down_sample: FirstWins keeps the first-encountered point, not the one closest to "
+          "center",
+          "[voxel_down_sample][task32]") {
+  const double voxel_size = 1.0;
+  // Both points land in the same voxel ([0,1)^3, center at (0.5,0.5,0.5)). far is encountered
+  // first but is farther from center; near is encountered second but is closer.
+  const Eigen::Vector3d far(0.05, 0.05, 0.05);
+  const Eigen::Vector3d near(0.5, 0.5, 0.5);
+  const std::vector<Eigen::Vector3d> points = {far, near};
+
+  const auto closest_to_center = voxel_down_sample(points, voxel_size, ReduceStrategy::ClosestToCenter);
+  REQUIRE(closest_to_center.size() == 1);
+  REQUIRE(closest_to_center[0].isApprox(near));
+
+  const auto first_wins = voxel_down_sample(points, voxel_size, ReduceStrategy::FirstWins);
+  REQUIRE(first_wins.size() == 1);
+  REQUIRE(first_wins[0].isApprox(far));
+}
+
+TEST_CASE("voxel_down_sample: FirstWins result depends on input order, unlike ClosestToCenter",
+          "[voxel_down_sample][task32]") {
+  const double voxel_size = 1.0;
+  const Eigen::Vector3d a(0.1, 0.1, 0.1);
+  const Eigen::Vector3d b(0.9, 0.1, 0.1);
+  const std::vector<Eigen::Vector3d> forward = {a, b};
+  const std::vector<Eigen::Vector3d> reversed = {b, a};
+
+  const auto forward_result = voxel_down_sample(forward, voxel_size, ReduceStrategy::FirstWins);
+  const auto reversed_result = voxel_down_sample(reversed, voxel_size, ReduceStrategy::FirstWins);
+  REQUIRE(forward_result.size() == 1);
+  REQUIRE(reversed_result.size() == 1);
+  REQUIRE(forward_result[0].isApprox(a));
+  REQUIRE(reversed_result[0].isApprox(b));
+  REQUIRE_FALSE(forward_result[0].isApprox(reversed_result[0]));
+}
+
+TEST_CASE("voxel_down_sample (timestamped overload): FirstWins keeps the first-encountered point "
+          "and its own timestamp",
+          "[voxel_down_sample][task32]") {
+  const double voxel_size = 1.0;
+  const std::vector<Eigen::Vector3d> points = {{0.05, 0.05, 0.05}, {0.5, 0.5, 0.5}};
+  const TimestampVector timestamps = {Nsec(111), Nsec(222)};
+
+  const auto [downsampled_points, downsampled_timestamps] =
+      voxel_down_sample(points, timestamps, voxel_size, ReduceStrategy::FirstWins);
+  REQUIRE(downsampled_points.size() == 1);
+  REQUIRE(downsampled_points[0].isApprox(points[0]));
+  REQUIRE(downsampled_timestamps[0] == timestamps[0]);
 }

@@ -69,9 +69,13 @@ These show up under the top level of a Python config and as ROS launch arguments
   In case you need more runtime performance, you can reduce this.
   Odometry performance will be a bit affected, but how much depends on the environment.
 
-- **max_correspondence_distance** (`float`, default ``0.5``)
+- **max_correspondence_distance_multiplier** (`float`, default ``1.0``)
 
-  Maximum distance threshold (meters) for ICP data associations.
+  Maximum distance threshold for ICP data associations, expressed as a multiplier of the
+  effective ICP resolution (``preprocess_voxel_size * icp_voxel_multiplier`` under
+  hierarchical/decoupled modes, ``scan_voxel_size`` otherwise) rather than a fixed value in
+  meters -- this keeps the acceptance radius matched to the actual ICP point spacing instead of
+  needing to be retuned by hand whenever that resolution changes.
 
 - **max_iterations** (`int`, default ``100``)
 

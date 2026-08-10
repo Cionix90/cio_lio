@@ -1,0 +1,56 @@
+# Dedicated config for Task 30 (preprocessing-cost reduction) benchmarking.
+# Same base as ros_default.yaml, voxel_size/scan_voxel_size intentionally
+# left at 0.5/0.5 (verified, unscaled reconstruction of the old pre-Task-24
+# single voxel_size parameter -- see TASK.md Task 30's Context section).
+# All Task 30 pilot/comparison runs use this file, overriding the new
+# preprocessing-option flags below via CLI per run.
+# #############################################################################
+base_frame: imu_link
+imu_topic: /imu/data
+imu_frame: imu_link
+lidar_topic: /ouster/points
+lidar_frame: imu_link
+extrinsic_lidar2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+extrinsic_imu2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+odom_topic: /cio_lio/odom
+odom_frame: odom
+invert_odom_tf: false
+publish_local_map: true
+map_topic: /cio_lio/local_map
+publish_deskewed_scan: true
+odom_at_imu_rate: false
+
+# lio config
+deskew: true
+voxel_size: 0.5
+scan_voxel_size: 0.5
+max_points_per_voxel: 20
+max_range: 100.0
+min_range: 1.0
+max_correspondence_distance_multiplier: 1.0
+convergence_criterion: 0.00001
+max_num_threads: 12
+initialization_phase: true
+single_cell_search: false
+max_expected_jerk: 3.0
+min_beta: 200.0
+max_pose_delta: 1.0
+
+# Task 30 preprocessing-optimization flags -- default off (baseline
+# behavior), overridden via CLI per pilot run. downsample_before_deskew was
+# removed (Task 41): deskew-after-downsample is no longer a choice.
+deskew_time_bucket_eps: 0.0
+use_first_wins_reduce: false
+
+# Task 44: decoupled ICP/map downsampling resolution -- default off (baseline
+# behavior), overridden via CLI per pilot run.
+use_decoupled_downsampling: false
+preprocess_voxel_size: 1.0
+icp_voxel_multiplier: 1
+
+rviz: true
+rviz_config_file: config/default.rviz
+# Lidar per-point timestamp processing - set when the heuristic fails.
+# lidar_timestamps.multiplier_to_seconds: 0.0   # 0.0 = autodetect; e.g. 1e-6 for microseconds
+# lidar_timestamps.force_absolute: false
+# lidar_timestamps.force_relative: false
