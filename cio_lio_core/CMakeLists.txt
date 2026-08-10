@@ -91,8 +91,12 @@ compat_target_sources(
 
 target_link_libraries(
   cio_lio_core
-  PRIVATE TBB::tbb
-  PUBLIC cio_lio_map::map)
+  # PUBLIC, not PRIVATE: lio.hpp (a public header) includes <tbb/task_arena.h> directly, so
+  # TBB's include dirs must propagate to every consumer (cio_lio_core_tests, cio_lio_ros,
+  # the pybind module) -- PRIVATE only worked where TBB happens to be found via the compiler's
+  # default system include paths (e.g. an apt-installed /usr/include/tbb), which isn't the case
+  # when TBB is fetched via FetchContent into a build-tree-local directory (as in CI).
+  PUBLIC TBB::tbb cio_lio_map::map)
 
 if(CIO_LIO_CORE_ENABLE_DEBUG_TOPICS)
   target_compile_definitions(cio_lio_core PUBLIC CIO_LIO_ENABLE_DEBUG_TOPICS=1)
