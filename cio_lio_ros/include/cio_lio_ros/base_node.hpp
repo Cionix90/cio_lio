@@ -106,6 +106,13 @@ public:
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_downsample_time_publisher;
   // Investigation-only: cost of map.update() after ICP.
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_map_update_time_publisher;
+  // Investigation-only: cost of DecoupledScanIndexer::compute(), only non-zero when
+  // use_decoupled_downsampling is set -- see ICPDebugInfo::decoupled_preprocess_time_ms.
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_decoupled_preprocess_time_publisher;
+  // Investigation-only, Task 44: how many points actually reach ICP/the map per scan -- directly
+  // comparable to glim's fixed random_downsample_target budget (see ICPDebugInfo's fields).
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_keypoints_count_publisher;
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_filtered_frame_count_publisher;
 #endif
 
   // map publish thread
@@ -133,6 +140,11 @@ public:
   process_lidar_msg(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& lidar_msg) const;
 
   core::Vector3dVector register_scan_locked(const core::Vector3dVector& scan, const core::TimestampVector& time_vector);
+
+  // Task 34: mirrors register_scan_locked()'s local_map_mutex pattern, for ThreadedNode's odometry_thread,
+  // which now calls LIO::align_and_update() (the phase that touches `map`) instead of the full
+  // LIO::register_scan().
+  core::Vector3dVector align_and_update_locked(const core::LIO::PreprocessedFrame& pre);
 
   void publish_lidar_outputs(const core::Vector3dVector& deskewed_frame) const;
 

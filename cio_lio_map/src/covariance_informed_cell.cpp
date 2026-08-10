@@ -1,4 +1,5 @@
 #include "cio_lio_map/covariance_informed_cell.hpp"
+#include "cio_lio_map/voxel_gaussian.hpp"
 #include <Eigen/src/Core/Matrix.h>
 #include <sophus/so3.hpp>
 namespace cio_lio::map  {
@@ -26,6 +27,23 @@ namespace cio_lio::map  {
         const Eigen::Vector3d delta2 = point - mean_;
         covariance_sum_ += delta * delta2.transpose();
 
+        dirty_ = true;
+    }
+
+    void CovarianceInformedCell::merge_aggregate(const Eigen::Vector3d& other_mean,
+                                                  const Eigen::Matrix3d& other_covariance_sum, int other_count)
+    {
+        if (other_count <= 0) {
+            return;
+        }
+        // Delegates to the free-function combination formula (merge_gaussians(), shared with the
+        // hierarchical voxel-index map-side regroup) instead of duplicating the Chan et al. math here.
+        const VoxelGaussian combined =
+            merge_gaussians(VoxelGaussian{mean_, covariance_sum_, accumulated_points_},
+                             VoxelGaussian{other_mean, other_covariance_sum, other_count});
+        mean_ = combined.mean;
+        covariance_sum_ = combined.covariance_sum;
+        accumulated_points_ = combined.count;
         dirty_ = true;
     }
 
@@ -80,8 +98,13 @@ namespace cio_lio::map  {
         J.block<3, 3>(0, 0) = Eigen::Matrix3d::Identity();
         J.block<3, 3>(0, 3) = -1.0 * Sophus::SO3d::hat(point);
         const Eigen::Vector3d residual = point - mean_;
-        ls = std::make_tuple(J.transpose() * information_matrix_ * J,      // JTJ
-                             J.transpose()  * information_matrix_ * residual, // JTr
-                             residual.squaredNorm());    // chi
+        // Task 38: J.transpose() * information_matrix_ is identical in both the JTJ and JTr terms --
+        // compute it once (into a concrete matrix, not an Eigen expression template -- `auto` here
+        // would stay lazy and let the product be redone at each use site, defeating the point) and
+        // reuse it instead of letting Eigen redo the same 6x3 product twice.
+        const Eigen::Matrix<double, 6, 3> JtI = J.transpose() * information_matrix_;
+        ls = std::make_tuple(JtI * J,                // JTJ
+                             JtI * residual,          // JTr
+                             residual.squaredNorm()); // chi
     }
 }

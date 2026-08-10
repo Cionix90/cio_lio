@@ -41,7 +41,12 @@ std::vector<Eigen::Vector3d> voxel_down_sample(const std::vector<Eigen::Vector3d
   if (strategy == ReduceStrategy::FirstWins) {
     std::for_each(frame.cbegin(), frame.cend(), [&](const auto& point) {
       const auto voxel = point_to_voxel(point, inv_voxel_size);
-      grid.try_emplace(voxel, VoxelClosest{point, 0.0});
+      // Task 38: forward constructor args instead of building a VoxelClosest temporary up front --
+      // try_emplace only constructs the mapped value in-place if the key is new; passing an
+      // already-built temporary defeats that for every point landing in an already-seen voxel (the
+      // common case). VoxelClosest is a plain aggregate; C++20 parenthesized-init (P0960) makes this
+      // forwarding form valid.
+      grid.try_emplace(voxel, point, 0.0);
     });
   } else {
     std::for_each(frame.cbegin(), frame.cend(),
@@ -76,7 +81,9 @@ std::pair<Vector3dVector, TimestampVector> voxel_down_sample(const Vector3dVecto
   if (strategy == ReduceStrategy::FirstWins) {
     for (size_t i = 0; i < frame.size(); ++i) {
       const auto voxel = point_to_voxel(frame[i], inv_voxel_size);
-      grid.try_emplace(voxel, VoxelClosestWithTime{frame[i], timestamps[i], 0.0});
+      // Task 38: same reasoning as the non-timestamp overload above -- forward args so try_emplace
+      // only constructs in-place for a genuinely new voxel.
+      grid.try_emplace(voxel, frame[i], timestamps[i], 0.0);
     }
   } else {
     for (size_t i = 0; i < frame.size(); ++i) {

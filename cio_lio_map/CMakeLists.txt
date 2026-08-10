@@ -57,16 +57,19 @@ compat_target_sources(
   PRIVATE src/bonxai_local_map.cpp
     src/covariance_informed_cell.cpp
     src/voxel_down_sample.cpp
-    src/sort_based_voxel_downsampler.cpp
+    src/voxel_gaussian.cpp
+    src/decoupled_voxel_index.cpp
   PUBLIC
   FILE_SET
   HEADERS
   FILES include/cio_lio_map/bonxai_local_map.hpp
     include/cio_lio_map/covariance_informed_cell.hpp
-    include/cio_lio_map/sort_based_voxel_downsampler.hpp
+    include/cio_lio_map/decoupled_voxel_index.hpp
     include/cio_lio_map/util.hpp
     include/cio_lio_map/voxel_cell.hpp
     include/cio_lio_map/voxel_down_sample.hpp
+    include/cio_lio_map/voxel_gaussian.hpp
+    include/cio_lio_map/voxel_multiplier_math.hpp
   BASE_DIRS include)
 
 target_link_libraries(

@@ -28,15 +28,19 @@ scan_voxel_size: 1.0
 max_points_per_voxel: 20
 max_range: 100.0
 min_range: 1.0
-max_correspondence_distance: 0.5
+max_correspondence_distance_multiplier: 1.0
 convergence_criterion: 0.00001
 max_num_threads: 0
 initialization_phase: false
-single_cell_search: false
+# Task 36: flips to LIO::Config's own default (true), which this value
+# contradicted with no measured benefit -- see ros_default.yaml's comment.
+# max_num_threads left at 0 (auto) here since Task 36's -63% cpu_usage_mean
+# result was validated only against ros_default.yaml's max_num_threads: 12,
+# not this robot's own sensor/config.
+single_cell_search: true
 max_expected_jerk: 3.0
 min_beta: 200.0
 max_pose_delta: 1.0
-downsample_before_deskew: true
 deskew_time_bucket_eps: 0.001
 use_first_wins_reduce: true
 rviz: true

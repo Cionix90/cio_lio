@@ -1,9 +1,7 @@
 #pragma once
 
 #include "bonxai/grid_coord.hpp"
-#include "cio_lio_map/sorted_voxel_index.hpp"
 #include "cio_lio_map/util.hpp"
-#include "cio_lio_map/voxel_gaussian_aggregator.hpp"
 #include <Eigen/src/Core/Matrix.h>
 #include <bonxai/bonxai.hpp>
 #include <Eigen/Core>
@@ -12,11 +10,11 @@
 #include "cio_lio_map/voxel_cell.hpp"
 
 #include <sys/types.h>
+#include <array>
 #include <cstdint>
 #include <vector>
 #include <utility>
 #include <memory>
-#include <list>
 #include <thread>
 
 
@@ -33,11 +31,6 @@ namespace cio_lio::map
         double voxel_size;
         double clipping_distance;
         bool single_cell_search = true;
-        /** Sort-based batched map insertion: packs a 63-bit key per point at the map's own
-         *  voxel_size, sorts, then inserts one Bonxai accessor lookup per unique cell instead of
-         *  one per point. See BonxaiLocalMap::add_points_sorted(). Default off, preserves the
-         *  existing per-point insertion order/behavior. */
-        bool use_sort_based_map_update = false;
     };
     class covarianceInformation
     {
@@ -64,71 +57,56 @@ namespace cio_lio::map
     class BonxaiLocalMap
     {
         public:
+            /** Task 37: caches the last-visited tree nodes (Bonxai's own ConstAccessor, see
+             *  bonxai.hpp) to skip a full hash-map traversal when consecutive queries land in the
+             *  same or a nearby node. Exposed so a caller doing many queries in a row (e.g. one TBB
+             *  range's worth of ICP correspondence-search points) can create exactly one and reuse
+             *  it, instead of paying a cold-cache traversal on every single query -- see
+             *  get_closest_neighbor()'s two overloads below. */
+            using ConstAccessor = typename Bonxai::VoxelGrid<CellType>::ConstAccessor;
+
             explicit BonxaiLocalMap(const localMapConfiguration& config);
-            
+
             void clear();
             bool empty() const;
             void update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose);
-            /** Alternative to update(): takes one VoxelGaussian per occupied scan-voxel, already
-             *  computed in the scan's own frame (see VoxelGaussianAggregator::compute()), transforms
-             *  each into map frame as a single unit (transform_gaussian()), then merges every
-             *  transformed Gaussian into its map cell via CellType::merge_aggregate() instead of
-             *  replaying every raw point through add_point(). Same cadence otherwise (removes
-             *  far-away cells, periodic memory release) as update().
-             *
-             *  Approximation caveat: voxel membership is decided in the *scan* frame, before the
-             *  rigid transform is applied to the aggregate as a whole. An axis-aligned voxel grid is
-             *  only invariant to a translation that's an exact multiple of voxel_size, and never to
-             *  rotation -- so under a general pose, points that update() would place in different map
-             *  cells (because they land on opposite sides of a map-voxel boundary only after being
-             *  individually transformed) stay bundled into the same cell here. This only matches
-             *  update() exactly at pose == identity; for the small pose deltas ICP produces between
-             *  consecutive scans the discrepancy is small (see the "approximates update()" test in
-             *  test_bonxai_local_map.cpp), but it is a deliberate accuracy/performance trade-off, not
-             *  a lossless reformulation -- unlike add_points_sorted()/add_gaussians(), which are pure
-             *  performance changes with no accuracy difference from their non-sorted counterparts. */
-            void update_with_gaussians(const std::vector<VoxelGaussian>& gaussians, const Sophus::SE3d& pose);
             void remove_points_far_from_location(const Eigen::Vector3d& origin);
             void pointcloud(std::vector<Eigen::Vector3d>& points) const;
             void covariance_information(std::vector<visualizeInformation>& covs_info) const;
+
+            /** Task 37: caller-provided-accessor overload -- the one to use for repeated queries (e.g. a
+             *  TBB range's worth of ICP correspondence-search points). Create one ConstAccessor per range
+             *  (via create_const_accessor()) and pass it to every query in that range: never share one
+             *  accessor across threads/ranges (its cache state is not thread-safe to share), but reusing
+             *  it across many sequential queries from the *same* range is exactly what its cache is for. */
+            bool get_closest_neighbor(ConstAccessor& accessor, const Eigen::Vector3d& query, LinearSystem& ls,
+                                       double& closest_distance) const;
+
+            /** Single-query convenience overload: creates one throwaway accessor internally. Fine for
+             *  occasional/isolated queries (tests, one-off lookups); prefer the accessor-taking overload
+             *  above for any loop over multiple queries. */
             bool get_closest_neighbor(const Eigen::Vector3d& query, LinearSystem& ls, double& closest_distance) const;
+
+            /** Creates a new ConstAccessor for repeated queries -- see get_closest_neighbor()'s accessor
+             *  overload. Cheap to create; the cost this avoids is repeated *cold* tree traversals, not the
+             *  accessor object itself. */
+            ConstAccessor create_const_accessor() const;
+
             void release_unused_memory();
         private:
             void add_points( const std::vector<Eigen::Vector3d>& points);
-            /** Task 33: parallel alternative to the per-point insertion loop in add_points().
-             *  Reimplemented in terms of the already-parallel, already-tested
-             *  VoxelGaussianAggregator::compute() + add_gaussians(): since update() transforms
-             *  points into *map frame* before calling this (see update()'s own body), grouping and
-             *  Welford-aggregating them here at the map's own voxel_size is mathematically lossless
-             *  relative to the legacy per-point incremental add_point() -- unlike
-             *  update_with_gaussians()'s scan-frame-then-transform-as-a-unit path, there is no
-             *  rotation-approximation caveat on this one, because voxel membership and the map's own
-             *  frame are the same frame here. Used instead of the legacy per-point loop when
-             *  use_sort_based_map_update_ is set. */
-            void add_points_sorted(const std::vector<Eigen::Vector3d>& points);
-            /** Sequential (see update_with_gaussians()'s doc comment for why) sort-based batch
-             *  insertion of already map-frame-transformed Gaussians: one accessor lookup/insertion
-             *  per unique cell touched, merging every Gaussian landing in that cell via
-             *  CellType::merge_aggregate(), then exactly one CellType::update_information() per
-             *  touched cell. */
-            void add_gaussians(const std::vector<VoxelGaussian>& gaussians);
             void update_cells();
             double clipping_distance_;
             bool single_cell_search_;
-            bool use_sort_based_map_update_;
             std::unique_ptr<Bonxai::VoxelGrid<CellType>> voxelgrid_;
-            std::list<Bonxai::CoordT> cells_to_update_;
             static constexpr int kUpdateEveryNPoints = 8;
+            /** Task 38: fixed-size buffer instead of a std::list -- avoids one heap alloc/dealloc per
+             *  point in add_points()'s insertion loop. Never holds more than kUpdateEveryNPoints
+             *  entries at a time (flushed via update_information() and reset every kUpdateEveryNPoints
+             *  points, see add_points()), so a fixed array needs no growth logic. */
+            std::array<Bonxai::CoordT, kUpdateEveryNPoints> cells_to_update_{};
+            size_t cells_to_update_count_ = 0;
             unsigned int updates_since_last_release_ = 0;
             static constexpr unsigned int kReleaseMemoryEveryNUpdates = 50;
-            /** Reused across add_gaussians() calls, grown (never shrunk), to avoid a fresh heap
-             *  allocation for the (key, index) working array on every scan. */
-            SortedVoxelIndex gaussian_index_;
-            /** Task 33: used by add_points_sorted() to build one VoxelGaussian aggregate per touched
-             *  map voxel in parallel before the serial add_gaussians() commit. num_threads is only a
-             *  scratch-sizing hint (see VoxelGaussianAggregator's own doc comment), not a functional
-             *  thread-count cap -- actual parallelism is governed by the process-wide
-             *  tbb::global_control LIO's constructor sets up. */
-            VoxelGaussianAggregator _map_gaussian_aggregator{static_cast<int>(std::thread::hardware_concurrency())};
     };
 }

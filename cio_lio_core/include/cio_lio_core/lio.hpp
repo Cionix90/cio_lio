@@ -2,33 +2,38 @@
 #include "cio_lio_map/bonxai_local_map.hpp"
 #include "cio_lio_map/voxel_cell.hpp"
 #include "cio_lio_map/covariance_informed_cell.hpp"
-#include "cio_lio_map/hierarchical_voxel_index.hpp"
-#include "cio_lio_map/sort_based_voxel_downsampler.hpp"
+#include "cio_lio_map/decoupled_voxel_index.hpp"
 #include "cio_lio_map/util.hpp"
-#include "cio_lio_map/voxel_gaussian_aggregator.hpp"
+#include <mutex>
 #include <optional>
+#include <tbb/task_arena.h>
 namespace cio_lio::core  {
     using cio_lio::map::BonxaiLocalMap;
     using cio_lio::map::CovarianceInformedCell;
+    using cio_lio::map::DecoupledPreprocessResult;
+    using cio_lio::map::DecoupledScanIndexer;
     using cio_lio::map::GRAVITY_MAG;
     using cio_lio::map::gravity;
-    using cio_lio::map::HierarchicalPreprocessResult;
-    using cio_lio::map::HierarchicalScanIndexer;
     using cio_lio::map::ImuBias;
     using cio_lio::map::ImuControl;
     using cio_lio::map::IntervalStats;
     using cio_lio::map::localMapConfiguration;
     using cio_lio::map::Nsec;
     using cio_lio::map::ReduceStrategy;
-    using cio_lio::map::SortBasedVoxelDownsampler;
     using cio_lio::map::square;
     using cio_lio::map::State;
     using cio_lio::map::TimestampVector;
     using cio_lio::map::to_seconds;
     using cio_lio::map::Vector3dVector;
     using cio_lio::map::visualizeInformation;
-    using cio_lio::map::VoxelGaussian;
-    using cio_lio::map::VoxelGaussianAggregator;
+
+    /** Orientation-regularisation info derived from the IMU acceleration statistics over the interval since the
+     *  last scan. Crosses the preprocess()/align_and_update() boundary (Task 34) inside PreprocessedFrame, so it's
+     *  public rather than file-local to lio.cpp. */
+    struct AccelInfo {
+        double accel_mag_variance;
+        Eigen::Vector3d local_gravity_estimate;
+    };
 
     class LIO {
     public:
@@ -58,11 +63,43 @@ namespace cio_lio::core  {
         /** ICP convergence threshold. */
         double convergence_criterion = 1e-5;
 
-        /** Max distance for correspondences (m). */
-        double max_correspondence_distance = 0.5;
+        /** Max distance for ICP correspondences, as a multiplier of the *effective* ICP resolution
+         *  (effective_scan_voxel_size()) rather than a fixed value in meters. Was a static
+         *  max_correspondence_distance (m) before -- that stayed constant regardless of
+         *  icp_voxel_multiplier/preprocess_voxel_size, so coarsening the ICP resolution (e.g. via
+         *  use_decoupled_downsampling) could shrink this well below the
+         *  actual spacing between ICP keypoints, starving ICP of valid correspondences in
+         *  sparser/open scenes -- observed directly (2026-08-09 InnerCity1/ForestRoad1/Marketplace1
+         *  A/B): fixing the acceptance radius to 0.25 m at icp_voxel_multiplier=4 (effective 1.0 m
+         *  resolution) left Marketplace1's APE at 8.88 m with high run-to-run variance (+-7.14 m);
+         *  scaling the radius to the resolution (1.0 m, i.e. multiplier=1.0) dropped it to 3.41 m
+         *  with far tighter variance, while InnerCity1/ForestRoad1 were unaffected. Default 1.0 (one
+         *  full effective-voxel width). */
+        double max_correspondence_distance_multiplier = 1.0;
 
         /** Thread count for data association (0 = automatic). */
         int max_num_threads = 0;
+
+        /** Thread cap for preprocess()'s own parallel work (the decoupled scan indexer, when
+         *  active), isolated into a dedicated tbb::task_arena instead of drawing on the same pool
+         *  align_and_update()'s ICP parallel_reduce uses. 0 (default) disables the dedicated arena
+         *  entirely -- preprocess() runs inline on whatever pool
+         *  tbb::global_control(max_num_threads) already set up process-wide, identical to
+         *  pre-existing behavior.
+         *
+         *  Motivation (glim-inspired, Task 39/40 investigation): under Task 34's two-thread
+         *  pipelining, preprocess() for scan N+1 can run concurrently with align_and_update() for
+         *  scan N on a second thread. Without this flag, both threads' parallel regions draw on the
+         *  *same* max_num_threads-capped TBB pool, so enabling a parallel preprocessing stage lets
+         *  it directly compete with ICP's own parallel_reduce for
+         *  the same worker threads during their overlap window -- measured to cost far more in
+         *  align/ICP time than it saves in preprocess time (see
+         *  reports/phase_timing_benchmark.md's Task 39 "Follow-up"). glim avoids this by giving its
+         *  own preprocessing stage a dedicated, small tbb::task_arena (CloudPreprocessorParams::
+         *  num_threads, default 2), structurally unable to compete with the odometry stage's own
+         *  (OpenMP, separately-pooled) parallelism. Setting this to a small value (e.g. 2-4) mirrors
+         *  that isolation for cio_lio. */
+        int preprocess_num_threads = 0;
 
         /** Enable initialization phase. */
         bool initialization_phase = false;
@@ -79,147 +116,64 @@ namespace cio_lio::core  {
         /** Maximum allowed translation delta from the ICP prior before rejecting the update. */
         double max_pose_delta = 1.0;
 
-        /** Task 30, Option 1: run range-clip + voxel-downsample on the raw scan first, then deskew only
-         *  the surviving downsampled points, instead of deskewing the full-resolution scan before
-         *  clip/downsample. Default true (Task 32): deskewing points that downsampling then discards
-         *  is pure waste -- Task 30 measured no RPE regression and a ~52% preprocess-time reduction
-         *  from this reordering (glim does the reordered version too). Set false to restore the old
-         *  deskew-first order. */
-        bool downsample_before_deskew = true;
-
         /** Task 30, Option 2: bucket per-point timestamps within this epsilon (s) before computing the
          *  relative deskewing pose, so the expensive per-point Lie-group exponential map is evaluated
          *  once per bucket instead of once per point. 0.0 disables bucketing (the original per-point
          *  behavior). Default 0.001s (Task 32): picked via a 3-way pilot on InnerCity1 comparing 0.0/
-         *  0.001/0.005 on top of the new downsample_before_deskew=true default -- 0.001 and 0.005 gave
-         *  essentially the same deskew_time_ms reduction (~1.75ms -> ~0.65ms mean) but 0.005 showed
-         *  roughly double the frame-RPE std (0.019 vs 0.009), so the smaller, equally effective value
-         *  was chosen. */
+         *  0.001/0.005 on top of deskew-after-downsample (Task 41: the only ordering, no longer a
+         *  choice) -- 0.001 and 0.005 gave essentially the same deskew_time_ms reduction (~1.75ms ->
+         *  ~0.65ms mean) but 0.005 showed roughly double the frame-RPE std (0.019 vs 0.009), so the
+         *  smaller, equally effective value was chosen. */
         double deskew_time_bucket_eps = 0.001;
-
-        /** Task 30, Option 3 / Task 21: use the parallel sort-based voxel downsampler
-         *  (SortBasedVoxelDownsampler) instead of the single-threaded hash-map based voxel_down_sample
-         *  for scan downsampling. Same "closest point to voxel center" semantics either way. */
-        bool use_sort_based_downsampler = false;
-
-        /** Sort-based batched map insertion: packs a 63-bit key per point at the map's own
-         *  voxel_size, sorts, then does one Bonxai accessor lookup per unique cell touched instead
-         *  of one per point (see BonxaiLocalMap::add_points_sorted()). Default off, preserves the
-         *  existing per-point insertion behavior. */
-        bool use_sort_based_map_update = false;
-
-        /** Express scan_voxel_size as a power-of-two ratio of voxel_size instead of an independent
-         *  value -- see scan_voxel_log2_step. Default off, preserves scan_voxel_size as configured. */
-        bool use_power_of_two_scan_voxel_size = false;
-
-        /** Only meaningful when use_power_of_two_scan_voxel_size is set. The effective scan voxel
-         *  size becomes voxel_size / 2^step for step >= 0 (finer than the map's own voxel_size), or
-         *  voxel_size * 2^|step| for step < 0 (coarser). step = 0 means the same size as voxel_size.
-         *  See effective_scan_voxel_size(). */
-        int scan_voxel_log2_step = 0;
 
         /** Selects ReduceStrategy::FirstWins (keep whichever point is encountered first per voxel)
          *  instead of ClosestToCenter (keep the point closest to the voxel center) for whichever
          *  downsampler is actually in use -- the plain hash-map based voxel_down_sample (used when
-         *  neither use_sort_based_downsampler nor use_hierarchical_voxel_sizes is set), the
-         *  sort-based one, or the hierarchical indexer's base pass, all honor this flag as of Task
-         *  32 (previously it had no effect on the hash-map path). FirstWins skips the per-point
-         *  distance computation entirely, and -- under Config::downsample_before_deskew -- also
-         *  avoids relying on "distance to voxel center" computed in the raw, still-skewed scan
-         *  frame, where that distance isn't necessarily meaningful once the surviving point is
-         *  later deskewed (see Task 32's follow-up investigation for the motivating case: this was
-         *  found while explaining why align/ICP time increased after downsample_before_deskew
-         *  became the default). For use_hierarchical_voxel_sizes specifically, FirstWins is also
-         *  recommended for a second, independent reason: it composes exactly across the voxel
-         *  hierarchy (bit-identical to a flat single-pass FirstWins at ICP resolution), while
-         *  ClosestToCenter does not (see HierarchicalScanIndexer's class doc comment). */
+         *  use_decoupled_downsampling is off) or the decoupled scan indexer's base pass, both honor
+         *  this flag as of Task 32. FirstWins skips the per-point distance computation entirely,
+         *  and -- since deskewing always happens after downsampling (Task 41: no longer a choice) --
+         *  also avoids relying on "distance to voxel center" computed in the raw, still-skewed scan
+         *  frame, where that distance isn't necessarily meaningful once the surviving point is later
+         *  deskewed (see Task 32's follow-up investigation for the motivating case: this was found
+         *  while explaining why align/ICP time increased after deskew-after-downsample became the
+         *  default). For use_decoupled_downsampling specifically, FirstWins is also recommended for
+         *  a second, independent reason: it composes exactly across the two-level indexer
+         *  (bit-identical to a flat single-pass FirstWins at ICP resolution), while ClosestToCenter
+         *  does not (see DecoupledScanIndexer's class doc comment). */
         bool use_first_wins_reduce = true;
 
-        /** Per-scan Gaussian map input: instead of feeding the map one representative point per
-         *  voxel (the ICP keypoints), compute one VoxelGaussian (mean, covariance, count) per
-         *  occupied scan-voxel from the dense, pre-downsample filtered_frame, transform the
-         *  resulting Gaussian as a single unit into map frame, and merge it directly into the
-         *  corresponding map cell (BonxaiLocalMap::update_with_gaussians()). Does not affect ICP:
-         *  keypoints are computed exactly as before and used unchanged for registration, this only
-         *  changes what update()s the map afterwards. No effect when downsample_before_deskew is
-         *  set, since filtered_frame is then identical to keypoints (already ~1 point/voxel,
-         *  nothing left to aggregate).
-         *
-         *  NOT a performance optimization, measured: map_input (keypoints) was already ~1
-         *  representative point per occupied voxel *before* this flag existed, so the number of
-         *  items reaching BonxaiLocalMap::update()/update_with_gaussians() is the same either way --
-         *  this flag changes what each item *represents* (a full per-voxel Gaussian instead of one
-         *  point), not how many there are. The Gaussian pass itself (a full Welford
-         *  mean/covariance-sum reduction over every point in filtered_frame, ~10-20x denser than
-         *  keypoints) costs real, measured time on top of downsampling, not instead of it -- pilot
-         *  benchmark on InnerCity1 (see reports/map_update_batching.md) measured
-         *  gaussian_aggregation_time_ms ~5.9ms/scan against only a ~1.8% map_update_time_ms
-         *  reduction, i.e. a net increase in total per-scan cost. The actual value proposition is
-         *  map *quality* -- every cell's mean/covariance reflects the full local point density
-         *  instead of a single representative sample -- not speed. Enable only if that accuracy
-         *  trade-off is wanted; do not enable expecting a computational cost reduction.
-         *
-         *  Accuracy trade-off, separately: voxel membership is decided in the scan's own frame,
-         *  before the Gaussian is transformed as a unit -- an axis-aligned voxel grid isn't
-         *  rotation-invariant (nor invariant to a translation that isn't an exact multiple of
-         *  voxel_size), so this only exactly reproduces per-point map insertion at pose == identity.
-         *  For the small pose deltas ICP produces scan-to-scan the discrepancy is small in practice
-         *  (see BonxaiLocalMap::update_with_gaussians()'s doc comment), but this is deliberately not
-         *  the same thing glim's own GaussianVoxel accumulation does (it transforms every point
-         *  individually before binning by voxel, specifically to avoid this issue -- see the
-         *  project plan's research notes). Default off. */
-        bool use_per_scan_gaussian_map_input = false;
-
-        /** Hierarchical voxel sizing: expresses voxel_size (map) and scan_voxel_size (ICP
-         *  downsampling) as independent integer multiples of a finer preprocess_voxel_size (see
-         *  that field, map_voxel_multiplier, icp_voxel_multiplier below), and replaces both of the
-         *  existing full per-scan passes -- downsample_scan()/SortBasedVoxelDownsampler (ICP
-         *  keypoints) and VoxelGaussianAggregator::compute() (map-input Gaussians, under
-         *  use_per_scan_gaussian_map_input) -- with a single shared base pass over filtered_frame
-         *  at preprocess resolution, plus two cheap regroups over the (much smaller) per-preprocess-
-         *  voxel output that derive the ICP keypoints and the map-input Gaussians respectively
-         *  (see HierarchicalScanIndexer). This exists because a benchmark found
-         *  use_per_scan_gaussian_map_input's Gaussian pass costs far more than it saves precisely
-         *  because it duplicates work the (separate) downsampling pass already does over the same
-         *  points -- this flag removes that duplication instead of paying for it twice.
-         *
-         *  Takes precedence over, and makes redundant, use_sort_based_downsampler and
-         *  use_per_scan_gaussian_map_input when set (those two flags describe exactly the
-         *  two-separate-passes behavior this one replaces) -- set this flag alone, do not combine
-         *  it with either of those.
-         *
-         *  Entirely scan-frame, no new rotation caveat: the base pass and both regroups happen
-         *  before any pose transform, on nested axis-aligned grids sharing the same origin --
-         *  exactly related by integer floor-division regardless of frame, unlike a rotation across
-         *  frames. The existing rotation-approximation caveat on transforming a Gaussian as a unit
-         *  (see use_per_scan_gaussian_map_input's own doc comment / BonxaiLocalMap::
-         *  update_with_gaussians()) still applies, unchanged, at the final map-insertion step.
-         *
-         *  ReduceStrategy asymmetry (see HierarchicalScanIndexer's class doc comment for the full
-         *  argument): FirstWins composes exactly across the hierarchy (bit-identical to a flat
-         *  single-pass FirstWins at ICP resolution); ClosestToCenter does not (still a real
-         *  observed point, but not guaranteed the same one a flat pass would pick). FirstWins is
-         *  therefore the recommended strategy for this path specifically. Default off. */
-        bool use_hierarchical_voxel_sizes = false;
-
-        /** Only meaningful when use_hierarchical_voxel_sizes is set. The finest voxel resolution,
-         *  at which the single shared base pass (Welford aggregation + representative-point
-         *  selection) runs over filtered_frame. voxel_size and scan_voxel_size become derived
-         *  quantities (see map_voxel_multiplier/icp_voxel_multiplier, effective_voxel_size(),
-         *  effective_scan_voxel_size()) instead of independent values. */
+        /** The finest voxel resolution, at which DecoupledScanIndexer's shared base pass
+         *  (representative-point selection) runs over filtered_frame. Only meaningful when
+         *  use_decoupled_downsampling is set. See effective_scan_voxel_size(). */
         double preprocess_voxel_size = 1.0;
 
-        /** Only meaningful when use_hierarchical_voxel_sizes is set. voxel_size (the map's own
-         *  Bonxai grid resolution) becomes preprocess_voxel_size * map_voxel_multiplier. Must be a
-         *  positive integer. See effective_voxel_size(). */
-        int map_voxel_multiplier = 1;
-
-        /** Only meaningful when use_hierarchical_voxel_sizes is set. scan_voxel_size (the ICP
+        /** Only meaningful when use_decoupled_downsampling is set. scan_voxel_size (the ICP
          *  keypoint downsampling resolution) becomes preprocess_voxel_size * icp_voxel_multiplier.
-         *  Must be a positive integer, independent of map_voxel_multiplier -- one is not required
-         *  to be a multiple of the other, both are independently derived from
-         *  preprocess_voxel_size. See effective_scan_voxel_size(). */
+         *  Must be a positive integer. See effective_scan_voxel_size(). */
         int icp_voxel_multiplier = 1;
+
+        /** Task 44: decouples ICP keypoint resolution from map input resolution in the flat
+         *  pipeline. DecoupledScanIndexer runs one shared base pass over filtered_frame at
+         *  preprocess_voxel_size, then a cheap regroup to icp_voxel_multiplier resolution for ICP
+         *  keypoints; the base pass's own (denser) output feeds the map directly, through
+         *  BonxaiLocalMap's existing plain per-point incremental path (map.update()) -- voxel_size
+         *  (the map's own Bonxai grid resolution) stays an independent value, exactly as when this
+         *  flag is off.
+         *
+         *  Why this exists (Task 39-46's investigation): with this flag off, one downsampled point
+         *  stream feeds *both* ICP and the map (scan_voxel_size determines both at once) -- there is
+         *  no way to give the map a genuinely denser input than what ICP consumes without deskewing
+         *  the full raw scan (the cost Task 30 eliminated). BonxaiLocalMap::add_points()'s own
+         *  incremental Welford loop already handles "several points landing in the same map voxel"
+         *  correctly on its own, so no separate Gaussian aggregation step is needed to get that
+         *  benefit, only a denser point *stream* reaching it. Validated (2026-08-09, InnerCity1/
+         *  ForestRoad1/Marketplace1, preprocess_voxel_size=0.25/icp_voxel_multiplier=4): -68%
+         *  cpu_usage_mean vs. the coupled flat pipeline at matching ICP resolution, accuracy within
+         *  noise on two of three bags (see max_correspondence_distance_multiplier's doc comment for
+         *  the one real accuracy fix this mode needed). This is the recommended flat-pipeline
+         *  configuration; default off preserves the simpler single-resolution pipeline for anyone
+         *  not tuning for this trade-off. */
+        bool use_decoupled_downsampling = false;
     };
     /** Configuration parameters. */
   Config config;
@@ -229,6 +183,34 @@ namespace cio_lio::core  {
 
   /** Current LiDAR state estimate. */
   State lidar_state;
+
+  /** Output of preprocess(), consumed by align_and_update() (Task 34). Carries everything ICP/map-update needs
+   *  so the two phases can run on different threads for different (adjacent) scans -- see preprocess()'s and
+   *  align_and_update()'s doc comments for the concurrency contract this enables. */
+  struct PreprocessedFrame {
+    /** True only for the one-time first-scan bootstrap path: the map has already been seeded (if
+     *  !initialization_phase) and lidar_state/imu_state/poses_with_timestamps already updated, entirely inside
+     *  preprocess(). align_and_update() is then a no-op passthrough for this frame. */
+    bool bootstrap = false;
+    Nsec current_lidar_time{0};
+    Sophus::SE3d initial_guess;
+    /** Full-resolution (clipped, deskewed) scan; always returned to the caller as the deskewed/clipped
+     *  frame. Under use_decoupled_downsampling, this is DecoupledScanIndexer's denser base-pass output
+     *  (fine_points), fed to the map directly; otherwise it's identical to keypoints (Task 41:
+     *  deskew-after-downsample is the only ordering, so there's only ever one resolution on that path). */
+    Vector3dVector filtered_frame;
+    /** ICP correspondence-search keypoints. */
+    Vector3dVector keypoints;
+    /** Orientation-regularisation info for icp(); std::nullopt when too few IMU samples were available. */
+    std::optional<AccelInfo> accel_info;
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+    double preprocess_time_ms = 0.0;
+    double clip_time_ms = 0.0;
+    double deskew_time_ms = 0.0;
+    double downsample_time_ms = 0.0;
+    double decoupled_preprocess_time_ms = 0.0;
+#endif
+  };
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
   struct ICPDebugInfo {
@@ -252,17 +234,17 @@ namespace cio_lio::core  {
     /** Wall-clock time spent updating the persistent map (add_points + remove_points_far_from_location +
      *  periodic release_unused_memory), i.e. the map.update() call after ICP. Investigation-only. */
     double map_update_time_ms = 0.0;
-    /** Wall-clock time spent computing per-scan-voxel Gaussians from filtered_frame
-     *  (VoxelGaussianAggregator::compute()), only non-zero when config.use_per_scan_gaussian_map_input
-     *  is set -- otherwise 0.0. Not included in downsample_time_ms/preprocess_time_ms: it happens
-     *  alongside downsampling, not instead of it (both consume filtered_frame independently).
+    /** Wall-clock time spent in DecoupledScanIndexer::compute() (base pass + ICP regroup), only
+     *  non-zero when config.use_decoupled_downsampling is set -- otherwise 0.0. Replaces
+     *  downsample_time_ms on that path (stays 0.0 then, since downsample_scan() doesn't run).
      *  Investigation-only. */
-    double gaussian_aggregation_time_ms = 0.0;
-    /** Wall-clock time spent in HierarchicalScanIndexer::compute() (base pass + both regroups),
-     *  only non-zero when config.use_hierarchical_voxel_sizes is set -- otherwise 0.0. Replaces
-     *  downsample_time_ms and gaussian_aggregation_time_ms on that path (both stay 0.0 then, since
-     *  neither downsample_scan() nor VoxelGaussianAggregator::compute() run). Investigation-only. */
-    double hierarchical_preprocess_time_ms = 0.0;
+    double decoupled_preprocess_time_ms = 0.0;
+    /** Task 44: how many points actually reached ICP this scan (pre.keypoints.size()) / how many
+     *  reached the map (pre.filtered_frame.size()) -- directly comparable to glim's fixed
+     *  random_downsample_target budget (see reports/phase_timing_benchmark.md's glim analysis).
+     *  Published as plain counts (via Float64, like every other debug topic), not a rate. */
+    double keypoints_count = 0.0;
+    double filtered_frame_count = 0.0;
   };
 
   std::optional<ICPDebugInfo> last_debug_info;
@@ -314,6 +296,33 @@ namespace cio_lio::core  {
                                const Vector3dVector& scan,
                                const TimestampVector& timestamps);
 
+  /**
+   * Task 34: first half of register_scan() -- clip/downsample/deskew (or, for the one-time first scan, the full
+   * bootstrap path including its own map seeding), without touching the map or committing any pose beyond what
+   * bootstrap itself commits. Exists so a caller (e.g. cio_lio_ros::ThreadedNode) can run this on a dedicated
+   * worker thread decoupled from align_and_update().
+   *
+   * Concurrency contract: safe to call preprocess() for scan N+1 concurrently with align_and_update() for scan N
+   * from a *different* thread. Not safe to call preprocess() concurrently with itself, or align_and_update()
+   * concurrently with itself -- each phase must still be invoked strictly in scan order by a single caller
+   * (thread). register_scan() below calls both phases back-to-back on one thread, so it remains fully safe for
+   * any single-threaded/synchronous caller (tests, offline determinism, online_imu_rate_node).
+   * @param scan Input raw point cloud.
+   * @param timestamps Absolute timestamps corresponding to each scan point.
+   * @return Preprocessed frame to pass to align_and_update().
+   */
+  PreprocessedFrame preprocess(const Vector3dVector& scan, const TimestampVector& timestamps);
+
+  /**
+   * Task 34: second half of register_scan() -- ICP alignment against the current map (skipped if the map is
+   * still empty), pose-delta gating, lidar_state/imu_state/poses_with_timestamps commit, and the map update. A
+   * no-op passthrough when pre.bootstrap is true (preprocess() already did everything for that one-time case).
+   * See preprocess()'s doc comment for the concurrency contract.
+   * @param pre Output of a matching preprocess() call for the same scan.
+   * @return Deskewed and clipped point cloud (same value as pre.filtered_frame).
+   */
+  Vector3dVector align_and_update(const PreprocessedFrame& pre);
+
   /** Sequence of registered scan poses with corresponding timestamps. */
   std::vector<std::pair<Nsec, Sophus::SE3d>> poses_with_timestamps;
 
@@ -345,30 +354,31 @@ private:
   /** Angular velocity of last true IMU measurement expressed in base frame. */
   Eigen::Vector3d _last_real_base_imu_ang_vel = Eigen::Vector3d::Zero();
 
-  /** Only constructed when config.use_sort_based_downsampler is set (Task 30, Option 3). Owns its own
-   *  reusable scratch buffers, so it must persist across calls rather than being constructed per-scan. */
-  std::optional<SortBasedVoxelDownsampler> _sort_based_downsampler;
+  /** Task 34: guards the scan-to-scan scalar/State members that preprocess()/add_imu_measurement() and
+   *  align_and_update() touch from different threads in the pipelined-caller pattern (lidar_state, imu_state,
+   *  mean_body_acceleration, body_acceleration_covariance, interval_stats, poses_with_timestamps,
+   *  last_debug_info) -- held only briefly around those reads/writes, never around the expensive point-cloud
+   *  work or ICP/map update, which never touch this state. Never contended in single-threaded/synchronous use
+   *  (tests, offline determinism via register_scan()). Does NOT guard `map` -- align_and_update() is the only
+   *  phase that touches it, so no new synchronization is needed there beyond BaseNode::local_map_mutex. */
+  std::mutex _state_mutex;
 
-  /** Only constructed when config.use_per_scan_gaussian_map_input is set. Owns its own reusable
-   *  scratch buffers, so it must persist across calls rather than being constructed per-scan. */
-  std::optional<VoxelGaussianAggregator> _gaussian_aggregator;
+  /** Only constructed when config.use_decoupled_downsampling is set. Owns its own reusable scratch
+   *  buffers, so it must persist across calls rather than being constructed per-scan. */
+  std::optional<DecoupledScanIndexer> _decoupled_indexer;
 
-  /** Only constructed when config.use_hierarchical_voxel_sizes is set. Owns its own reusable
-   *  scratch buffers, so it must persist across calls rather than being constructed per-scan. */
-  std::optional<HierarchicalScanIndexer> _hierarchical_indexer;
+  /** Only constructed when config.preprocess_num_threads > 0 -- see that field's doc comment.
+   *  preprocess()'s entire body executes inside this arena's execute() when present, isolating its
+   *  own parallel work from the pool align_and_update()'s ICP parallel_reduce draws on. */
+  std::optional<tbb::task_arena> _preprocess_arena;
     };
 
-  /** Returns config.voxel_size unchanged when config.use_hierarchical_voxel_sizes is false;
-   *  otherwise returns config.preprocess_voxel_size * config.map_voxel_multiplier. Used at map
-   *  construction time (LIO::LIO()), the only call site that reads voxel_size. */
+  /** Returns config.voxel_size, unconditionally -- the map's own Bonxai grid resolution is always
+   *  an independent value, regardless of use_decoupled_downsampling. Used at map construction time
+   *  (LIO::LIO()), the only call site that reads voxel_size. */
   double effective_voxel_size(const LIO::Config& config);
 
-  /** Returns config.scan_voxel_size unchanged when neither config.use_power_of_two_scan_voxel_size
-   *  nor config.use_hierarchical_voxel_sizes is set; otherwise returns config.voxel_size scaled by
-   *  the power-of-two ratio config.scan_voxel_log2_step encodes (see LIO::Config::
-   *  scan_voxel_log2_step's doc comment for the exact sign convention), or
-   *  config.preprocess_voxel_size * config.icp_voxel_multiplier if use_hierarchical_voxel_sizes is
-   *  set (which takes precedence if both flags are set -- see use_hierarchical_voxel_sizes's doc
-   *  comment). */
+  /** Returns config.scan_voxel_size unchanged when config.use_decoupled_downsampling is false;
+   *  otherwise returns config.preprocess_voxel_size * config.icp_voxel_multiplier. */
   double effective_scan_voxel_size(const LIO::Config& config);
 } // namespace cio_lio::core

@@ -23,8 +23,9 @@
 add_executable(cio_lio_map_tests)
 
 target_sources(cio_lio_map_tests PRIVATE test_voxel_down_sample.cpp test_interval_stats.cpp
-                                         test_sort_based_voxel_downsampler.cpp test_voxel_key_packing.cpp
-                                         test_bonxai_local_map.cpp)
+                                         test_bonxai_local_map.cpp
+                                         test_covariance_informed_cell.cpp test_voxel_gaussian.cpp
+                                         test_voxel_multiplier_math.cpp test_decoupled_voxel_index.cpp)
 
 target_link_libraries(cio_lio_map_tests PRIVATE cio_lio_map::map
                                                 Catch2::Catch2WithMain)

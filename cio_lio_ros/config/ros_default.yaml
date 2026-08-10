@@ -24,21 +24,34 @@ odom_at_imu_rate: false
 # lio config
 deskew: true
 voxel_size: 0.5
-scan_voxel_size: 0.5
+scan_voxel_size: 1.0
 max_points_per_voxel: 20
 max_range: 100.0
 min_range: 1.0
-max_correspondence_distance: 0.25
+max_correspondence_distance_multiplier: 1.0
 convergence_criterion: 0.00001
-max_num_threads: 12
+# Task 36: matches glim_cpu's actual thread provisioning -- validated (3-bag
+# A/B) at -63% average cpu_usage_mean, +7.4% average total latency, no
+# accuracy regression vs. the previous default of 12.
+max_num_threads: 2
 initialization_phase: true
-single_cell_search: false
+# Task 36: flips the shipped config to LIO::Config's own default (true),
+# which the previous false value contradicted with no measured benefit --
+# validated jointly with the max_num_threads flip above (same 3-bag A/B).
+single_cell_search: true
 max_expected_jerk: 3.0
 min_beta: 200.0
 max_pose_delta: 1.0
-downsample_before_deskew: true
 deskew_time_bucket_eps: 0.001
 use_first_wins_reduce: true
+# Recommended flat-pipeline configuration (see LIO::Config::use_decoupled_downsampling's
+# doc comment): decouples ICP keypoint resolution (preprocess_voxel_size *
+# icp_voxel_multiplier = 1.0 m here) from the map's own voxel_size (0.5 m above).
+# Validated (2026-08-09, InnerCity1/ForestRoad1/Marketplace1): -68% cpu_usage_mean
+# vs. the coupled flat pipeline at matching ICP resolution, accuracy within noise.
+use_decoupled_downsampling: true
+preprocess_voxel_size: 0.25
+icp_voxel_multiplier: 4
 rviz: true
 rviz_config_file: config/default.rviz
 # Lidar per-point timestamp processing - set when the heuristic fails.

@@ -58,20 +58,18 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readwrite("max_range", &LIO::Config::max_range)
       .def_readwrite("min_range", &LIO::Config::min_range)
       .def_readwrite("convergence_criterion", &LIO::Config::convergence_criterion)
-      .def_readwrite("max_correspondence_distance", &LIO::Config::max_correspondence_distance)
+      .def_readwrite("max_correspondence_distance_multiplier", &LIO::Config::max_correspondence_distance_multiplier)
       .def_readwrite("max_num_threads", &LIO::Config::max_num_threads)
       .def_readwrite("initialization_phase", &LIO::Config::initialization_phase)
       .def_readwrite("max_expected_jerk", &LIO::Config::max_expected_jerk)
       .def_readwrite("single_cell_search", &LIO::Config::single_cell_search)
       .def_readwrite("min_beta", &LIO::Config::min_beta)
       .def_readwrite("max_pose_delta", &LIO::Config::max_pose_delta)
-      .def_readwrite("downsample_before_deskew", &LIO::Config::downsample_before_deskew)
       .def_readwrite("deskew_time_bucket_eps", &LIO::Config::deskew_time_bucket_eps)
-      .def_readwrite("use_sort_based_downsampler", &LIO::Config::use_sort_based_downsampler)
-      .def_readwrite("use_sort_based_map_update", &LIO::Config::use_sort_based_map_update)
-      .def_readwrite("use_power_of_two_scan_voxel_size", &LIO::Config::use_power_of_two_scan_voxel_size)
-      .def_readwrite("scan_voxel_log2_step", &LIO::Config::scan_voxel_log2_step)
-      .def_readwrite("use_first_wins_reduce", &LIO::Config::use_first_wins_reduce);
+      .def_readwrite("use_first_wins_reduce", &LIO::Config::use_first_wins_reduce)
+      .def_readwrite("use_decoupled_downsampling", &LIO::Config::use_decoupled_downsampling)
+      .def_readwrite("preprocess_voxel_size", &LIO::Config::preprocess_voxel_size)
+      .def_readwrite("icp_voxel_multiplier", &LIO::Config::icp_voxel_multiplier);
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
   py::class_<LIO::ICPDebugInfo>(m, "_ICPDebugInfo")
@@ -90,7 +88,8 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readonly("deskew_time_ms", &LIO::ICPDebugInfo::deskew_time_ms)
       .def_readonly("downsample_time_ms", &LIO::ICPDebugInfo::downsample_time_ms)
       .def_readonly("icp_time_ms", &LIO::ICPDebugInfo::icp_time_ms)
-      .def_readonly("map_update_time_ms", &LIO::ICPDebugInfo::map_update_time_ms);
+      .def_readonly("map_update_time_ms", &LIO::ICPDebugInfo::map_update_time_ms)
+      .def_readonly("decoupled_preprocess_time_ms", &LIO::ICPDebugInfo::decoupled_preprocess_time_ms);
 #endif
 
   py::class_<LIO>(m, "_LIO")

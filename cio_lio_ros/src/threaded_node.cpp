@@ -38,7 +38,8 @@ namespace cio_lio::ros {
 ThreadedNode::ThreadedNode(const std::string& node_name, const rclcpp::NodeOptions& options) : BaseNode(node_name, options) {
   max_lidar_buffer_size = static_cast<size_t>(node->declare_parameter<int>(
       "async.max_lidar_buffer_size", static_cast<int>(max_lidar_buffer_size)));
-  registration_thread = std::jthread([this]() { registration_loop(); });
+  preprocess_thread = std::jthread([this]() { preprocess_loop(); });
+  odometry_thread = std::jthread([this]() { odometry_loop(); });
 }
 
 void ThreadedNode::imu_callback(const sensor_msgs::msg::Imu::ConstSharedPtr& imu_msg) {
@@ -82,9 +83,9 @@ void ThreadedNode::lidar_callback(const sensor_msgs::msg::PointCloud2::ConstShar
   }
 }
 
-void ThreadedNode::registration_loop() {
+void ThreadedNode::preprocess_loop() {
   while (rclcpp::ok() && atomic_node_running) {
-    SCOPED_PROFILER("ROS Registration Loop");
+    SCOPED_PROFILER("ROS Preprocess Loop");
     std::unique_lock buffer_lock(buffer_mutex);
     sync_condition_variable.wait(buffer_lock, [this]() { return !atomic_node_running || atomic_can_process; });
     if (!atomic_node_running) {
@@ -93,7 +94,7 @@ void ThreadedNode::registration_loop() {
     }
     LidarFrame frame = std::move(lidar_buffer.front());
     lidar_buffer.pop();
-    registration_busy = true;
+    preprocess_busy = true;
     const auto& [timestamps, scan] = frame;
     const auto& [start_stamp, end_stamp, time_vector] = timestamps;
     for (; !imu_buffer.empty() && imu_buffer.front().time < end_stamp; imu_buffer.pop()) {
@@ -106,16 +107,56 @@ void ThreadedNode::registration_loop() {
     buffer_lock.unlock(); // we dont touch the buffers anymore
 
     try {
-      const core::Vector3dVector deskewed_frame = register_scan_locked(scan, time_vector);
+      // Task 34: only the (relatively cheap) clip/downsample/deskew work happens here -- ICP align and map
+      // update now run on odometry_thread, decoupled via odometry_queue, so this thread can already start
+      // preprocessing the next scan while odometry_thread is still finishing this one.
+      core::LIO::PreprocessedFrame pre = lio->preprocess(scan, time_vector);
+
+      std::unique_lock odometry_lock(odometry_mutex);
+      odometry_condition_variable.wait(
+          odometry_lock, [this]() { return !atomic_node_running || odometry_queue.size() < max_odometry_queue_size; });
+      if (!atomic_node_running) {
+        preprocess_busy = false;
+        break;
+      }
+      odometry_queue.push(std::move(pre));
+      odometry_lock.unlock();
+      odometry_condition_variable.notify_one();
+    } catch (const std::invalid_argument& ex) {
+      RCLCPP_ERROR_STREAM(node->get_logger(), "Encountered error, dropping frame. Error: " << ex.what());
+    }
+    preprocess_busy = false;
+  }
+  atomic_node_running = false;
+  odometry_condition_variable.notify_all();
+}
+
+void ThreadedNode::odometry_loop() {
+  while (rclcpp::ok() && atomic_node_running) {
+    SCOPED_PROFILER("ROS Odometry Loop");
+    std::unique_lock odometry_lock(odometry_mutex);
+    odometry_condition_variable.wait(odometry_lock, [this]() { return !atomic_node_running || !odometry_queue.empty(); });
+    if (!atomic_node_running) {
+      // node could have been killed after waiting on the cv
+      break;
+    }
+    core::LIO::PreprocessedFrame pre = std::move(odometry_queue.front());
+    odometry_queue.pop();
+    odometry_busy = true;
+    odometry_lock.unlock(); // we dont touch the queue anymore
+    odometry_condition_variable.notify_one(); // wake a preprocess_thread blocked on queue space
+
+    try {
+      const core::Vector3dVector deskewed_frame = align_and_update_locked(pre);
       if (!deskewed_frame.empty()) {
         // TODO: first frame is skipped and an empty frame is returned. improve how we handle this
         publish_lidar_outputs(deskewed_frame);
         publish_tf(lio->lidar_state);
       }
     } catch (const std::invalid_argument& ex) {
-      RCLCPP_ERROR_STREAM(node->get_logger(), "Encountered error, dropping frame. Error: " << ex.what());
+      RCLCPP_ERROR_STREAM(node->get_logger(), "Encountered error in align_and_update, dropping frame. Error: " << ex.what());
     }
-    registration_busy = false;
+    odometry_busy = false;
   }
   atomic_node_running = false;
 }
@@ -123,6 +164,7 @@ void ThreadedNode::registration_loop() {
 ThreadedNode::~ThreadedNode() {
   atomic_node_running = false;
   sync_condition_variable.notify_all();
+  odometry_condition_variable.notify_all();
 }
 
 } // namespace cio_lio::ros

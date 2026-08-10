@@ -37,15 +37,16 @@ namespace cio_lio::map {
 };
 
 /** Which representative point to keep per voxel once points are grouped by voxel key. Shared by
- *  every downsampler in this package (this hash-map based one, SortBasedVoxelDownsampler,
- *  HierarchicalScanIndexer) so a caller's choice of strategy is consistent regardless of which
- *  concrete downsampler config.use_sort_based_downsampler/use_hierarchical_voxel_sizes select. */
+ *  every downsampler in this package (this hash-map based one, DecoupledScanIndexer) so a
+ *  caller's choice of strategy is consistent regardless of which concrete downsampler
+ *  config.use_decoupled_downsampling selects. */
 enum class ReduceStrategy {
   /** Keep the point closest to the voxel's geometric center. Requires computing a squared
    *  distance for every point in the voxel. Only meaningful in the frame the distance is computed
-   *  in -- under Config::downsample_before_deskew, that's the *raw, still-skewed* scan frame, so
-   *  "closest to center" there is closest to center of the skewed points, not of where those
-   *  points would actually be after deskewing; see Task 32's follow-up investigation. */
+   *  in -- since deskewing always happens after downsampling (Task 41), that's the *raw,
+   *  still-skewed* scan frame, so "closest to center" there is closest to center of the skewed
+   *  points, not of where those points would actually be after deskewing; see Task 32's follow-up
+   *  investigation. */
   ClosestToCenter,
   /** Keep whichever point is encountered first in the input's own order for that voxel -- cheaper
    *  (skips the distance computation entirely) and, unlike ClosestToCenter, doesn't rely on

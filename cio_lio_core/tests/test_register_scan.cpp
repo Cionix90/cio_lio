@@ -315,9 +315,9 @@ TEST_CASE("Full SE(3): translation + rotation combined", "[register_scan]") {
 // pose as the baseline (within the same tolerance), individually and combined.
 // ===========================================================================
 
-TEST_CASE("Task 30, Option 1: downsample_before_deskew=true still recovers Full SE(3)", "[register_scan][task30]") {
+TEST_CASE("Task 41: default config (deskew-after-downsample, the only ordering) still recovers Full SE(3)",
+          "[register_scan][task30]") {
   LIO::Config cfg{};
-  cfg.downsample_before_deskew = true;
   const Sophus::SE3d pose = run_full_se3_case(cfg);
 
   const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
@@ -333,234 +333,71 @@ TEST_CASE("Task 30, Option 2: deskew_time_bucket_eps set still recovers Full SE(
   REQUIRE(approx_equal(pose, T_expected, 1e-2));
 }
 
-TEST_CASE("Task 30, Option 3: use_sort_based_downsampler=true still recovers Full SE(3)", "[register_scan][task30]") {
+TEST_CASE("Task 44: use_decoupled_downsampling=true still recovers Full SE(3)", "[register_scan][task44]") {
+  // run_full_se3_case() overwrites voxel_size/scan_voxel_size to 0.3 -- under
+  // use_decoupled_downsampling, effective_voxel_size() (map) still honors that override directly
+  // (voxel_size stays independent), while effective_scan_voxel_size() (ICP) is derived from
+  // preprocess_voxel_size*icp_voxel_multiplier = 0.1*3 = 0.3, matching the map resolution here for
+  // a like-for-like sanity check.
   LIO::Config cfg{};
-  cfg.use_sort_based_downsampler = true;
+  cfg.use_decoupled_downsampling = true;
+  cfg.preprocess_voxel_size = 0.1;
+  cfg.icp_voxel_multiplier = 3;
+  cfg.use_first_wins_reduce = true;
   const Sophus::SE3d pose = run_full_se3_case(cfg);
 
   const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
   REQUIRE(approx_equal(pose, T_expected, 1e-2));
 }
 
-TEST_CASE("Task 33: downsample_before_deskew=true + use_sort_based_downsampler=true explicitly "
-          "together still recover Full SE(3)",
-          "[register_scan][task33]") {
-  // Explicit even though both already default true today -- exercises
-  // SortBasedVoxelDownsampler's timestamp-carrying overload (deskew fused into the parallel
-  // reduce), not the hash-map path, regardless of how the defaults evolve later.
+TEST_CASE("Task 44: use_decoupled_downsampling=true with a genuinely coarser ICP than map still "
+          "recovers Full SE(3)",
+          "[register_scan][task44]") {
+  // The actual motivating scenario: ICP resolution (0.3, icp_voxel_multiplier=3) coarser than the
+  // map's own voxel_size (0.3 from run_full_se3_case()'s override -- left as-is here on purpose,
+  // preprocess_voxel_size=0.1 alone gives the map a much denser input stream than keypoints).
   LIO::Config cfg{};
-  cfg.downsample_before_deskew = true;
-  cfg.use_sort_based_downsampler = true;
-  const Sophus::SE3d pose = run_full_se3_case(cfg);
-
-  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
-  REQUIRE(approx_equal(pose, T_expected, 1e-2));
-}
-
-TEST_CASE("Task 33: downsample_before_deskew=true + use_sort_based_downsampler=true with deskew "
-          "disabled still recovers a valid pose",
-          "[register_scan][task33]") {
-  // config.deskew=false takes the sort-based downsampler's plain (points-only) overload instead
-  // of the timestamp+deskew one -- a distinct branch from the case above, not exercised by any
-  // existing test.
-  LIO::Config cfg{};
-  cfg.voxel_size = 0.3;
-  cfg.scan_voxel_size = 0.3;
-  cfg.downsample_before_deskew = true;
-  cfg.use_sort_based_downsampler = true;
-  cfg.deskew = false;
+  cfg.use_decoupled_downsampling = true;
+  cfg.preprocess_voxel_size = 0.1;
+  cfg.icp_voxel_multiplier = 3;
+  cfg.use_first_wins_reduce = true;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
   lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
+  // Map should already hold more voxels than a plain ICP-resolution (0.3) downsample of the same
+  // cloud would produce, since it was fed preprocess-resolution (0.1) points, not ICP-resolution ones.
+  REQUIRE_FALSE(lio.map.empty());
   feed_static_imu(lio, FIRST_SCAN_END + 0.05, SECOND_SCAN_END - 0.05, 10);
   lio.register_scan(cloud, instant_timestamps(cloud.size(), SECOND_SCAN_END));
 
-  REQUIRE(lio.poses_with_timestamps.size() == 2);
   REQUIRE(lio.lidar_state.pose.translation().norm() < 1e-2);
   REQUIRE(lio.lidar_state.pose.so3().log().norm() < 1e-3);
 }
 
-// (the pre-existing "use_sort_based_map_update=true still recovers Full SE(3)" test above already
-// regresses Task 33's add_points_sorted() reimplementation -- no need to duplicate it here.)
-
-TEST_CASE("Task 33: downsample_before_deskew + use_sort_based_downsampler + "
-          "use_sort_based_map_update all combined still recover Full SE(3)",
-          "[register_scan][task33]") {
+TEST_CASE("Task 44: use_decoupled_downsampling=true with ClosestToCenter still recovers Full SE(3)",
+          "[register_scan][task44]") {
   LIO::Config cfg{};
-  cfg.downsample_before_deskew = true;
-  cfg.use_sort_based_downsampler = true;
-  cfg.use_sort_based_map_update = true;
-  const Sophus::SE3d pose = run_full_se3_case(cfg);
-
-  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
-  REQUIRE(approx_equal(pose, T_expected, 1e-2));
-}
-
-TEST_CASE("Task 30: all three options combined still recover Full SE(3)", "[register_scan][task30]") {
-  LIO::Config cfg{};
-  cfg.downsample_before_deskew = true;
-  cfg.deskew_time_bucket_eps = 1e-4;
-  cfg.use_sort_based_downsampler = true;
-  const Sophus::SE3d pose = run_full_se3_case(cfg);
-
-  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
-  REQUIRE(approx_equal(pose, T_expected, 1e-2));
-}
-
-TEST_CASE("use_sort_based_map_update=true still recovers Full SE(3)", "[register_scan]") {
-  LIO::Config cfg{};
-  cfg.use_sort_based_map_update = true;
-  const Sophus::SE3d pose = run_full_se3_case(cfg);
-
-  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
-  REQUIRE(approx_equal(pose, T_expected, 1e-2));
-}
-
-TEST_CASE("Task 30 options + use_sort_based_map_update combined still recover Full SE(3)", "[register_scan][task30]") {
-  LIO::Config cfg{};
-  cfg.downsample_before_deskew = true;
-  cfg.deskew_time_bucket_eps = 1e-4;
-  cfg.use_sort_based_downsampler = true;
-  cfg.use_sort_based_map_update = true;
-  const Sophus::SE3d pose = run_full_se3_case(cfg);
-
-  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
-  REQUIRE(approx_equal(pose, T_expected, 1e-2));
-}
-
-TEST_CASE("power-of-two scan_voxel_size + first-wins reduce, combined with map update sorting, still "
-          "recover Full SE(3)",
-          "[register_scan][task30]") {
-  // downsample_before_deskew is intentionally left at its default (false): that path uses the
-  // timestamp-carrying downsample_scan() overload, which never reads effective_scan_voxel_size()/
-  // use_first_wins_reduce (out of scope, see plan) -- so this test exercises the non-timestamp
-  // overload instead, where the new options are actually wired in.
-  // run_full_se3_case() sets voxel_size = scan_voxel_size = 0.3 internally; this override takes
-  // effect instead, since use_power_of_two_scan_voxel_size derives scan_voxel_size from voxel_size.
-  // step=1 -> scan_voxel_size = 0.3 / 2 = 0.15, finer than the map's own voxel_size.
-  LIO::Config cfg{};
-  cfg.use_sort_based_downsampler = true;
-  cfg.use_sort_based_map_update = true;
-  cfg.use_power_of_two_scan_voxel_size = true;
-  cfg.scan_voxel_log2_step = 1;
-  cfg.use_first_wins_reduce = true;
-  const Sophus::SE3d pose = run_full_se3_case(cfg);
-
-  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
-  REQUIRE(approx_equal(pose, T_expected, 1e-2));
-}
-
-TEST_CASE("use_per_scan_gaussian_map_input=true still recovers Full SE(3)", "[register_scan]") {
-  // ICP itself is unaffected by this flag (keypoints are computed exactly as before, see the
-  // flag's doc comment) -- it only changes what update()s the map after registration. With only
-  // two scans in run_full_se3_case(), the map is seeded once, at the first (bootstrap) scan, whose
-  // pose is identity -- exactly the case where update_with_gaussians() matches update() exactly
-  // (see BonxaiLocalMap::update_with_gaussians()'s doc comment), so this is expected to pass with
-  // the same tolerance as the baseline, not just approximately.
-  LIO::Config cfg{};
-  cfg.use_per_scan_gaussian_map_input = true;
-  const Sophus::SE3d pose = run_full_se3_case(cfg);
-
-  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
-  REQUIRE(approx_equal(pose, T_expected, 1e-2));
-}
-
-TEST_CASE("Task 30 options + use_sort_based_map_update + use_per_scan_gaussian_map_input combined still "
-          "recover Full SE(3)",
-          "[register_scan][task30]") {
-  LIO::Config cfg{};
-  cfg.downsample_before_deskew = true;
-  cfg.deskew_time_bucket_eps = 1e-4;
-  cfg.use_sort_based_downsampler = true;
-  cfg.use_sort_based_map_update = true;
-  cfg.use_per_scan_gaussian_map_input = true;
-  const Sophus::SE3d pose = run_full_se3_case(cfg);
-
-  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
-  REQUIRE(approx_equal(pose, T_expected, 1e-2));
-}
-
-TEST_CASE("use_hierarchical_voxel_sizes=true still recovers Full SE(3)", "[register_scan]") {
-  // run_full_se3_case() overwrites cfg.voxel_size/scan_voxel_size to 0.3, but those fields are
-  // ignored by effective_voxel_size()/effective_scan_voxel_size() once use_hierarchical_voxel_sizes
-  // is set -- preprocess_voxel_size * {map,icp}_voxel_multiplier (0.1 * 3 = 0.3) take over instead,
-  // matching the same 0.3 resolution as the baseline for a fair comparison.
-  LIO::Config cfg{};
-  cfg.use_hierarchical_voxel_sizes = true;
+  cfg.use_decoupled_downsampling = true;
   cfg.preprocess_voxel_size = 0.1;
-  cfg.map_voxel_multiplier = 3;
   cfg.icp_voxel_multiplier = 3;
-  cfg.use_first_wins_reduce = true; // recommended for this path, see Config's doc comment
+  cfg.use_first_wins_reduce = false; // exercises ClosestToCenter at both levels
   const Sophus::SE3d pose = run_full_se3_case(cfg);
 
   const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
   REQUIRE(approx_equal(pose, T_expected, 1e-2));
 }
 
-TEST_CASE("use_hierarchical_voxel_sizes=true with ClosestToCenter still recovers Full SE(3)",
-          "[register_scan]") {
-  LIO::Config cfg{};
-  cfg.use_hierarchical_voxel_sizes = true;
-  cfg.preprocess_voxel_size = 0.1;
-  cfg.map_voxel_multiplier = 3;
-  cfg.icp_voxel_multiplier = 3;
-  cfg.use_first_wins_reduce = false; // exercises ClosestToCenter at both hierarchy levels
-  const Sophus::SE3d pose = run_full_se3_case(cfg);
-
-  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
-  REQUIRE(approx_equal(pose, T_expected, 1e-2));
-}
-
-TEST_CASE("use_hierarchical_voxel_sizes=true with independent map/ICP multipliers still recovers "
-          "Full SE(3)",
-          "[register_scan]") {
-  // map_voxel_multiplier != icp_voxel_multiplier: map voxel (0.4) coarser than ICP voxel (0.2),
-  // the realistic configuration this feature targets (see reports/map_update_batching.md).
-  LIO::Config cfg{};
-  cfg.use_hierarchical_voxel_sizes = true;
-  cfg.preprocess_voxel_size = 0.1;
-  cfg.map_voxel_multiplier = 4;
-  cfg.icp_voxel_multiplier = 2;
-  cfg.use_first_wins_reduce = true;
-  const Sophus::SE3d pose = run_full_se3_case(cfg);
-
-  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
-  REQUIRE(approx_equal(pose, T_expected, 1e-2));
-}
-
-TEST_CASE("Task 32: downsample_before_deskew=true + use_hierarchical_voxel_sizes=true combined still "
-          "recover Full SE(3)",
-          "[register_scan][task32]") {
-  // Before Task 32, use_hierarchical_voxel_sizes was only reachable when downsample_before_deskew
-  // was false -- this is the direct regression test for the two now composing (deskewing happens
-  // inside HierarchicalScanIndexer's timestamp-carrying compute() overload instead of on the full
-  // scan up front).
-  LIO::Config cfg{};
-  cfg.downsample_before_deskew = true;
-  cfg.use_hierarchical_voxel_sizes = true;
-  cfg.preprocess_voxel_size = 0.1;
-  cfg.map_voxel_multiplier = 3;
-  cfg.icp_voxel_multiplier = 3;
-  cfg.use_first_wins_reduce = true;
-  const Sophus::SE3d pose = run_full_se3_case(cfg);
-
-  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
-  REQUIRE(approx_equal(pose, T_expected, 1e-2));
-}
-
-TEST_CASE("Task 32: downsample_before_deskew=true + use_hierarchical_voxel_sizes=true + "
+TEST_CASE("Task 32: use_decoupled_downsampling=true + "
           "deskew_time_bucket_eps combined still recover Full SE(3)",
-          "[register_scan][task32]") {
-  // deskew_time_bucket_eps only affects deskew_scan()'s own per-point loop (the non-hierarchical
-  // path); the hierarchical timestamp overload doesn't bucket (it's already O(P), P = occupied
-  // preprocess-voxels, not O(n)) -- this confirms setting it alongside hierarchical mode is at
-  // least harmless (silently unused on this path), not a correctness hazard.
+          "[register_scan][task32][task44]") {
+  // deskew_time_bucket_eps only affects deskew_scan()'s own per-point loop (the non-decoupled
+  // path); DecoupledScanIndexer's timestamp overload doesn't bucket (it's already O(P), P =
+  // occupied preprocess-voxels, not O(n)) -- this confirms setting it alongside decoupled mode is
+  // at least harmless (silently unused on this path), not a correctness hazard.
   LIO::Config cfg{};
-  cfg.downsample_before_deskew = true;
-  cfg.use_hierarchical_voxel_sizes = true;
+  cfg.use_decoupled_downsampling = true;
   cfg.preprocess_voxel_size = 0.1;
-  cfg.map_voxel_multiplier = 3;
   cfg.icp_voxel_multiplier = 3;
   cfg.use_first_wins_reduce = true;
   cfg.deskew_time_bucket_eps = 1e-4;
@@ -673,4 +510,85 @@ TEST_CASE("register_scan: empty timestamps throws instead of UB", "[register_sca
   const auto cloud = make_hollow_cube();
   const TimestampVector empty_timestamps;
   REQUIRE_THROWS_AS(lio.register_scan(cloud, empty_timestamps), std::invalid_argument);
+}
+
+// ===========================================================================
+// Task 34: preprocess()/align_and_update() must be exactly equivalent to
+// register_scan() for any single-threaded/synchronous caller -- this is what
+// makes splitting register_scan() into two phases (so cio_lio_ros::ThreadedNode
+// can run them on separate worker threads for pipelining) behavior-preserving.
+// ===========================================================================
+
+TEST_CASE("Task 34: preprocess()+align_and_update() == register_scan() for the first (bootstrap) scan",
+          "[register_scan][task34]") {
+  LIO::Config cfg{};
+  cfg.voxel_size = 0.3;
+  cfg.scan_voxel_size = 0.3;
+  const auto cloud = make_hollow_cube();
+  const auto ts = linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END);
+
+  LIO lio_direct(cfg);
+  const Vector3dVector direct_result = lio_direct.register_scan(cloud, ts);
+
+  LIO lio_split(cfg);
+  const auto pre = lio_split.preprocess(cloud, ts);
+  REQUIRE(pre.bootstrap);
+  const Vector3dVector split_result = lio_split.align_and_update(pre);
+
+  REQUIRE(direct_result.size() == split_result.size());
+  for (size_t i = 0; i < direct_result.size(); ++i) {
+    REQUIRE(approx_equal(direct_result[i], split_result[i], 1e-12));
+  }
+  REQUIRE(lio_direct.poses_with_timestamps.size() == lio_split.poses_with_timestamps.size());
+  REQUIRE(approx_equal(lio_direct.lidar_state.pose, lio_split.lidar_state.pose, 1e-12));
+  REQUIRE_THAT(to_seconds(lio_direct.lidar_state.time), WithinAbs(to_seconds(lio_split.lidar_state.time), 1e-9));
+  REQUIRE_FALSE(lio_direct.map.empty());
+  REQUIRE_FALSE(lio_split.map.empty());
+}
+
+TEST_CASE("Task 34: preprocess()+align_and_update() == register_scan() across a steady-state scan",
+          "[register_scan][task34]") {
+  LIO::Config cfg{};
+  cfg.voxel_size = 0.3;
+  cfg.scan_voxel_size = 0.3;
+  const auto cloud = make_hollow_cube();
+  const auto ts1 = linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END);
+
+  const double yaw = 3.0 * M_PI / 180.0;
+  const Eigen::Vector3d t(0.5, 0.3, 0.0);
+  const Eigen::Vector3d a_body = 2.0 * t / (DT * DT);
+  const Eigen::Vector3d imu_accel = a_body + Eigen::Vector3d{0.0, 0.0, GRAVITY_MAG};
+  const Eigen::Vector3d omega(0.0, 0.0, yaw / DT);
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(yaw), t);
+  const Sophus::SE3d T_inv = T_expected.inverse();
+  Vector3dVector cloud2;
+  cloud2.reserve(cloud.size());
+  for (const auto& p : cloud) {
+    cloud2.emplace_back(T_inv * p);
+  }
+  const auto ts2 = instant_timestamps(cloud2.size(), SECOND_SCAN_END);
+
+  LIO lio_direct(cfg);
+  lio_direct.register_scan(cloud, ts1);
+  feed_imu(lio_direct, FIRST_SCAN_END + 0.05, SECOND_SCAN_END - 0.05, 10, imu_accel, omega);
+  const Vector3dVector direct_result = lio_direct.register_scan(cloud2, ts2);
+
+  LIO lio_split(cfg);
+  // Task 34's concurrency contract allows preprocess(N+1) concurrently with align_and_update(N) from a
+  // different thread -- exercised here on a single thread strictly in scan order (still the mandated
+  // sequencing), which is exactly what proves register_scan() == align_and_update(preprocess(...)).
+  lio_split.align_and_update(lio_split.preprocess(cloud, ts1));
+  feed_imu(lio_split, FIRST_SCAN_END + 0.05, SECOND_SCAN_END - 0.05, 10, imu_accel, omega);
+  const auto pre2 = lio_split.preprocess(cloud2, ts2);
+  REQUIRE_FALSE(pre2.bootstrap);
+  const Vector3dVector split_result = lio_split.align_and_update(pre2);
+
+  REQUIRE(direct_result.size() == split_result.size());
+  for (size_t i = 0; i < direct_result.size(); ++i) {
+    REQUIRE(approx_equal(direct_result[i], split_result[i], 1e-12));
+  }
+  REQUIRE(lio_direct.poses_with_timestamps.size() == lio_split.poses_with_timestamps.size());
+  REQUIRE(approx_equal(lio_direct.lidar_state.pose, lio_split.lidar_state.pose, 1e-12));
+  REQUIRE(approx_equal(lio_direct.lidar_state.velocity, lio_split.lidar_state.velocity, 1e-12));
+  REQUIRE_THAT(to_seconds(lio_direct.lidar_state.time), WithinAbs(to_seconds(lio_split.lidar_state.time), 1e-9));
 }

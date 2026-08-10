@@ -14,11 +14,12 @@ namespace cio_lio::map {
     using PointList = std::vector<Eigen::Vector3d>;
 
     template <typename T>
-    concept VoxelCellType = requires(T a, const T b, const Eigen::Vector3d point, LinearSystem& ls, visualizeInformation& info, PointList& points) {
-        
+    concept VoxelCellType = requires(T a, const T b, const Eigen::Vector3d point, const Eigen::Matrix3d covariance_sum,
+                                     int count, LinearSystem& ls, visualizeInformation& info, PointList& points) {
+
         { T::maxPointsPerVoxel } -> std::convertible_to<std::size_t>;
         { a.add_point(point) } -> std::same_as<void>;
-        { a.add_point(point) } -> std::same_as<void>;
+        { a.merge_aggregate(point, covariance_sum, count) } -> std::same_as<void>;
         { a.update_information() } -> std::same_as<void>;
         
         { a.get_distance(point) } -> std::same_as<double>;

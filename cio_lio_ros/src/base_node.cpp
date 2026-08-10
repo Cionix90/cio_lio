@@ -49,20 +49,18 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    max_range,
                                    min_range,
                                    convergence_criterion,
-                                   max_correspondence_distance,
+                                   max_correspondence_distance_multiplier,
                                    max_num_threads,
                                    initialization_phase,
                                    max_expected_jerk,
                                    single_cell_search,
                                    min_beta,
                                    max_pose_delta,
-                                   downsample_before_deskew,
                                    deskew_time_bucket_eps,
-                                   use_sort_based_downsampler,
-                                   use_sort_based_map_update,
-                                   use_power_of_two_scan_voxel_size,
-                                   scan_voxel_log2_step,
-                                   use_first_wins_reduce)
+                                   use_first_wins_reduce,
+                                   preprocess_voxel_size,
+                                   icp_voxel_multiplier,
+                                   use_decoupled_downsampling)
 } // namespace cio_lio::core
 
 namespace cio_lio::ros {
@@ -104,6 +102,9 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   debug_deskew_time_publisher = node->create_publisher<std_msgs::msg::Float64>("cio_lio/debug/deskew_time_ms", publisher_qos);
   debug_downsample_time_publisher = node->create_publisher<std_msgs::msg::Float64>("cio_lio/debug/downsample_time_ms", publisher_qos);
   debug_map_update_time_publisher = node->create_publisher<std_msgs::msg::Float64>("cio_lio/debug/map_update_time_ms", publisher_qos);
+  debug_decoupled_preprocess_time_publisher = node->create_publisher<std_msgs::msg::Float64>("cio_lio/debug/decoupled_preprocess_time_ms", publisher_qos);
+  debug_keypoints_count_publisher = node->create_publisher<std_msgs::msg::Float64>("cio_lio/debug/keypoints_count", publisher_qos);
+  debug_filtered_frame_count_publisher = node->create_publisher<std_msgs::msg::Float64>("cio_lio/debug/filtered_frame_count", publisher_qos);
 #endif
 
   publish_lidar_acceleration = node->declare_parameter<bool>("publish_lidar_acceleration", publish_lidar_acceleration);
@@ -143,30 +144,28 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   lio_config.min_range = node->declare_parameter<double>("min_range", lio_config.min_range);
   lio_config.convergence_criterion =
       node->declare_parameter<double>("convergence_criterion", lio_config.convergence_criterion);
-  lio_config.max_correspondence_distance =
-      node->declare_parameter<double>("max_correspondence_distance", lio_config.max_correspondence_distance);
+  lio_config.max_correspondence_distance_multiplier = node->declare_parameter<double>(
+      "max_correspondence_distance_multiplier", lio_config.max_correspondence_distance_multiplier);
   lio_config.max_num_threads =
       static_cast<int>(node->declare_parameter<int>("max_num_threads", lio_config.max_num_threads));
+  lio_config.preprocess_num_threads =
+      static_cast<int>(node->declare_parameter<int>("preprocess_num_threads", lio_config.preprocess_num_threads));
   lio_config.initialization_phase =
       node->declare_parameter<bool>("initialization_phase", lio_config.initialization_phase);
   lio_config.max_expected_jerk = node->declare_parameter<double>("max_expected_jerk", lio_config.max_expected_jerk);
   lio_config.single_cell_search = node->declare_parameter<bool>("single_cell_search", lio_config.single_cell_search);
   lio_config.min_beta = node->declare_parameter<double>("min_beta", lio_config.min_beta);
   lio_config.max_pose_delta = node->declare_parameter<double>("max_pose_delta", lio_config.max_pose_delta);
-  lio_config.downsample_before_deskew =
-      node->declare_parameter<bool>("downsample_before_deskew", lio_config.downsample_before_deskew);
   lio_config.deskew_time_bucket_eps =
       node->declare_parameter<double>("deskew_time_bucket_eps", lio_config.deskew_time_bucket_eps);
-  lio_config.use_sort_based_downsampler =
-      node->declare_parameter<bool>("use_sort_based_downsampler", lio_config.use_sort_based_downsampler);
-  lio_config.use_sort_based_map_update =
-      node->declare_parameter<bool>("use_sort_based_map_update", lio_config.use_sort_based_map_update);
-  lio_config.use_power_of_two_scan_voxel_size =
-      node->declare_parameter<bool>("use_power_of_two_scan_voxel_size", lio_config.use_power_of_two_scan_voxel_size);
-  lio_config.scan_voxel_log2_step =
-      node->declare_parameter<int>("scan_voxel_log2_step", lio_config.scan_voxel_log2_step);
   lio_config.use_first_wins_reduce =
       node->declare_parameter<bool>("use_first_wins_reduce", lio_config.use_first_wins_reduce);
+  lio_config.preprocess_voxel_size =
+      node->declare_parameter<double>("preprocess_voxel_size", lio_config.preprocess_voxel_size);
+  lio_config.icp_voxel_multiplier =
+      node->declare_parameter<int>("icp_voxel_multiplier", lio_config.icp_voxel_multiplier);
+  lio_config.use_decoupled_downsampling =
+      node->declare_parameter<bool>("use_decoupled_downsampling", lio_config.use_decoupled_downsampling);
   lio = std::make_unique<core::LIO>(lio_config);
 
   // Lidar per-point timestamp processing params, namespaced under lidar_timestamps.*
@@ -291,6 +290,14 @@ core::Vector3dVector BaseNode::register_scan_locked(const core::Vector3dVector& 
   return lio->register_scan(extrinsic_lidar2base, scan, time_vector);
 }
 
+core::Vector3dVector BaseNode::align_and_update_locked(const core::LIO::PreprocessedFrame& pre) {
+  if (publish_local_map) {
+    std::lock_guard lock(local_map_mutex); // map publish thread may access map simultaneously
+    return lio->align_and_update(pre);
+  }
+  return lio->align_and_update(pre);
+}
+
 void BaseNode::publish_lidar_outputs(const core::Vector3dVector& deskewed_frame) const {
   if (publish_deskewed_scan) {
     std_msgs::msg::Header header;
@@ -346,6 +353,18 @@ void BaseNode::publish_lidar_outputs(const core::Vector3dVector& deskewed_frame)
     std_msgs::msg::Float64 map_update_time_msg;
     map_update_time_msg.data = debug_info.map_update_time_ms;
     debug_map_update_time_publisher->publish(map_update_time_msg);
+
+    std_msgs::msg::Float64 decoupled_preprocess_time_msg;
+    decoupled_preprocess_time_msg.data = debug_info.decoupled_preprocess_time_ms;
+    debug_decoupled_preprocess_time_publisher->publish(decoupled_preprocess_time_msg);
+
+    std_msgs::msg::Float64 keypoints_count_msg;
+    keypoints_count_msg.data = debug_info.keypoints_count;
+    debug_keypoints_count_publisher->publish(keypoints_count_msg);
+
+    std_msgs::msg::Float64 filtered_frame_count_msg;
+    filtered_frame_count_msg.data = debug_info.filtered_frame_count;
+    debug_filtered_frame_count_publisher->publish(filtered_frame_count_msg);
   }
 #endif
   if (publish_lidar_acceleration) {

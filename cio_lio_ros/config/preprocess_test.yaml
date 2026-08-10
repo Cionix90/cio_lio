@@ -27,7 +27,7 @@ scan_voxel_size: 0.5
 max_points_per_voxel: 20
 max_range: 100.0
 min_range: 1.0
-max_correspondence_distance: 0.25
+max_correspondence_distance_multiplier: 1.0
 convergence_criterion: 0.00001
 max_num_threads: 12
 initialization_phase: true
@@ -37,20 +37,16 @@ min_beta: 200.0
 max_pose_delta: 1.0
 
 # Task 30 preprocessing-optimization flags -- default off (baseline
-# behavior), overridden via CLI per pilot run.
-downsample_before_deskew: false
+# behavior), overridden via CLI per pilot run. downsample_before_deskew was
+# removed (Task 41): deskew-after-downsample is no longer a choice.
 deskew_time_bucket_eps: 0.0
-use_sort_based_downsampler: false
-
-# Sort-based batched map insertion -- default off (baseline behavior),
-# overridden via CLI per pilot run.
-use_sort_based_map_update: false
-
-# Power-of-two scan_voxel_size ratio + first-wins sort-based downsampling --
-# default off (baseline behavior), overridden via CLI per pilot run.
-use_power_of_two_scan_voxel_size: false
-scan_voxel_log2_step: 0
 use_first_wins_reduce: false
+
+# Task 44: decoupled ICP/map downsampling resolution -- default off (baseline
+# behavior), overridden via CLI per pilot run.
+use_decoupled_downsampling: false
+preprocess_voxel_size: 1.0
+icp_voxel_multiplier: 1
 
 rviz: true
 rviz_config_file: config/default.rviz

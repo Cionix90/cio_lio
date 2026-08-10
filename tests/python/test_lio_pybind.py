@@ -24,29 +24,6 @@ def test_lio_init_with_config():
     assert lio_obj is not None
 
 
-def test_lioconfig_use_sort_based_map_update():
-    config = LIOConfig(use_sort_based_map_update=True)
-    assert config.use_sort_based_map_update is True
-
-    config.use_sort_based_map_update = False
-    assert config.use_sort_based_map_update is False
-
-
-def test_lio_init_with_sort_based_map_update():
-    config = LIOConfig(use_sort_based_map_update=True)
-    lio_obj = LIO(config)
-    assert lio_obj is not None
-
-
-def test_lioconfig_power_of_two_scan_voxel_size():
-    config = LIOConfig(use_power_of_two_scan_voxel_size=True, scan_voxel_log2_step=3)
-    assert config.use_power_of_two_scan_voxel_size is True
-    assert config.scan_voxel_log2_step == 3
-
-    config.scan_voxel_log2_step = -2
-    assert config.scan_voxel_log2_step == -2
-
-
 def test_lioconfig_use_first_wins_reduce():
     config = LIOConfig(use_first_wins_reduce=True)
     assert config.use_first_wins_reduce is True
@@ -55,12 +32,18 @@ def test_lioconfig_use_first_wins_reduce():
     assert config.use_first_wins_reduce is False
 
 
-def test_lio_init_with_power_of_two_scan_voxel_size_and_first_wins_reduce():
-    config = LIOConfig(
-        use_sort_based_downsampler=True,
-        use_first_wins_reduce=True,
-        use_power_of_two_scan_voxel_size=True,
-        scan_voxel_log2_step=2,
-    )
+def test_lioconfig_use_decoupled_downsampling():
+    config = LIOConfig(use_decoupled_downsampling=True, preprocess_voxel_size=0.25, icp_voxel_multiplier=4)
+    assert config.use_decoupled_downsampling is True
+    assert config.preprocess_voxel_size == 0.25
+    assert config.icp_voxel_multiplier == 4
+
+    config.use_decoupled_downsampling = False
+    assert config.use_decoupled_downsampling is False
+
+
+def test_lio_init_with_decoupled_downsampling():
+    config = LIOConfig(use_decoupled_downsampling=True, preprocess_voxel_size=0.25, icp_voxel_multiplier=4,
+                        use_first_wins_reduce=True)
     lio_obj = LIO(config)
     assert lio_obj is not None
