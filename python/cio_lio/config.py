@@ -127,12 +127,8 @@ class LIOConfig:
         Max thread count (0 = autodetect).
     initialization_phase : bool, default False
         Whether to initialize on the first two lidar message.
-    max_expected_jerk : float, default 3.0
-        Max expected IMU jerk (m/s^3).
     single_cell_search : bool, default True
         Restrict ICP correspondence search to the query point's own voxel cell instead of the surrounding 27.
-    min_beta : float, default 200.0
-        Minimum scaling on the orientation regularisation weight. Set to -1 to disable the cost.
     max_pose_delta : float, default 1.0
         Maximum allowed translation delta from the initial guess before skipping map updates for the current scan.
     deskew_time_bucket_eps : float, default 0.0
@@ -167,9 +163,7 @@ class LIOConfig:
     max_correspondence_distance_multiplier: float = 1.0
     max_num_threads: int = 0
     initialization_phase: bool = False
-    max_expected_jerk: float = 3.0
     single_cell_search: bool = True
-    min_beta: float = 200.0
     max_pose_delta: float = 1.0
     deskew_time_bucket_eps: float = 0.0
     use_first_wins_reduce: bool = False

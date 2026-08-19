@@ -57,51 +57,6 @@ inline void transform_points(const Sophus::SE3d& T, Vector3dVector& points) {
   std::transform(points.begin(), points.end(), points.begin(), [&](const auto& point) { return T * point; });
 }
 
-struct BodyAccelKF {
-  Eigen::Vector3d mean;
-  Eigen::Matrix3d covariance;
-};
-
-struct AccelFilterStep {
-  std::optional<AccelInfo> info;
-  BodyAccelKF updated;
-};
-
-AccelFilterStep step_body_accel_filter(const BodyAccelKF& prev,
-                                       const IntervalStats& stats,
-                                       const Sophus::SO3d& rotation_estimate,
-                                       const Nsec dt,
-                                       const double max_expected_jerk) {
-  if (stats.imu_count <= 1) {
-    std::cerr << "[WARNING] " << stats.imu_count
-              << " IMU message(s) in interval between two lidar scans. Cannot compute "
-                 "acceleration statistics for orientation regularisation. Please check your data and its "
-                 "timestamping as likely there should not be so few IMU measurements between two LiDAR scans.\n";
-    return {.info = std::nullopt, .updated = prev};
-  }
-
-  const Eigen::Vector3d avg_imu_accel = stats.imu_acceleration_sum / stats.imu_count;
-  const double accel_mag_variance = stats.welford_sum_of_squares / (stats.imu_count - 1);
-  const Eigen::Vector3d body_accel_measurement = avg_imu_accel + rotation_estimate.inverse() * gravity();
-
-  const double max_acceleration_change = max_expected_jerk * to_seconds(dt);
-  // assume [j, -j] range for uniform dist. on jerk. variance is (2j)^2 / 12 = j^2/3. multiply by dt^2 for accel
-  const Eigen::Matrix3d process_noise = square(max_acceleration_change) / 3 * Eigen::Matrix3d::Identity();
-  const Eigen::Matrix3d cov_pred = prev.covariance + process_noise;
-
-  // isotropic accel mag variance
-  const Eigen::Matrix3d measurement_noise = accel_mag_variance / 3 * Eigen::Matrix3d::Identity();
-  const Eigen::Matrix3d S = cov_pred + measurement_noise;
-  const Eigen::Matrix3d kalman_gain = cov_pred * S.inverse();
-
-  const Eigen::Vector3d new_mean = prev.mean + kalman_gain * (body_accel_measurement - prev.mean);
-  const Eigen::Matrix3d new_cov = cov_pred - kalman_gain * cov_pred;
-
-  const Eigen::Vector3d local_gravity_estimate = avg_imu_accel - new_mean; // points upwards
-  return {.info = AccelInfo{.accel_mag_variance = accel_mag_variance, .local_gravity_estimate = local_gravity_estimate},
-          .updated = BodyAccelKF{.mean = new_mean, .covariance = new_cov}};
-}
-
 template <typename Functor>
   requires requires(Functor f, Nsec stamp) {
     { f(stamp) } -> std::same_as<Sophus::SE3d>;
@@ -209,28 +164,10 @@ LinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
   return {H_icp / num_correspondences, b_icp / num_correspondences, 0.5 * chi_icp};
 }
 
-LinearSystem build_orientation_linear_system(const Sophus::SE3d& current_pose,
-                                             const Eigen::Vector3d& local_gravity_estimate) {
-  const Sophus::SO3d& current_rotation = current_pose.so3();
-  const Eigen::Vector3d predicted_gravity =
-      current_rotation.inverse() * (-1 * gravity()); // points upwards, same as local_gravity_estimate
-  const Eigen::Vector3d residual = predicted_gravity - local_gravity_estimate;
-
-  Eigen::Matrix3_6d J_ori = Eigen::Matrix3_6d::Zero();
-  J_ori.block<3, 3>(0, 3) = current_rotation.inverse().matrix() * Sophus::SO3d::hat(-1 * gravity()).matrix();
-
-  return LinearSystem{J_ori.transpose() * J_ori, J_ori.transpose() * residual, 0.5 * residual.squaredNorm()};
-}
-
 Sophus::SE3d icp(const Vector3dVector& frame,
                  const BonxaiLocalMap<CovarianceInformedCell>& voxel_map,
                  const Sophus::SE3d& initial_guess,
-                 const LIO::Config& config,
-                 const std::optional<AccelInfo>& optional_accel_info) {
-  // in case config disables it, or we don't have valid IMU information for this icp loop, beta is -1
-  const double beta = (config.min_beta > 0 && optional_accel_info.has_value())
-                          ? (config.min_beta * (1 + optional_accel_info->accel_mag_variance))
-                          : -1;
+                 const LIO::Config& config) {
   // Scaled off the *effective* ICP resolution rather than a fixed value -- see
   // max_correspondence_distance_multiplier's doc comment for why a static distance starves ICP of
   // correspondences once icp_voxel_multiplier/preprocess_voxel_size coarsen the actual point spacing.
@@ -240,24 +177,15 @@ Sophus::SE3d icp(const Vector3dVector& frame,
   Sophus::SE3d current_pose = initial_guess;
 
   for (size_t i = 0; i < config.max_iterations; ++i) {
-    const auto& [H, b, chi] = std::invoke([&]() -> LinearSystem {
-      const auto& [H_icp, b_icp, chi_icp] =
-          build_icp_linear_system(current_pose, frame, voxel_map, max_correspondence_distance);
-      if (beta >= 0) {
-        const auto& [H_ori, b_ori, chi_ori] =
-            build_orientation_linear_system(current_pose, optional_accel_info->local_gravity_estimate);
-        return {H_icp + H_ori / beta, b_icp + b_ori / beta, chi_icp + (chi_ori / beta)};
-      }
-      return {H_icp, b_icp, chi_icp};
-    });
+    const auto& [H, b, chi] =
+        build_icp_linear_system(current_pose, frame, voxel_map, max_correspondence_distance);
 
     const Eigen::Vector6d dx = H.ldlt().solve(-b);
     current_pose = Sophus::SE3d::exp(dx) * current_pose;
 
     if (dx.norm() < config.convergence_criterion || i == (config.max_iterations - 1)) {
       // TODO: proper debug logging
-      // std::cout << "iter " << i << ", beta: " << beta << ", chi: " << chi << ", num_assoc: " <<
-      // correspondences.size() << "\n";
+      // std::cout << "iter " << i << ", chi: " << chi << ", num_assoc: " << correspondences.size() << "\n";
       break;
     }
   }
@@ -473,11 +401,10 @@ namespace cio_lio::core {
     const Nsec current_lidar_time = *std::max_element(timestamps.cbegin(), timestamps.cend());
 
     Sophus::SE3d initial_guess;
-    std::optional<AccelInfo> accel_info;
     State scan_state;
     {
-        // Task 34: guards lidar_state/interval_stats/mean_body_acceleration/body_acceleration_covariance --
-        // the scan-to-scan state also written by align_and_update() for a previous scan, possibly
+        // Task 34: guards lidar_state/interval_stats -- the scan-to-scan state also written by
+        // align_and_update() for a previous scan, possibly
         // concurrently on another thread. Held only for this snapshot-and-update, never for the point-cloud
         // work below. Task 45 also guards imu_sample_buffer/dense_traj_buffer here, same rationale.
         std::lock_guard<std::mutex> lock(_state_mutex);
@@ -523,16 +450,7 @@ namespace cio_lio::core {
         }
         scan_state = lidar_state;
 
-        // body acceleration filter -- unrelated to the initial-guess model above (Task
-        // 45 leaves it untouched), still driven by interval_stats' running sums.
-        const auto kf_step =
-            step_body_accel_filter({.mean = mean_body_acceleration, .covariance= body_acceleration_covariance}, interval_stats,
-                                    initial_guess.so3(), current_lidar_time - lidar_state.time, config.max_expected_jerk);
-        mean_body_acceleration = kf_step.updated.mean;
-        body_acceleration_covariance = kf_step.updated.covariance;
-        accel_info = kf_step.info;
-
-        // Consumed just above (integrate_dense + step_body_accel_filter); reset now rather than
+        // Consumed just above (integrate_dense); reset now rather than
         // after ICP/map-update like before Task 34, so a preprocess() call for the next scan -- which may
         // run concurrently with align_and_update() for this one on another thread -- never reads IMU stats
         // meant for this scan.
@@ -655,7 +573,6 @@ namespace cio_lio::core {
     pre.initial_guess = initial_guess;
     pre.filtered_frame = std::move(filtered_frame);
     pre.keypoints = std::move(keypoints);
-    pre.accel_info = accel_info;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
     pre.preprocess_time_ms = clip_time_ms + deskew_time_ms + downsample_time_ms;
     pre.clip_time_ms = clip_time_ms;
@@ -703,7 +620,7 @@ namespace cio_lio::core {
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         const auto icp_start_time = std::chrono::steady_clock::now();
 #endif
-        const Sophus::SE3d optimized_pose = icp(pre.keypoints, map, pre.initial_guess, config, pre.accel_info);
+        const Sophus::SE3d optimized_pose = icp(pre.keypoints, map, pre.initial_guess, config);
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         debug_info.icp_time_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - icp_start_time).count();

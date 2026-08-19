@@ -201,22 +201,10 @@ configurable_parameters = [
         "description": "Max ICP iterations",
     },
     {
-        "name": "max_expected_jerk",
-        "default": "3.0",
-        "type": "float",
-        "description": "Max expected jerk (m/s^3)",
-    },
-    {
         "name": "single_cell_search",
         "default": "true",
         "type": "bool",
         "description": "Restrict ICP correspondence search to the query point's own voxel cell instead of the surrounding 27.",
-    },
-    {
-        "name": "min_beta",
-        "default": "200",
-        "type": "float",
-        "description": "Scale parameter that decides the minimum amount of orientation regularisation applied during ICP registration.",
     },
     {
         "name": "max_pose_delta",

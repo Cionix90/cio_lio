@@ -39,8 +39,6 @@ initialization_phase: true
 # which the previous false value contradicted with no measured benefit --
 # validated jointly with the max_num_threads flip above (same 3-bag A/B).
 single_cell_search: true
-max_expected_jerk: 3.0
-min_beta: 200.0
 max_pose_delta: 1.0
 deskew_time_bucket_eps: 0.001
 use_first_wins_reduce: true

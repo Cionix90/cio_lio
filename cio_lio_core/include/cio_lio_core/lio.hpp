@@ -29,14 +29,6 @@ namespace cio_lio::core  {
     using cio_lio::map::Vector3dVector;
     using cio_lio::map::visualizeInformation;
 
-    /** Orientation-regularisation info derived from the IMU acceleration statistics over the interval since the
-     *  last scan. Crosses the preprocess()/align_and_update() boundary (Task 34) inside PreprocessedFrame, so it's
-     *  public rather than file-local to lio.cpp. */
-    struct AccelInfo {
-        double accel_mag_variance;
-        Eigen::Vector3d local_gravity_estimate;
-    };
-
     class LIO {
     public:
     /** Configuration parameters for odometry. */
@@ -105,12 +97,6 @@ namespace cio_lio::core  {
 
         /** Enable initialization phase. */
         bool initialization_phase = false;
-
-        /** Maximum expected jerk (m/s³). */
-        double max_expected_jerk = 3;
-
-        /** Minimum weight for orientation regularization. */
-        double min_beta = 200;
 
         /** Restrict ICP correspondence search to the query point's own cell instead of the surrounding 27. */
         bool single_cell_search = true;
@@ -203,8 +189,6 @@ namespace cio_lio::core  {
     Vector3dVector filtered_frame;
     /** ICP correspondence-search keypoints. */
     Vector3dVector keypoints;
-    /** Orientation-regularisation info for icp(); std::nullopt when too few IMU samples were available. */
-    std::optional<AccelInfo> accel_info;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
     double preprocess_time_ms = 0.0;
     double clip_time_ms = 0.0;
@@ -254,12 +238,6 @@ namespace cio_lio::core  {
 
   /** IMU bias estimates when initialization is enabled. */
   ImuBias imu_bias;
-
-  /** Mean body acceleration estimate. */
-  Eigen::Vector3d mean_body_acceleration = Eigen::Vector3d::Zero();
-
-  /** Covariance of body acceleration estimate. */
-  Eigen::Matrix3d body_acceleration_covariance = Eigen::Matrix3d::Identity();
 
   /** IMU measurement statistics since last LiDAR frame. */
   IntervalStats interval_stats;
@@ -355,9 +333,9 @@ private:
 
   /** Task 34: guards the scan-to-scan scalar/State members that preprocess()/add_imu_measurement() and
    *  align_and_update() touch from different threads in the pipelined-caller pattern (lidar_state, imu_state,
-   *  mean_body_acceleration, body_acceleration_covariance, interval_stats, poses_with_timestamps,
-   *  last_debug_info) -- held only briefly around those reads/writes, never around the expensive point-cloud
-   *  work or ICP/map update, which never touch this state. Never contended in single-threaded/synchronous use
+   *  interval_stats, poses_with_timestamps, last_debug_info) -- held only briefly around those reads/writes,
+   *  never around the expensive point-cloud work or ICP/map update, which never touch this state. Never
+   *  contended in single-threaded/synchronous use
    *  (tests, offline determinism via register_scan()). Does NOT guard `map` -- align_and_update() is the only
    *  phase that touches it, so no new synchronization is needed there beyond BaseNode::local_map_mutex. */
   std::mutex _state_mutex;

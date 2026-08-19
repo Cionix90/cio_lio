@@ -52,9 +52,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    max_correspondence_distance_multiplier,
                                    max_num_threads,
                                    initialization_phase,
-                                   max_expected_jerk,
                                    single_cell_search,
-                                   min_beta,
                                    max_pose_delta,
                                    deskew_time_bucket_eps,
                                    use_first_wins_reduce,
@@ -152,9 +150,7 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
       static_cast<int>(node->declare_parameter<int>("preprocess_num_threads", lio_config.preprocess_num_threads));
   lio_config.initialization_phase =
       node->declare_parameter<bool>("initialization_phase", lio_config.initialization_phase);
-  lio_config.max_expected_jerk = node->declare_parameter<double>("max_expected_jerk", lio_config.max_expected_jerk);
   lio_config.single_cell_search = node->declare_parameter<bool>("single_cell_search", lio_config.single_cell_search);
-  lio_config.min_beta = node->declare_parameter<double>("min_beta", lio_config.min_beta);
   lio_config.max_pose_delta = node->declare_parameter<double>("max_pose_delta", lio_config.max_pose_delta);
   lio_config.deskew_time_bucket_eps =
       node->declare_parameter<double>("deskew_time_bucket_eps", lio_config.deskew_time_bucket_eps);
