@@ -24,6 +24,8 @@
 
 #include "cio_lio_core/lio.hpp"
 #include "cio_lio_map/bonxai_local_map.hpp"
+#include "cio_lio_core/cloud_deskewing.hpp"
+#include "cio_lio_core/imu_preintegration.hpp"
 #include "cio_lio_core/preprocess_scan.hpp"
 #include "cio_lio_core/profiler.hpp"
 #include "cio_lio_map/util.hpp"
@@ -53,19 +55,6 @@ using namespace cio_lio::core;
 
 inline void transform_points(const Sophus::SE3d& T, Vector3dVector& points) {
   std::transform(points.begin(), points.end(), points.begin(), [&](const auto& point) { return T * point; });
-}
-
-// Task 34: factored out of what used to be register_scan()'s inline relative_pose_at_time lambda so
-// preprocess() can build two equivalent lambdas from it -- one referencing `this` while _state_mutex is
-// held, one capturing a State snapshot by value for safe use after the lock is released -- without
-// duplicating the underlying math.
-Sophus::SE3d relative_motion(const State& state, const Eigen::Vector3d& avg_body_accel,
-                             const Eigen::Vector3d& avg_ang_vel, const Nsec time) {
-  const double dt = to_seconds(time - state.time);
-  Eigen::Vector6d tau;
-  tau.head<3>() = state.velocity * dt + (avg_body_accel * square(dt) / 2);
-  tau.tail<3>() = avg_ang_vel * dt;
-  return Sophus::SE3d::exp(tau);
 }
 
 struct BodyAccelKF {
@@ -369,25 +358,6 @@ namespace cio_lio::core {
     return std::move(preproc.filtered_frame);
     }
 
-    std::pair<Eigen::Vector3d, Eigen::Vector3d> LIO::motion_priors_from_imu(const Nsec current_lidar_time) {
-    if (config.initialization_phase && !_initialized) {
-        // assume static and
-        initialize(current_lidar_time);
-        return {Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero()};
-    }
-    if (interval_stats.imu_count == 0) {
-        std::cerr << "[WARNING] No Imu measurements in interval to average. Assuming constant velocity motion.\n";
-        return {Eigen::Vector3d::Zero(), lidar_state.angular_velocity};
-    }
-    const Eigen::Vector3d avg_body_accel = interval_stats.body_acceleration_sum / interval_stats.imu_count;
-    const Eigen::Vector3d avg_ang_vel = interval_stats.angular_velocity_sum / interval_stats.imu_count;
-    if (avg_body_accel.norm() > 50.0) {
-        std::cerr << "[WARNING] Erratic body acceleration computed, norm > 50 m/s2. Either IMU data is corrupted, or you "
-                    "should report an issue.";
-    }
-    return {avg_body_accel, avg_ang_vel};
-    }
-
     // ==========================
     //          public
     // ==========================
@@ -439,6 +409,11 @@ namespace cio_lio::core {
     imu_state.time = base_imu.time;
 
     interval_stats.update(unbiased_ang_vel, unbiased_accel, compensated_accel);
+
+    // Task 45: raw (not yet bias-corrected -- integrate_step() subtracts imu_bias itself)
+    // sample, replayed by integrate_dense() in preprocess(). Populated alongside, not
+    // instead of, interval_stats above.
+    imu_sample_buffer.push_back(base_imu);
 
     _last_real_imu_time = base_imu.time;
     _last_real_base_imu_ang_vel = base_imu.angular_velocity;
@@ -500,13 +475,11 @@ namespace cio_lio::core {
     Sophus::SE3d initial_guess;
     std::optional<AccelInfo> accel_info;
     State scan_state;
-    Eigen::Vector3d avg_body_accel;
-    Eigen::Vector3d avg_ang_vel;
     {
         // Task 34: guards lidar_state/interval_stats/mean_body_acceleration/body_acceleration_covariance --
         // the scan-to-scan state also written by align_and_update() for a previous scan, possibly
         // concurrently on another thread. Held only for this snapshot-and-update, never for the point-cloud
-        // work below.
+        // work below. Task 45 also guards imu_sample_buffer/dense_traj_buffer here, same rationale.
         std::lock_guard<std::mutex> lock(_state_mutex);
 
         if (lidar_state.time < EPSILON_TIME) {
@@ -528,21 +501,30 @@ namespace cio_lio::core {
                                         " seconds delta to previous scan.");
         }
 
-        //const auto [avg_body_accel, avg_ang_vel] = motion_priors_from_imu(current_lidar_time);
-        const std::pair<Eigen::Vector3d, Eigen::Vector3d> motion_priors = motion_priors_from_imu(current_lidar_time);
-        avg_body_accel = motion_priors.first;
-        avg_ang_vel = motion_priors.second;
+        // Task 45: on-manifold IMU preintegration replaces the previous single
+        // constant-average model (motion_priors_from_imu()/relative_motion()) -- replays
+        // imu_sample_buffer (raw samples accumulated since the last scan, populated in
+        // add_imu_measurement()) through integrate_dense(), producing both the ICP
+        // initial guess (the trajectory's last pose) and the dense per-sample trajectory
+        // preprocess_body's relative_pose_at_time functor interpolates for deskewing.
+        if (config.initialization_phase && !_initialized) {
+            // assume static and
+            initialize(current_lidar_time);
+            initial_guess = lidar_state.pose;
+            dense_traj_buffer.reset();
+            dense_traj_buffer.push_back(to_seconds(lidar_state.time), lidar_state.pose);
+        } else {
+            if (imu_sample_buffer.empty()) {
+                std::cerr << "[WARNING] No Imu measurements in interval to integrate. Assuming zero motion.\n";
+            }
+            integrate_dense(imu_sample_buffer, lidar_state.pose, lidar_state.velocity, lidar_state.time,
+                            current_lidar_time, imu_bias, gravity(), dense_traj_buffer);
+            initial_guess = dense_traj_buffer.poses().back();
+        }
         scan_state = lidar_state;
 
-        // compute relative motion using controls -- referencing `this`/lidar_state directly is safe here,
-        // still under _state_mutex.
-        const auto relative_pose_at_time_locked = [&](const Nsec time) -> Sophus::SE3d {
-            return relative_motion(lidar_state, avg_body_accel, avg_ang_vel, time);
-        };
-
-        initial_guess = lidar_state.pose * relative_pose_at_time_locked(current_lidar_time);
-
-        // body acceleration filter
+        // body acceleration filter -- unrelated to the initial-guess model above (Task
+        // 45 leaves it untouched), still driven by interval_stats' running sums.
         const auto kf_step =
             step_body_accel_filter({.mean = mean_body_acceleration, .covariance= body_acceleration_covariance}, interval_stats,
                                     initial_guess.so3(), current_lidar_time - lidar_state.time, config.max_expected_jerk);
@@ -550,11 +532,12 @@ namespace cio_lio::core {
         body_acceleration_covariance = kf_step.updated.covariance;
         accel_info = kf_step.info;
 
-        // Consumed just above (motion_priors_from_imu + step_body_accel_filter); reset now rather than
+        // Consumed just above (integrate_dense + step_body_accel_filter); reset now rather than
         // after ICP/map-update like before Task 34, so a preprocess() call for the next scan -- which may
         // run concurrently with align_and_update() for this one on another thread -- never reads IMU stats
         // meant for this scan.
         interval_stats.reset();
+        imu_sample_buffer.reset();
     }
 
     // Task 39/40: the point-cloud work below (downsampling in particular) can be genuinely CPU-parallel;
@@ -564,13 +547,15 @@ namespace cio_lio::core {
     // Config::preprocess_num_threads's doc comment. Falls back to running inline, unchanged, when no
     // arena is configured (the default).
     auto preprocess_body = [&]() -> PreprocessedFrame {
-    // Task 34: everything from here on touches only by-value-captured locals (scan_state/avg_body_accel/
-    // avg_ang_vel/config/scan/timestamps) and this LIO's preprocessing scratch member (_decoupled_indexer,
-    // exclusively touched by whichever single thread calls preprocess() in sequence) -- never
+    // Task 34: everything from here on touches only by-value-captured locals (scan_state/config/scan/
+    // timestamps) and this LIO's preprocessing scratch members (_decoupled_indexer, dense_traj_buffer --
+    // both exclusively touched by whichever single thread calls preprocess() in sequence, and
+    // dense_traj_buffer already fully computed by this point, read-only from here on) -- never
     // `lidar_state`/`interval_stats`/etc again, so it's safe to run unlocked, concurrently with
     // align_and_update() still finishing a previous scan on another thread.
-    const auto relative_pose_at_time = [scan_state, avg_body_accel, avg_ang_vel](const Nsec time) -> Sophus::SE3d {
-        return relative_motion(scan_state, avg_body_accel, avg_ang_vel, time);
+    const Sophus::SE3d scan_state_pose = scan_state.pose;
+    const auto relative_pose_at_time = [scan_state_pose, this](const Nsec time) -> Sophus::SE3d {
+        return scan_state_pose.inverse() * interpolate(dense_traj_buffer, to_seconds(time));
     };
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS

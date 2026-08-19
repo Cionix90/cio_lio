@@ -4,6 +4,8 @@
 #include "cio_lio_map/covariance_informed_cell.hpp"
 #include "cio_lio_map/decoupled_voxel_index.hpp"
 #include "cio_lio_map/util.hpp"
+#include "cio_lio_core/cloud_deskewing.hpp"
+#include "cio_lio_core/imu_preintegration.hpp"
 #include <mutex>
 #include <optional>
 #include <tbb/task_arena.h>
@@ -342,9 +344,6 @@ private:
   /** First-scan path: stamps state, optionally seeds the map, logs the pose. */
   Vector3dVector bootstrap_first_scan(const Vector3dVector& scan, const Nsec current_lidar_time);
 
-  /** Average body acceleration and angular velocity over the IMU interval, with init-phase and no-IMU fallbacks. */
-  std::pair<Eigen::Vector3d, Eigen::Vector3d> motion_priors_from_imu(const Nsec current_lidar_time);
-
   /** True if odometry initialization has been completed. */
   bool _initialized = false;
 
@@ -362,6 +361,21 @@ private:
    *  (tests, offline determinism via register_scan()). Does NOT guard `map` -- align_and_update() is the only
    *  phase that touches it, so no new synchronization is needed there beyond BaseNode::local_map_mutex. */
   std::mutex _state_mutex;
+
+  /** Task 45: raw IMU samples accumulated since the last LiDAR scan, populated by
+   *  add_imu_measurement() alongside interval_stats, replayed by integrate_dense() in
+   *  preprocess() to build the dense IMU-rate trajectory for the initial guess and
+   *  deskewing. Reset alongside interval_stats at the same point in preprocess(). Never
+   *  touched concurrently -- preprocess() is documented as unsafe to call concurrently
+   *  with itself, so this persistent scratch member (like _decoupled_indexer below)
+   *  needs no separate synchronization beyond that existing contract. */
+  ImuSampleBuffer imu_sample_buffer;
+
+  /** Task 45: dense IMU-rate trajectory computed once per scan by preprocess() (via
+   *  integrate_dense()), consumed by preprocess_body's relative_pose_at_time functor for
+   *  deskewing. Persistent scratch member reused via reset(), same rationale as
+   *  imu_sample_buffer above. */
+  DenseTrajectoryBuffer dense_traj_buffer;
 
   /** Only constructed when config.use_decoupled_downsampling is set. Owns its own reusable scratch
    *  buffers, so it must persist across calls rather than being constructed per-scan. */

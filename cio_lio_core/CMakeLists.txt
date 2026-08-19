@@ -77,13 +77,17 @@ add_library(cio_lio_core::core ALIAS cio_lio_core)
 
 compat_target_sources(
   cio_lio_core
-  PRIVATE src/lio.cpp
+  PRIVATE src/cloud_deskewing.cpp
+    src/imu_preintegration.cpp
+    src/lio.cpp
     src/preprocess_scan.cpp
     src/process_timestamps.cpp
   PUBLIC
   FILE_SET
   HEADERS
-  FILES include/cio_lio_core/lio.hpp
+  FILES include/cio_lio_core/cloud_deskewing.hpp
+    include/cio_lio_core/imu_preintegration.hpp
+    include/cio_lio_core/lio.hpp
     include/cio_lio_core/preprocess_scan.hpp
     include/cio_lio_core/process_timestamps.hpp
     include/cio_lio_core/profiler.hpp
