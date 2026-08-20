@@ -29,6 +29,12 @@ compat_target_sources(
           test_imu_integration.cpp
           test_imu_preintegration.cpp
           test_register_scan.cpp
+          test_voxel_fusion.cpp
+          test_rebinning_frequency.cpp
+          test_multi_scan_window.cpp
+          test_windowed_optimizer_convergence.cpp
+          test_windowed_optimizer_cost.cpp
+          test_windowed_lio.cpp
   PUBLIC
   FILE_SET
   HEADERS

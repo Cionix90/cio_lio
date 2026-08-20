@@ -47,6 +47,11 @@ namespace cio_lio::map  {
         dirty_ = true;
     }
 
+    VoxelGaussian CovarianceInformedCell::get_aggregate() const
+    {
+        return VoxelGaussian{mean_, covariance_sum_, accumulated_points_};
+    }
+
     Eigen::Matrix3d CovarianceInformedCell::compute_covariance() const
     {
         if (accumulated_points_ < kMinPointsForCovariance)

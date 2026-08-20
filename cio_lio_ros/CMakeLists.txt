@@ -183,6 +183,21 @@ target_link_libraries(
           # ros deps
           rclcpp_components::component rclcpp_components::component_manager)
 
+# component: windowed_online_node_component (Task 47) -- self-contained, does NOT link
+# cio_lio_ros::ros (base_node.cpp/threaded_node.cpp, hard-typed to core::LIO), only the shared
+# utils library plus cio_lio_core::core directly (for core::WindowedLIO).
+add_library(cio_lio_windowed_online_node_component SHARED src/windowed_online_node.cpp)
+target_link_libraries(
+  cio_lio_windowed_online_node_component
+  PRIVATE cio_lio_ros::utils
+          cio_lio_core::core
+          # ros deps
+          ${nav_msgs_TARGETS}
+          ${geometry_msgs_TARGETS}
+          rclcpp::rclcpp
+          tf2_ros::tf2_ros
+          rclcpp_components::component rclcpp_components::component_manager)
+
 # ament macros cannot be in a CMake subdirectory, even rclcpp
 rclcpp_components_register_node(
   cio_lio_online_node_component
@@ -197,6 +212,13 @@ rclcpp_components_register_node(
   "cio_lio::ros::OnlineImuRateNode"
   EXECUTABLE
   online_imu_rate_node)
+
+rclcpp_components_register_node(
+  cio_lio_windowed_online_node_component
+  PLUGIN
+  "cio_lio::ros::WindowedOnlineNode"
+  EXECUTABLE
+  windowed_online_node)
 
 if(NOT CIO_LIO_ROS_FETCH_CONTENT_DEPS AND CIO_LIO_ROS_CORE_IS_IMPORTED
    AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.23")
@@ -221,7 +243,8 @@ if(NOT CIO_LIO_ROS_FETCH_CONTENT_DEPS AND CIO_LIO_ROS_CORE_IS_IMPORTED
     cio_lio_msgs)
 endif()
 
-install(TARGETS cio_lio_online_node_component cio_lio_online_imu_rate_node_component cio_lio_offline_node
+install(TARGETS cio_lio_online_node_component cio_lio_online_imu_rate_node_component
+                cio_lio_windowed_online_node_component cio_lio_offline_node
         LIBRARY DESTINATION lib
         RUNTIME DESTINATION lib/${PROJECT_NAME})
 

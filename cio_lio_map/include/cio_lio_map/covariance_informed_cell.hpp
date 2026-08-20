@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cio_lio_map/voxel_gaussian.hpp"
 #include <Eigen/Core>
 #include <Eigen/Dense>
 #include <vector>
@@ -28,6 +29,14 @@ namespace cio_lio::map {
              *  aggregate, without revisiting those points individually. A no-op when other_count <= 0. */
             void merge_aggregate(const Eigen::Vector3d& other_mean, const Eigen::Matrix3d& other_covariance_sum,
                                   int other_count);
+            /** Task 47: the read-side counterpart of merge_aggregate() -- returns this cell's own
+             *  running aggregate (raw covariance_sum, same unnormalized convention as
+             *  merge_aggregate()'s inputs and VoxelGaussian in general), so a caller can fold the
+             *  persistent map's existing knowledge of a voxel into a fresh fuse()/leave_one_out()
+             *  computation without going through the normalized get_information() path. Not part of
+             *  the generic VoxelCellType concept (CovarianceInformedCell-specific, matching
+             *  BonxaiLocalMap's single current instantiation). */
+            VoxelGaussian get_aggregate() const;
             void get_points(PointList& points) const;
             void get_information(visualizeInformation& info) const;
             void update_information();

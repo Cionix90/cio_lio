@@ -8,10 +8,12 @@
 #include <Eigen/Eigenvalues>
 #include <sophus/se3.hpp>
 #include "cio_lio_map/voxel_cell.hpp"
+#include "cio_lio_map/voxel_gaussian.hpp"
 
 #include <sys/types.h>
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 #include <utility>
 #include <memory>
@@ -70,6 +72,24 @@ namespace cio_lio::map
             void clear();
             bool empty() const;
             void update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose);
+            /** Task 47: fuses an externally-computed Gaussian aggregate (mean, sum of squared
+             *  deviations from that mean, point count -- e.g. a whole window scan's per-voxel
+             *  statistics, already transformed to world frame) directly into the cell at
+             *  world_location's voxel, via CellType::merge_aggregate(), without ever touching the
+             *  raw points that produced the aggregate. Creates the cell (default-constructed) if
+             *  absent. This is the persistent-map side of the windowed multi-scan registration's
+             *  Subtask 4/5 fusion -- add_points() only accepts raw points, this is the equivalent
+             *  entry point for pre-aggregated statistics. */
+            void merge_voxel_aggregate(const Eigen::Vector3d& world_location, const Eigen::Vector3d& mean,
+                                        const Eigen::Matrix3d& covariance_sum, int count);
+            /** Task 47: the read-side counterpart of merge_voxel_aggregate() -- returns the raw
+             *  aggregate (CellType::get_aggregate()) of the cell at world_location's voxel, or
+             *  std::nullopt if that voxel has no cell yet. Lets the windowed multi-scan
+             *  registration's fuse() step include the persistent map's own existing knowledge of a
+             *  voxel alongside the current window's scan contributions, per Subtask 4's "per ogni
+             *  voxel toccato da almeno una scan della finestra e/o già presente nella mappa
+             *  persistente" fusion set. */
+            std::optional<cio_lio::map::VoxelGaussian> get_voxel_aggregate(const Eigen::Vector3d& world_location) const;
             void remove_points_far_from_location(const Eigen::Vector3d& origin);
             void pointcloud(std::vector<Eigen::Vector3d>& points) const;
             void covariance_information(std::vector<visualizeInformation>& covs_info) const;

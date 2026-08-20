@@ -14,7 +14,8 @@ namespace cio_lio::map {
     using PointList = std::vector<Eigen::Vector3d>;
 
     template <typename T>
-    concept VoxelCellType = requires(T a, const T b, const Eigen::Vector3d point, const Eigen::Matrix3d covariance_sum,
+    concept VoxelCellType = std::default_initializable<T> &&
+        requires(T a, const T b, const Eigen::Vector3d point, const Eigen::Matrix3d covariance_sum,
                                      int count, LinearSystem& ls, visualizeInformation& info, PointList& points) {
 
         { T::maxPointsPerVoxel } -> std::convertible_to<std::size_t>;

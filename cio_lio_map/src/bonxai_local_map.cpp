@@ -180,6 +180,36 @@ namespace cio_lio::map
     }
 
     template <VoxelCellType CellType>
+    void BonxaiLocalMap<CellType>::merge_voxel_aggregate(const Eigen::Vector3d& world_location,
+                                                          const Eigen::Vector3d& mean,
+                                                          const Eigen::Matrix3d& covariance_sum, int count)
+    {
+        typename Bonxai::VoxelGrid<CellType>::Accessor accessor = voxelgrid_->createAccessor();
+        const Bonxai::CoordT coord = voxelgrid_->posToCoord(world_location);
+        CellType* cell = accessor.value(coord);
+        if (cell == nullptr)
+        {
+            accessor.setValue(coord, CellType());
+            cell = accessor.value(coord);
+        }
+        cell->merge_aggregate(mean, covariance_sum, count);
+        cell->update_information();
+    }
+
+    template <VoxelCellType CellType>
+    std::optional<VoxelGaussian> BonxaiLocalMap<CellType>::get_voxel_aggregate(const Eigen::Vector3d& world_location) const
+    {
+        ConstAccessor accessor = voxelgrid_->createConstAccessor();
+        const Bonxai::CoordT coord = voxelgrid_->posToCoord(world_location);
+        const CellType* cell = accessor.value(coord);
+        if (cell == nullptr)
+        {
+            return std::nullopt;
+        }
+        return cell->get_aggregate();
+    }
+
+    template <VoxelCellType CellType>
     void BonxaiLocalMap<CellType>::update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose)
     {
         // Task 33: pure per-point transform, no shared state -- embarrassingly parallel.

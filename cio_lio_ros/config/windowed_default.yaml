@@ -1,0 +1,33 @@
+# PLEASE NOTE THIS FILE IS NOT USED AUTOMATICALLY BY windowed_odometry.launch.py
+# pass it explicitly with `config_file:=<full_or_relative_path_to>/windowed_default.yaml`
+# #############################################################################
+# Same topic/frame/extrinsic conventions as cio_lio_ros/config/ros_default.yaml (the
+# scan-to-map LIO's own default config), so this can be benchmarked against the same dataset
+# bags without any other change.
+base_frame: imu_link
+imu_topic: /imu/data
+lidar_topic: /ouster/points
+lidar_frame: imu_link
+extrinsic_lidar2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+extrinsic_imu2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+odom_topic: /cio_lio_windowed/odom
+odom_frame: odom
+invert_odom_tf: false
+
+# WindowedLIO config
+deskew: true
+voxel_size: 0.5
+scan_voxel_size: 1.0
+max_range: 100.0
+min_range: 1.0
+single_cell_search: true
+deskew_time_bucket_eps: 0.001
+use_first_wins_reduce: true
+window_size: 5
+max_outer_iterations: 10
+max_inner_iterations_per_scan: 5
+convergence_criterion: 0.00001
+# Lidar per-point timestamp processing - set when the heuristic fails.
+# lidar_timestamps.multiplier_to_seconds: 0.0   # 0.0 = autodetect; e.g. 1e-6 for microseconds
+# lidar_timestamps.force_absolute: false
+# lidar_timestamps.force_relative: false
