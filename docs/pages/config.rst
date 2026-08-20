@@ -113,23 +113,6 @@ These show up under the top level of a Python config and as ROS launch arguments
   Otherwise, the system will estimate incorrect biases and the odometry might not work as expected.
   Hence, why this is set to ``False`` by default and is opt-in.
 
-- **max_expected_jerk** (`float`, default ``3.0``)
-
-  This value is used in a Kalman filter to estimate the true body acceleration.
-
-  It should reflect the motion you expect from the platform you will deploy the odometry on.
-  A good range is [1-3] m/s³, but it should be fine to leave it at 3 m/s³ as that is a good setting for most platforms.
-
-- **min_beta** (`float`, default ``200.0``)
-
-  The minimum weight applied to an orientation regularization cost during scan alignment.
-
-  Essentially we use the accelerometer readings as an additional observation on the roll and pitch of the system (we need to estimate the true body acceleration using the Kalman filter mentioned above).
-  This parameter influences how much importance this additional observation plays in the optimization, as we cannot have a perfect observation of the true body acceleration (the estimate is affected by gravity and the odometry itself).
-  The default should be fine for most cases.
-
-  You can set it ``-1`` to disable this additional cost.
-
 Extrinsics
 ----------
 

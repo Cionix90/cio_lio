@@ -62,9 +62,7 @@ These are the core odometry parameters, shared by both the Python `LIOConfig` an
 | `max_iterations` | `100` | Max ICP iterations per scan. |
 | `max_num_threads` | `0` | Thread count used for data association (`0` = autodetect). |
 | `initialization_phase` | `false` | Use the IMU data between the first two LiDAR frames to initialize IMU bias and system orientation. Assumes the system is at rest during those two frames — enabling this while the system starts in motion will likely give bad results. |
-| `max_expected_jerk` | `3.0` | Max expected jerk (m/s³), used when propagating the IMU-based motion prior. |
 | `double_downsample` | `true` | Double-downsample the incoming scan before registration. Helps with dense LiDARs; consider disabling for sparse ones. |
-| `min_beta` | `200.0` | Minimum scaling on the orientation-regularization weight during ICP. Set to `-1` to disable this cost term. |
 | `max_pose_delta` | `1.0` | Max allowed translation delta (meters) between the IMU-based prior and the ICP result before the update is rejected and the map/pose falls back to the prior. This is the main safety valve added on top of upstream RKO-LIO to reject bad ICP registrations before they corrupt the covariance-informed map. |
 
 The ROS node additionally exposes topic/frame names, publishing toggles (deskewed scan, local map, lidar acceleration, IMU-rate odometry), per-point timestamp processing overrides (`lidar_timestamps.*`), and result-dumping options. Run `ros2 launch cio_lio odometry.launch.py -s` for the full, self-documented list, or see `config/ros_default.yaml`.

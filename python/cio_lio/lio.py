@@ -188,14 +188,6 @@ class LIO:
         bias = self._impl.imu_bias
         return np.asarray(bias.accelerometer), np.asarray(bias.gyroscope)
 
-    @property
-    def mean_body_acceleration(self) -> np.ndarray:
-        return np.asarray(self._impl.mean_body_acceleration)
-
-    @property
-    def body_acceleration_covariance(self) -> np.ndarray:
-        return np.asarray(self._impl.body_acceleration_covariance)
-
     def last_debug_info(self):
         """ICP debug info for the last registered scan, or None.
 

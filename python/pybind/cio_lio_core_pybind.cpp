@@ -61,9 +61,7 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readwrite("max_correspondence_distance_multiplier", &LIO::Config::max_correspondence_distance_multiplier)
       .def_readwrite("max_num_threads", &LIO::Config::max_num_threads)
       .def_readwrite("initialization_phase", &LIO::Config::initialization_phase)
-      .def_readwrite("max_expected_jerk", &LIO::Config::max_expected_jerk)
       .def_readwrite("single_cell_search", &LIO::Config::single_cell_search)
-      .def_readwrite("min_beta", &LIO::Config::min_beta)
       .def_readwrite("max_pose_delta", &LIO::Config::max_pose_delta)
       .def_readwrite("deskew_time_bucket_eps", &LIO::Config::deskew_time_bucket_eps)
       .def_readwrite("use_first_wins_reduce", &LIO::Config::use_first_wins_reduce)
@@ -173,8 +171,6 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
            })
       .def_readonly("interval_stats", &LIO::interval_stats)
       .def_readonly("imu_bias", &LIO::imu_bias)
-      .def_readonly("mean_body_acceleration", &LIO::mean_body_acceleration)
-      .def_readonly("body_acceleration_covariance", &LIO::body_acceleration_covariance)
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
       .def_readonly("last_debug_info", &LIO::last_debug_info)
 #endif

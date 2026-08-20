@@ -27,6 +27,7 @@ compat_target_sources(
   PRIVATE test_process_timestamps.cpp
           test_preprocess_scan.cpp
           test_imu_integration.cpp
+          test_imu_preintegration.cpp
           test_register_scan.cpp
   PUBLIC
   FILE_SET
@@ -38,5 +39,18 @@ target_link_libraries(cio_lio_core_tests PRIVATE cio_lio_core::core
                                                  Catch2::Catch2WithMain)
 
 target_compile_features(cio_lio_core_tests PRIVATE cxx_std_20)
+
+# Task 45: opt-in cross-validation of imu_preintegration.hpp against
+# gtsam::PreintegratedImuMeasurements -- GTSAM is heavy to link against just for a test,
+# so this defaults OFF (unlike CIO_LIO_CORE_BUILD_TESTS itself, which is ON by default).
+# Never linked into the shipped cio_lio_core library, only this test executable.
+option(CIO_LIO_CORE_BUILD_GTSAM_VALIDATION_TEST
+       "Build the GTSAM cross-validation test cases in test_imu_preintegration.cpp (test-only GTSAM dependency)"
+       OFF)
+if(CIO_LIO_CORE_BUILD_GTSAM_VALIDATION_TEST)
+  find_package(GTSAM 4.2 REQUIRED)
+  target_compile_definitions(cio_lio_core_tests PRIVATE CIO_LIO_CORE_GTSAM_VALIDATION)
+  target_link_libraries(cio_lio_core_tests PRIVATE gtsam)
+endif()
 
 catch_discover_tests(cio_lio_core_tests)

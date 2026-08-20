@@ -4,6 +4,8 @@
 #include "cio_lio_map/covariance_informed_cell.hpp"
 #include "cio_lio_map/decoupled_voxel_index.hpp"
 #include "cio_lio_map/util.hpp"
+#include "cio_lio_core/cloud_deskewing.hpp"
+#include "cio_lio_core/imu_preintegration.hpp"
 #include <mutex>
 #include <optional>
 #include <tbb/task_arena.h>
@@ -26,14 +28,6 @@ namespace cio_lio::core  {
     using cio_lio::map::to_seconds;
     using cio_lio::map::Vector3dVector;
     using cio_lio::map::visualizeInformation;
-
-    /** Orientation-regularisation info derived from the IMU acceleration statistics over the interval since the
-     *  last scan. Crosses the preprocess()/align_and_update() boundary (Task 34) inside PreprocessedFrame, so it's
-     *  public rather than file-local to lio.cpp. */
-    struct AccelInfo {
-        double accel_mag_variance;
-        Eigen::Vector3d local_gravity_estimate;
-    };
 
     class LIO {
     public:
@@ -103,12 +97,6 @@ namespace cio_lio::core  {
 
         /** Enable initialization phase. */
         bool initialization_phase = false;
-
-        /** Maximum expected jerk (m/s³). */
-        double max_expected_jerk = 3;
-
-        /** Minimum weight for orientation regularization. */
-        double min_beta = 200;
 
         /** Restrict ICP correspondence search to the query point's own cell instead of the surrounding 27. */
         bool single_cell_search = true;
@@ -201,8 +189,6 @@ namespace cio_lio::core  {
     Vector3dVector filtered_frame;
     /** ICP correspondence-search keypoints. */
     Vector3dVector keypoints;
-    /** Orientation-regularisation info for icp(); std::nullopt when too few IMU samples were available. */
-    std::optional<AccelInfo> accel_info;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
     double preprocess_time_ms = 0.0;
     double clip_time_ms = 0.0;
@@ -252,12 +238,6 @@ namespace cio_lio::core  {
 
   /** IMU bias estimates when initialization is enabled. */
   ImuBias imu_bias;
-
-  /** Mean body acceleration estimate. */
-  Eigen::Vector3d mean_body_acceleration = Eigen::Vector3d::Zero();
-
-  /** Covariance of body acceleration estimate. */
-  Eigen::Matrix3d body_acceleration_covariance = Eigen::Matrix3d::Identity();
 
   /** IMU measurement statistics since last LiDAR frame. */
   IntervalStats interval_stats;
@@ -342,9 +322,6 @@ private:
   /** First-scan path: stamps state, optionally seeds the map, logs the pose. */
   Vector3dVector bootstrap_first_scan(const Vector3dVector& scan, const Nsec current_lidar_time);
 
-  /** Average body acceleration and angular velocity over the IMU interval, with init-phase and no-IMU fallbacks. */
-  std::pair<Eigen::Vector3d, Eigen::Vector3d> motion_priors_from_imu(const Nsec current_lidar_time);
-
   /** True if odometry initialization has been completed. */
   bool _initialized = false;
 
@@ -356,12 +333,27 @@ private:
 
   /** Task 34: guards the scan-to-scan scalar/State members that preprocess()/add_imu_measurement() and
    *  align_and_update() touch from different threads in the pipelined-caller pattern (lidar_state, imu_state,
-   *  mean_body_acceleration, body_acceleration_covariance, interval_stats, poses_with_timestamps,
-   *  last_debug_info) -- held only briefly around those reads/writes, never around the expensive point-cloud
-   *  work or ICP/map update, which never touch this state. Never contended in single-threaded/synchronous use
+   *  interval_stats, poses_with_timestamps, last_debug_info) -- held only briefly around those reads/writes,
+   *  never around the expensive point-cloud work or ICP/map update, which never touch this state. Never
+   *  contended in single-threaded/synchronous use
    *  (tests, offline determinism via register_scan()). Does NOT guard `map` -- align_and_update() is the only
    *  phase that touches it, so no new synchronization is needed there beyond BaseNode::local_map_mutex. */
   std::mutex _state_mutex;
+
+  /** Task 45: raw IMU samples accumulated since the last LiDAR scan, populated by
+   *  add_imu_measurement() alongside interval_stats, replayed by integrate_dense() in
+   *  preprocess() to build the dense IMU-rate trajectory for the initial guess and
+   *  deskewing. Reset alongside interval_stats at the same point in preprocess(). Never
+   *  touched concurrently -- preprocess() is documented as unsafe to call concurrently
+   *  with itself, so this persistent scratch member (like _decoupled_indexer below)
+   *  needs no separate synchronization beyond that existing contract. */
+  ImuSampleBuffer imu_sample_buffer;
+
+  /** Task 45: dense IMU-rate trajectory computed once per scan by preprocess() (via
+   *  integrate_dense()), consumed by preprocess_body's relative_pose_at_time functor for
+   *  deskewing. Persistent scratch member reused via reset(), same rationale as
+   *  imu_sample_buffer above. */
+  DenseTrajectoryBuffer dense_traj_buffer;
 
   /** Only constructed when config.use_decoupled_downsampling is set. Owns its own reusable scratch
    *  buffers, so it must persist across calls rather than being constructed per-scan. */
