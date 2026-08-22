@@ -34,6 +34,7 @@
 using cio_lio::core::accumulate_pose_delta;
 using cio_lio::core::bin_scan;
 using cio_lio::core::needs_rebin;
+using cio_lio::core::refresh_world_cache;
 using cio_lio::core::set_rebin_threshold;
 using cio_lio::core::WindowScan;
 
@@ -119,4 +120,46 @@ TEST_CASE("window_scan: cumulative_delta grows faster for a long-range scan than
   }
 
   REQUIRE(long_range_scan.cumulative_delta > short_range_scan.cumulative_delta);
+}
+
+// Task 47 perf refactor, Test 2c: world_cache is only refreshed at bin/rebin time (see
+// refresh_world_cache()'s doc comment) -- this test validates that its staleness (vs. what a fresh
+// transform_to_world() at the scan's CURRENT, drifted pose would give) stays bounded by the exact
+// same rebin_threshold guarantee needs_rebin() already enforces for local_stats itself, for as long
+// as the scan hasn't yet tripped needs_rebin(). Extends Test 2's/2b's harness rather than inventing
+// a new validation methodology.
+TEST_CASE("window_scan: world_cache staleness never exceeds a small multiple of rebin_threshold, for "
+          "as long as needs_rebin() hasn't tripped",
+          "[window_scan][task47]") {
+  const double voxel_size = 1.0;
+  const auto raw_points = random_cloud_at_range(200, 5.0, 15.0, /*seed=*/475);
+
+  WindowScan scan;
+  bin_scan(scan, raw_points, voxel_size);
+  set_rebin_threshold(scan, voxel_size, /*age_in_window=*/0); // tight threshold
+  refresh_world_cache(scan, voxel_size);
+
+  Eigen::Vector6d dx;
+  dx << 0.005, 0.0, 0.0, 0.01, 0.0, 0.0;
+
+  // Safety factor above 1.0: rebin_threshold bounds cumulative_delta, which weights rotation by
+  // r_avg (the scan's *mean* point range) -- an individual voxel's mean_local can sit further from
+  // the local origin than the average, so its own position error from a frozen-rotation
+  // approximation can exceed rebin_threshold by a bounded amount, not stay strictly under it.
+  constexpr double kSafetyFactor = 2.0;
+
+  int steps = 0;
+  while (!needs_rebin(scan) && steps < 1000) {
+    scan.pose = Sophus::SE3d::exp(dx) * scan.pose;
+    accumulate_pose_delta(scan, dx);
+    ++steps;
+
+    for (const auto& [world_coord, cached] : scan.world_cache) {
+      (void)world_coord;
+      const Eigen::Vector3d fresh_world_mean = scan.pose.rotationMatrix() * cached.mean_local + scan.pose.translation();
+      const double staleness = (fresh_world_mean - cached.world.mean).norm();
+      REQUIRE(staleness < scan.rebin_threshold * kSafetyFactor);
+    }
+  }
+  REQUIRE(steps > 0); // sanity: the loop actually ran at least one step before tripping/timing out
 }

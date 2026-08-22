@@ -55,6 +55,10 @@ configurable_parameters = [
     {"name": "max_outer_iterations", "default": "10", "type": "int", "description": "Windowed solver: outer re-fusion iterations"},
     {"name": "max_inner_iterations_per_scan", "default": "5", "type": "int", "description": "Windowed solver: per-scan inner Gauss-Newton iterations against a fixed leave-one-out target"},
     {"name": "convergence_criterion", "default": "0.00001", "type": "float", "description": "Windowed solver stopping condition"},
+    {"name": "min_points_per_voxel", "default": "2", "type": "int", "description": "Minimum total point count (window + persistent map) a voxel's fused evidence must have to contribute a residual term"},
+    {"name": "levenberg_marquardt_damping", "default": "200.0", "type": "float", "description": "Fixed LM-style damping added to each inner GN solve's Hessian diagonal"},
+    {"name": "max_step_norm", "default": "1.0", "type": "float", "description": "Hard cap on a single inner GN step's tangent-space norm (rejects the step outright if exceeded)"},
+    {"name": "max_total_pose_delta", "default": "2.0", "type": "float", "description": "Hard cap on a scan's cumulative pose change within one solve_window() call (reverts to the call-start pose if exceeded)"},
     # lidar per-point timestamp processing parameters
     {"name": "lidar_timestamps.multiplier_to_seconds", "default": "0.0", "type": "float", "description": "Multiplier to convert per-point raw timestamps to seconds. 0.0 tries to auto-detect."},
     {"name": "lidar_timestamps.force_absolute", "default": "false", "type": "bool", "description": "Force treat per-point timestamps as absolute times."},

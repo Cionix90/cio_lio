@@ -38,10 +38,13 @@
 
 #include "cio_lio_core/preprocess_scan.hpp" // for cio_lio::core::Vector3dVector/TimestampVector aliases
 #include "cio_lio_core/process_timestamps.hpp"
+#include "cio_lio_core/profiler.hpp"
 #include "cio_lio_core/windowed_lio.hpp"
 #include "cio_lio_ros/utils/utils.hpp"
+#include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <iostream>
 #include <mutex>
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -129,6 +132,13 @@ public:
     config.max_inner_iterations_per_scan = static_cast<size_t>(
         declare_parameter<int>("max_inner_iterations_per_scan", static_cast<int>(config.max_inner_iterations_per_scan)));
     config.convergence_criterion = declare_parameter<double>("convergence_criterion", config.convergence_criterion);
+    config.min_points_per_voxel =
+        declare_parameter<int>("min_points_per_voxel", config.min_points_per_voxel);
+    config.levenberg_marquardt_damping =
+        declare_parameter<double>("levenberg_marquardt_damping", config.levenberg_marquardt_damping);
+    config.max_step_norm = declare_parameter<double>("max_step_norm", config.max_step_norm);
+    config.max_total_pose_delta =
+        declare_parameter<double>("max_total_pose_delta", config.max_total_pose_delta);
     lio_ = std::make_unique<core::WindowedLIO>(config);
 
     tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
@@ -217,12 +227,23 @@ private:
     std::transform(scan.cbegin(), scan.cend(), base_frame_scan.begin(),
                    [this](const Eigen::Vector3d& p) { return extrinsic_lidar2base_ * p; });
 
+    // TEMP DEBUG (Task 48, Phase 4): per-scan wall-clock cost tagged with the scan's own DATA
+    // timestamp (not wall-clock arrival time), so it can be aligned against evo_rpe's
+    // --plot_x_dimension seconds time axis for the same bag -- remove once root-caused.
+    const auto wall_start = std::chrono::steady_clock::now();
     try {
+      SCOPED_PROFILER("WindowedLIO::register_scan");
       lio_->register_scan(base_frame_scan, timestamps);
     } catch (const std::exception& e) {
       RCLCPP_ERROR_STREAM(get_logger(), "register_scan failed: " << e.what());
       return;
     }
+    const double wall_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wall_start).count();
+    const size_t rebins_this_scan = lio_->window.debug_cumulative_rebins;
+    lio_->window.debug_cumulative_rebins = 0;
+    std::cerr << "[DBG-WALL] header_stamp_s=" << (header_stamp.count() / 1e9) << " wall_ms=" << wall_ms
+              << " rebins=" << rebins_this_scan << "\n";
 
     publish_odometry(lio_->lidar_state);
     publish_tf(lio_->lidar_state);

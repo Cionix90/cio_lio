@@ -32,9 +32,12 @@ compat_target_sources(
           test_voxel_fusion.cpp
           test_rebinning_frequency.cpp
           test_multi_scan_window.cpp
+          test_window_aggregate.cpp
           test_windowed_optimizer_convergence.cpp
           test_windowed_optimizer_cost.cpp
+          test_windowed_optimizer_min_points.cpp
           test_windowed_lio.cpp
+          test_windowed_lio_debug.cpp
   PUBLIC
   FILE_SET
   HEADERS

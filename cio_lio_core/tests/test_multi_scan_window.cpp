@@ -25,6 +25,7 @@
 // tests (and the windowed optimizer, Phase 5) build on.
 
 #include "cio_lio_core/multi_scan_window.hpp"
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <random>
 
@@ -52,7 +53,7 @@ TEST_CASE("MultiScanWindow: stays within window_size, pop_oldest_if_full fuses t
           "[multi_scan_window][task47]") {
   BonxaiLocalMap<CovarianceInformedCell> map(
       localMapConfiguration{.voxel_size = 1.0, .clipping_distance = 1000.0, .single_cell_search = false});
-  MultiScanWindow window(map, /*window_size=*/3, /*voxel_size=*/1.0);
+  MultiScanWindow window(map, /*window_size=*/3);
   REQUIRE(map.empty());
 
   for (int i = 0; i < 3; ++i) {
@@ -78,7 +79,7 @@ TEST_CASE("MultiScanWindow: rebin_stale_scans() re-bins a scan once its cumulati
           "[multi_scan_window][task47]") {
   BonxaiLocalMap<CovarianceInformedCell> map(
       localMapConfiguration{.voxel_size = 1.0, .clipping_distance = 1000.0, .single_cell_search = false});
-  MultiScanWindow window(map, /*window_size=*/5, /*voxel_size=*/1.0);
+  MultiScanWindow window(map, /*window_size=*/5);
 
   window.push_scan(cluster_at(Eigen::Vector3d(5.0, 5.0, 5.0), 100, 5.0, 484), Sophus::SE3d());
   auto& scan = window.scans().back();
@@ -93,4 +94,15 @@ TEST_CASE("MultiScanWindow: rebin_stale_scans() re-bins a scan once its cumulati
 
   REQUIRE(window.scans().back().cumulative_delta == 0.0); // bin_scan() reset it
   REQUIRE(window.scans().back().rebin_threshold == threshold_before); // age-based threshold unchanged by a rebin
+}
+
+// Task 47 perf refactor: voxel_size() is no longer an independent constructor parameter -- it's
+// derived directly from the persistent map's own resolution, so there is a single source of truth.
+TEST_CASE("MultiScanWindow: voxel_size() matches the persistent map's own resolution, with no "
+          "independent parameter to drift out of sync",
+          "[multi_scan_window][task47]") {
+  BonxaiLocalMap<CovarianceInformedCell> map(
+      localMapConfiguration{.voxel_size = 0.37, .clipping_distance = 1000.0, .single_cell_search = false});
+  MultiScanWindow window(map, /*window_size=*/3);
+  REQUIRE(window.voxel_size() == Catch::Approx(map.voxel_size()));
 }

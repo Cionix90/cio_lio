@@ -69,7 +69,7 @@ TEST_CASE("windowed_optimizer: solve_window reduces relative pose error from a p
 
   BonxaiLocalMap<CovarianceInformedCell> map(
       localMapConfiguration{.voxel_size = 0.4, .clipping_distance = 1000.0, .single_cell_search = false});
-  MultiScanWindow window(map, /*window_size=*/ground_truth_poses.size(), /*voxel_size=*/0.4);
+  MultiScanWindow window(map, /*window_size=*/ground_truth_poses.size());
 
   for (const auto& gt_pose : ground_truth_poses) {
     const Vector3dVector local_points = transform_points(world_points, gt_pose.inverse());

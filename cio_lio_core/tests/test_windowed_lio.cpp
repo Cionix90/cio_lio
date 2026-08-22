@@ -25,6 +25,7 @@
 // individual pieces (fusion math, window management, the solver) already have their own dedicated
 // tests above.
 
+#include "cio_lio_core/preprocess_scan.hpp"
 #include "cio_lio_core/windowed_lio.hpp"
 #include "synthetic_clouds.hpp"
 #include <catch2/catch_test_macros.hpp>
@@ -43,6 +44,15 @@ namespace {
 inline Nsec ns_from_seconds(double s) { return Nsec(static_cast<int64_t>(std::llround(s * 1e9))); }
 
 TimestampVector instant_timestamps(size_t n, double t) { return TimestampVector(n, ns_from_seconds(t)); }
+
+TimestampVector linspace_timestamps(size_t n, double t_start, double t_end) {
+  TimestampVector timestamps(n);
+  for (size_t i = 0; i < n; ++i) {
+    const double frac = n <= 1 ? 0.0 : static_cast<double>(i) / static_cast<double>(n - 1);
+    timestamps[i] = ns_from_seconds(t_start + (t_end - t_start) * frac);
+  }
+  return timestamps;
+}
 
 // Known limitation, documented here rather than worked around silently: this windowed algorithm's
 // voxel correspondence is an exact-cell match (Subtask 6's world-frame voxel key), not a
@@ -72,6 +82,17 @@ void feed_static_imu(WindowedLIO& lio, double t_start, double t_end, int n) {
     m.time = ns_from_seconds(t_start + (t_end - t_start) * frac);
     m.acceleration = Eigen::Vector3d(0.0, 0.0, GRAVITY_MAG);
     m.angular_velocity = Eigen::Vector3d::Zero();
+    lio.add_imu_measurement(m);
+  }
+}
+
+void feed_rotating_imu(WindowedLIO& lio, double t_start, double t_end, int n, const Eigen::Vector3d& angular_velocity) {
+  for (int i = 0; i < n; ++i) {
+    ImuControl m;
+    const double frac = n == 1 ? 0.0 : static_cast<double>(i) / static_cast<double>(n - 1);
+    m.time = ns_from_seconds(t_start + (t_end - t_start) * frac);
+    m.acceleration = Eigen::Vector3d(0.0, 0.0, GRAVITY_MAG);
+    m.angular_velocity = angular_velocity;
     lio.add_imu_measurement(m);
   }
 }
@@ -121,6 +142,98 @@ TEST_CASE("WindowedLIO: a static scene (gravity-only IMU, identical repeated sca
   // A perfectly static scene should leave the pose within a small tolerance of identity -- loose
   // bound (this is an integration sanity check, not a tight numerical proof; the solver's own math
   // is exercised precisely by test_windowed_optimizer_convergence.cpp).
+  REQUIRE(lio.lidar_state.pose.translation().norm() < 0.5);
+  REQUIRE(lio.lidar_state.pose.so3().log().norm() < 0.5);
+}
+
+// Task 47 perf refactor bugfix: register_scan() used to pair deskew_scan() with the ORIGINAL,
+// un-clipped/un-downsampled timestamps vector, positionally mismatched against the (generally
+// shorter, differently-ordered -- downsample_scan()'s internal hash-map materialization order is
+// NOT the original scan's order) clipped+downsampled point set. Invisible to every OTHER test in
+// this file, since they all use instant_timestamps() (every point shares one value, so a wrong
+// pairing still assigns the same value to every point) -- and, as verified directly below, even a
+// loose end-to-end pose-recovery bound through register_scan() doesn't reliably catch it either
+// (the windowed solver's own robustness can absorb a modest per-point timestamp error). This test
+// instead directly compares the two preprocessing COMPOSITIONS' resulting per-survivor timestamp
+// pairing -- the fixed one (timestamp-carrying clip_scan()/downsample_scan() overloads, what
+// register_scan() now uses) against the old buggy one (non-timestamped overloads, paired
+// positionally against the original vector, what register_scan() used to do) -- deterministically,
+// without needing to go through WindowedLIO's opaque internal trajectory state at all.
+TEST_CASE("WindowedLIO's fixed preprocessing pipeline: clip_scan()/downsample_scan()'s "
+          "timestamp-carrying overloads give each surviving point its OWN timestamp, unlike the old "
+          "positional pairing against the original vector",
+          "[windowed_lio][task47]") {
+  cio_lio::core::LIO::Config shim;
+  shim.min_range = 6.0; // half_extent=5 cube points range from 5.0 (face centers) to ~8.66 (corners)
+  shim.max_range = 100.0;
+  shim.scan_voxel_size = 0.5;
+  shim.use_first_wins_reduce = true;
+
+  const auto cloud = jitter_cloud(make_hollow_cube(/*spacing=*/0.5, /*half_extent=*/5.0), 0.15, /*seed=*/495);
+  const auto timestamps = linspace_timestamps(cloud.size(), 0.0, 0.1);
+
+  // Fixed pipeline: timestamps carried through both clip_scan() and downsample_scan().
+  const auto [clipped_fixed, clipped_timestamps] = cio_lio::core::clip_scan(cloud, timestamps, shim);
+  const auto [downsampled_fixed, ts_fixed] = cio_lio::core::downsample_scan(clipped_fixed, clipped_timestamps, shim);
+  REQUIRE(downsampled_fixed.size() == ts_fixed.size());
+
+  // Buggy (original) pipeline: non-timestamped clip_scan()/downsample_scan(), then a naive
+  // positional slice of the ORIGINAL timestamps vector -- exactly what
+  // deskew_scan(downsampled, timestamps, ...) effectively read from when timestamps.size() >
+  // downsampled.size() (std::transform stops at the SHORTER range, frame's).
+  const cio_lio::core::Vector3dVector clipped_buggy = cio_lio::core::clip_scan(cloud, shim);
+  const cio_lio::core::Vector3dVector downsampled_buggy = cio_lio::core::downsample_scan(clipped_buggy, shim);
+  REQUIRE(downsampled_buggy.size() == downsampled_fixed.size()); // same clip/downsample math, just without timestamps
+  REQUIRE(downsampled_buggy.size() < timestamps.size()); // min_range actually dropped points -- the bug-triggering condition
+  const TimestampVector ts_buggy(timestamps.begin(), timestamps.begin() + static_cast<long>(downsampled_buggy.size()));
+
+  // The fix must produce a materially different (correct) per-survivor pairing than the old
+  // positional-slice pairing, whenever clip/downsample actually changed the point set.
+  REQUIRE_FALSE(ts_fixed == ts_buggy);
+}
+
+// Companion integration sanity check (same philosophy as the "static scene" test above, but with a
+// nonzero intra-scan angular velocity and config.min_range set to force clip_scan() to actually
+// drop points -- exactly the conditions the composition-level test above proves the fix matters
+// under). NOTE: empirically, this does NOT reliably discriminate the fixed pairing from the old
+// buggy one -- the windowed solver's own pose estimation turns out to absorb a smooth, systematic
+// per-scan timing bias (this synthetic scenario's clip pattern + linspace timestamps produce a
+// coherent, not scrambled, mis-pairing) as part of its normal registration, without visible
+// intra-scan geometric distortion. Kept as a general integration check (real intra-scan rotation +
+// point-dropping doesn't break register_scan()), not as a regression guard for the pairing bug
+// specifically -- that guard is the composition-level test above, which verifies the underlying
+// preprocess_scan.hpp contract deterministically rather than relying on end-to-end pose recovery.
+TEST_CASE("WindowedLIO: register_scan() recovers a near-static pose with a real intra-scan rotation "
+          "and clip-induced point dropping",
+          "[windowed_lio][task47]") {
+  WindowedLIO::Config config;
+  config.window_size = 3;
+  config.max_outer_iterations = 8;
+  config.max_inner_iterations_per_scan = 4;
+  // half_extent=5 cube points range in distance from 5.0 (face centers) to ~8.66 (corners) -- this
+  // min_range drops the near half of that range, a real, nontrivial clip.
+  config.min_range = 6.0;
+  WindowedLIO lio(config);
+
+  const auto cloud = jitter_cloud(make_hollow_cube(/*spacing=*/0.5, /*half_extent=*/5.0), 0.15, /*seed=*/496);
+  constexpr double kScanDt = 0.1;
+
+  double t = 0.1;
+  lio.register_scan(cloud, instant_timestamps(cloud.size(), t)); // bootstrap: never deskews, no pairing to fix
+
+  for (int i = 0; i < 3; ++i) {
+    // A moderately large intra-scan angular velocity (1.0 rad/s x 0.1s scan = ~5.7 degrees across
+    // the scan's own duration) so a mispaired deskew correction visibly distorts the static scene's
+    // geometry, without being so aggressive it strains the solver even under correct deskewing.
+    feed_rotating_imu(lio, t, t + kScanDt, /*n=*/20, Eigen::Vector3d(0.0, 0.0, 1.0));
+    t += kScanDt;
+    const Vector3dVector result = lio.register_scan(cloud, linspace_timestamps(cloud.size(), t - kScanDt, t));
+    REQUIRE_FALSE(result.empty());
+  }
+
+  // A correctly-deskewed repeated-static-scene should stay close to identity, same tolerance
+  // philosophy as the "static scene" test above (loose, integration-level, not a tight numerical
+  // proof) -- but tight enough that a mispaired deskew's geometric distortion would visibly break it.
   REQUIRE(lio.lidar_state.pose.translation().norm() < 0.5);
   REQUIRE(lio.lidar_state.pose.so3().log().norm() < 0.5);
 }

@@ -24,8 +24,20 @@
 
 #pragma once
 #include "cio_lio_core/multi_scan_window.hpp"
+#include <optional>
 
 namespace cio_lio::core {
+
+/** One scan's fixed residual term for the duration of one outer iteration's inner GN loop:
+ *  mean_local is this scan's own voxel mean in its local frame (re-transformed to world at the
+ *  scan's *current* pose every inner step); target_mean/target_information are the leave-one-out
+ *  fused Gaussian's world-frame mean and (normalized, inverted) covariance, held fixed across all
+ *  inner iterations (Decision 3). */
+struct ResidualTerm {
+  Eigen::Vector3d mean_local;
+  Eigen::Vector3d target_mean;
+  Eigen::Matrix3d target_information;
+};
 
 /** Task 47, Subtask 6 (Decision 3: block-diagonal with outer re-fusion, not full off-diagonal
  *  H_ij -- see the implementation plan for the justification). */
@@ -69,19 +81,44 @@ struct WindowedOptimizerConfig {
    *  WindowedLIO's own max_pose_delta check happens to look at (every scan in the window is
    *  updated each outer iteration, not just the newest one). */
   double max_total_pose_delta = 2.0;
+  /** Task 47 perf refactor: after leave-one-out fusion at a voxel, if the resulting evidence's
+   *  total point count is below this, that voxel is excluded from the optimization entirely for
+   *  the scan(s) in question -- cheaper (skips leave_one_out()/information_from_gaussian() work
+   *  for low-evidence voxels) AND more principled than the old "at least 2 contributing scans"
+   *  heuristic it replaces, which conflated "enough scans" with "enough points" (a scan can
+   *  contribute more than one point to a voxel on real, denser LiDAR data than this repo's
+   *  lattice-aligned synthetic test clouds, where each local voxel typically holds exactly one raw
+   *  point per scan). Default of 2 is chosen to closely reproduce the old gate on those synthetic
+   *  test clouds; raise it for real, denser sensor data where a stricter filter is beneficial. */
+  int min_points_per_voxel = 2;
 };
 
-/** Runs the windowed joint registration: for each outer iteration, re-derives every touched voxel's
- *  leave-one-out fused target (Subtask 4) from the window's current per-scan local_stats (Subtask
- *  2's analytic transform, never touching raw points) *and* the persistent map's own existing
- *  aggregate there if any (window.persistent_map().get_voxel_aggregate() -- anchors the window to
- *  previously-evicted scans' accumulated evidence, not just to itself), then solves each scan's
- *  pose independently and in parallel (TBB) against its own fixed targets (Subtask 6), accumulates
- *  each step's cumulative_delta (Subtask 3b), and re-bins any scan that's gone stale (Subtask 3)
- *  before the next outer iteration. A scan with no residuals this outer iteration (no other window
- *  scan or persistent-map evidence at any of its voxels -- e.g. the very first scan pushed into an
- *  empty window/map) is left at its current pose for that iteration. No-op if the window is
- *  empty. */
+/** Task 47 perf refactor: the per-voxel fuse/gate/leave-one-out decision, extracted into a small,
+ *  directly-unit-testable free function -- costs nothing at runtime inside solve_window()'s hot
+ *  loop (the compiler inlines it back). fused_all = window_total (+ map_aggregate, if the persistent
+ *  map has evidence there too, per Subtask 4) is the "everyone including this contributor"
+ *  evidence; if that's too sparse (min_points_per_voxel), there's nothing to register against at
+ *  all. Otherwise leave_one_out() isolates "everyone else"; if THAT'S too sparse, the correction
+ *  target itself isn't trustworthy enough to use, even though fused_all alone was. */
+std::optional<ResidualTerm> compute_residual_term_for_voxel(const WorldVoxelCache& cached,
+                                                             const cio_lio::map::VoxelGaussian& window_total,
+                                                             const std::optional<cio_lio::map::VoxelGaussian>& map_aggregate,
+                                                             int min_points_per_voxel);
+
+/** Runs the windowed joint registration: for each outer iteration, derives every touched voxel's
+ *  leave-one-out fused target (Subtask 4) from each scan's world_cache (a world-frame projection of
+ *  local_stats, refreshed only at bin/rebin time -- see WindowScan::world_cache's doc comment) and
+ *  window.window_aggregate() (the window's own incrementally-maintained per-voxel sum, see
+ *  MultiScanWindow's doc comments) *and* the persistent map's own existing aggregate there if any
+ *  (window.persistent_map().get_voxel_aggregate(), cached once per solve_window() call -- anchors
+ *  the window to previously-evicted scans' accumulated evidence, not just to itself), then solves
+ *  each scan's pose independently and in parallel (TBB) against its own fixed targets (Subtask 6),
+ *  accumulates each step's cumulative_delta (Subtask 3b), and re-bins any scan that's gone stale
+ *  (Subtask 3) before the next outer iteration -- rebinning also refreshes that scan's world_cache
+ *  and folds the change into window.window_aggregate(). A scan with no residuals this outer
+ *  iteration (no other window scan or persistent-map evidence at any of its voxels -- e.g. the very
+ *  first scan pushed into an empty window/map) is left at its current pose for that iteration.
+ *  No-op if the window is empty. */
 void solve_window(MultiScanWindow& window, const WindowedOptimizerConfig& config);
 
 } // namespace cio_lio::core

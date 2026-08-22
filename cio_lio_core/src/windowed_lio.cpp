@@ -46,6 +46,15 @@ LIO::Config make_preprocess_shim(const WindowedLIO::Config& config) {
   shim.use_first_wins_reduce = config.use_first_wins_reduce;
   return shim;
 }
+
+// Same helper as LIO's own file-local align_accel_to_z_world() (lio.cpp) -- duplicated rather than
+// exposed via a header for one four-line utility. Unobservable in the gravity direction, and the z
+// in R.log() will always be 0.
+inline Sophus::SO3d align_accel_to_z_world(const Eigen::Vector3d& accel) {
+  const Eigen::Vector3d z_world = {0.0, 0.0, 1.0};
+  const Eigen::Quaterniond quat_accel = Eigen::Quaterniond::FromTwoVectors(accel, z_world);
+  return Sophus::SO3d(quat_accel);
+}
 } // namespace
 
 WindowedLIO::WindowedLIO(const Config& config_)
@@ -53,7 +62,7 @@ WindowedLIO::WindowedLIO(const Config& config_)
       map(cio_lio::map::localMapConfiguration{.voxel_size = config_.voxel_size,
                                               .clipping_distance = config_.max_range,
                                               .single_cell_search = config_.single_cell_search}),
-      window(map, config_.window_size, config_.voxel_size) {}
+      window(map, config_.window_size) {}
 
 void WindowedLIO::add_imu_measurement(const cio_lio::map::ImuControl& base_imu) {
   std::lock_guard<std::mutex> lock(_imu_buffer_mutex);
@@ -81,11 +90,40 @@ cio_lio::map::Vector3dVector WindowedLIO::register_scan(const cio_lio::map::Vect
   const LIO::Config shim = make_preprocess_shim(config);
 
   if (!_bootstrapped) {
-    // First scan ever: no prior state to predict from or deskew against -- clip/downsample only,
-    // pose at identity, same minimal bootstrap LIO::bootstrap_first_scan() performs when
-    // config.initialization_phase is off.
+    // First scan ever: no prior state to predict from or deskew against -- clip/downsample only.
+    // Unlike LIO's minimal bootstrap_first_scan() path (used when config.initialization_phase is
+    // off, pose stays at raw identity with zero IMU bias), this always estimates initial
+    // orientation and accelerometer/gyroscope bias from whatever IMU samples arrived before this
+    // first scan, matching LIO::initialize()'s formula exactly -- the platform is assumed static
+    // during this interval, same assumption LIO::Config::initialization_phase documents. Without
+    // this, imu_bias stays permanently zero, and any real (non-negligible) sensor bias compounds
+    // into lidar_state.velocity every subsequent register_scan() call (velocity is carried forward
+    // as integrate_dense()'s starting condition for the *next* prediction, so a small constant bias
+    // acts like an unbounded integrator) -- root-caused directly as a major contributor to the
+    // real-bag pose divergence this task's implementation writeup documents.
     lidar_state = cio_lio::map::State{};
     lidar_state.time = current_lidar_time;
+    {
+      std::lock_guard<std::mutex> lock(_imu_buffer_mutex);
+      if (!imu_sample_buffer.empty()) {
+        Eigen::Vector3d accel_sum = Eigen::Vector3d::Zero();
+        Eigen::Vector3d gyro_sum = Eigen::Vector3d::Zero();
+        for (const auto& sample : imu_sample_buffer.samples()) {
+          accel_sum += sample.acceleration;
+          gyro_sum += sample.angular_velocity;
+        }
+        const double count = static_cast<double>(imu_sample_buffer.samples().size());
+        const Eigen::Vector3d avg_accel = accel_sum / count;
+        const Eigen::Vector3d avg_gyro = gyro_sum / count;
+        lidar_state.pose.so3() = align_accel_to_z_world(avg_accel);
+        const Eigen::Vector3d local_gravity = lidar_state.pose.so3().inverse() * cio_lio::map::gravity();
+        imu_bias.accelerometer = avg_accel + local_gravity;
+        imu_bias.gyroscope = avg_gyro;
+      } else {
+        std::cerr << "[WARNING] WindowedLIO::register_scan: no IMU measurements before the first "
+                     "scan -- initial orientation/bias left at identity/zero.\n";
+      }
+    }
     dense_traj_buffer.reset();
     dense_traj_buffer.push_back(to_seconds(current_lidar_time), lidar_state.pose);
 
@@ -156,8 +194,23 @@ cio_lio::map::Vector3dVector WindowedLIO::register_scan(const cio_lio::map::Vect
     dense_traj_buffer.push_back(to_seconds(current_lidar_time), predicted_pose);
   }
 
-  const cio_lio::core::Vector3dVector clipped = clip_scan(scan, shim);
-  const cio_lio::core::Vector3dVector downsampled = downsample_scan(clipped, shim);
+  // Task 47 perf refactor bugfix: use the timestamp-carrying clip_scan()/downsample_scan()
+  // overloads (preprocess_scan.hpp), not the plain ones -- clip and voxel-downsample both drop and
+  // reorder points, so pairing deskew_scan() below with the ORIGINAL, un-clipped/un-downsampled
+  // timestamps vector (as this used to do) positionally mismatched surviving points with the wrong
+  // timestamps whenever any point was actually dropped/reordered by either step.
+  // Task 47 perf refactor bugfix: use the timestamp-carrying clip_scan()/downsample_scan()
+  // overloads (preprocess_scan.hpp), not the plain ones -- clip and voxel-downsample both drop and
+  // reorder points, so pairing deskew_scan() below with the ORIGINAL, un-clipped/un-downsampled
+  // timestamps vector (as this used to do) positionally mismatched surviving points with the wrong
+  // timestamps whenever any point was actually dropped/reordered by either step.
+  // Task 47 perf refactor bugfix: use the timestamp-carrying clip_scan()/downsample_scan()
+  // overloads (preprocess_scan.hpp), not the plain ones -- clip and voxel-downsample both drop and
+  // reorder points, so pairing deskew_scan() below with the ORIGINAL, un-clipped/un-downsampled
+  // timestamps vector (as this used to do) positionally mismatched surviving points with the wrong
+  // timestamps whenever any point was actually dropped/reordered by either step.
+  const auto [clipped, clipped_timestamps] = clip_scan(scan, timestamps, shim);
+  const auto [downsampled, downsampled_timestamps] = downsample_scan(clipped, clipped_timestamps, shim);
 
   const Sophus::SE3d scan_state_pose = lidar_state.pose;
   const auto relative_pose_at_time = [scan_state_pose, this](const cio_lio::map::Nsec time) -> Sophus::SE3d {
@@ -165,7 +218,7 @@ cio_lio::map::Vector3dVector WindowedLIO::register_scan(const cio_lio::map::Vect
   };
   const cio_lio::core::Vector3dVector deskewed =
       config.deskew
-          ? deskew_scan(downsampled, timestamps, current_lidar_time, relative_pose_at_time,
+          ? deskew_scan(downsampled, downsampled_timestamps, current_lidar_time, relative_pose_at_time,
                         config.deskew_time_bucket_eps)
           : downsampled;
 
@@ -175,6 +228,10 @@ cio_lio::map::Vector3dVector WindowedLIO::register_scan(const cio_lio::map::Vect
   optimizer_config.max_outer_iterations = config.max_outer_iterations;
   optimizer_config.max_inner_iterations_per_scan = config.max_inner_iterations_per_scan;
   optimizer_config.convergence_criterion = config.convergence_criterion;
+  optimizer_config.min_points_per_voxel = config.min_points_per_voxel;
+  optimizer_config.levenberg_marquardt_damping = config.levenberg_marquardt_damping;
+  optimizer_config.max_step_norm = config.max_step_norm;
+  optimizer_config.max_total_pose_delta = config.max_total_pose_delta;
   solve_window(window, optimizer_config);
 
   // Safety valve (see Config::max_pose_delta's doc comment): reject an implausible jump from the

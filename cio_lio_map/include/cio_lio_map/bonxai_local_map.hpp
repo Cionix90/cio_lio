@@ -113,6 +113,13 @@ namespace cio_lio::map
             ConstAccessor create_const_accessor() const;
 
             void release_unused_memory();
+
+            /** Task 47 perf refactor: the voxel resolution (m) this map's internal
+             *  Bonxai::VoxelGrid was constructed with -- the single source of truth callers (e.g.
+             *  MultiScanWindow) should derive their own voxel_size from, instead of an
+             *  independently-passed value that could silently drift out of sync with this map's
+             *  actual grid. */
+            double voxel_size() const { return voxelgrid_->voxelSize(); }
         private:
             void add_points( const std::vector<Eigen::Vector3d>& points);
             void update_cells();

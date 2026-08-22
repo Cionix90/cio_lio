@@ -55,8 +55,8 @@ Vector3dVector transform_points(const Vector3dVector& points, const Sophus::SE3d
 }
 
 MultiScanWindow build_window(BonxaiLocalMap<CovarianceInformedCell>& map, const Vector3dVector& world_points,
-                             size_t n_scans, double voxel_size) {
-  MultiScanWindow window(map, n_scans, voxel_size);
+                             size_t n_scans) {
+  MultiScanWindow window(map, n_scans);
   std::mt19937 rng(475);
   std::uniform_real_distribution<double> trans_noise(-0.05, 0.05);
   for (size_t i = 0; i < n_scans; ++i) {
@@ -81,7 +81,7 @@ TEST_CASE("windowed_optimizer: the rebin threshold measurably reduces the number
 
   BonxaiLocalMap<CovarianceInformedCell> map(
       localMapConfiguration{.voxel_size = voxel_size, .clipping_distance = 1000.0, .single_cell_search = false});
-  MultiScanWindow thresholded_window = build_window(map, world_points, kNumScans, voxel_size);
+  MultiScanWindow thresholded_window = build_window(map, world_points, kNumScans);
 
   int thresholded_rebins = 0;
   for (int iter = 0; iter < kOuterIterations; ++iter) {
@@ -128,7 +128,7 @@ TEST_CASE("windowed_optimizer: solve_window() wall time with realistic rebin thr
 
   BonxaiLocalMap<CovarianceInformedCell> map_a(
       localMapConfiguration{.voxel_size = voxel_size, .clipping_distance = 1000.0, .single_cell_search = false});
-  MultiScanWindow window_realistic = build_window(map_a, world_points, kNumScans, voxel_size);
+  MultiScanWindow window_realistic = build_window(map_a, world_points, kNumScans);
   const auto start_realistic = std::chrono::steady_clock::now();
   solve_window(window_realistic, realistic_config);
   const auto realistic_duration = std::chrono::steady_clock::now() - start_realistic;
@@ -138,7 +138,7 @@ TEST_CASE("windowed_optimizer: solve_window() wall time with realistic rebin thr
   // never fall into on its own.
   BonxaiLocalMap<CovarianceInformedCell> map_b(
       localMapConfiguration{.voxel_size = voxel_size, .clipping_distance = 1000.0, .single_cell_search = false});
-  MultiScanWindow window_forced = build_window(map_b, world_points, kNumScans, voxel_size);
+  MultiScanWindow window_forced = build_window(map_b, world_points, kNumScans);
   for (auto& scan : window_forced.scans()) {
     scan.rebin_threshold = 0.0;
   }

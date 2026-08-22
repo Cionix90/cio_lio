@@ -22,8 +22,10 @@
 
 #include "cio_lio_map/bonxai_local_map.hpp"
 #include "cio_lio_map/covariance_informed_cell.hpp"
+#include "cio_lio_map/voxel_down_sample.hpp"
 #include "cio_lio_map/voxel_gaussian.hpp"
 #include <algorithm>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <random>
@@ -280,4 +282,40 @@ TEST_CASE("BonxaiLocalMap: get_voxel_aggregate() returns nullopt for an absent v
   // update() feeds raw points through add_point()'s incremental Welford path, not
   // merge_voxel_aggregate() -- covariance_sum should still match a from-scratch Welford pass exactly.
   REQUIRE(aggregate->covariance_sum.isApprox(reference.covariance_sum, 1e-9));
+}
+
+// Task 47 perf refactor: voxel_size() is the single source of truth callers (MultiScanWindow) now
+// derive their own voxel_size from, instead of an independently-passed value.
+TEST_CASE("BonxaiLocalMap: voxel_size() returns the configured resolution", "[bonxai_local_map][task47]") {
+  const double voxel_size = 0.37;
+  auto map = make_map(voxel_size);
+  REQUIRE(map.voxel_size() == Catch::Approx(voxel_size));
+}
+
+// Task 47 perf refactor: point_to_voxel() (used by MultiScanWindow/solve_window/window_scan) and
+// Bonxai's own internal posToCoord() (used inside merge_voxel_aggregate()/get_voxel_aggregate()) are
+// two independently-implemented, formula-identical floor-divide grids -- this black-box test
+// confirms they agree on which points share a cell, guarding against a future divergence (e.g. a
+// Bonxai version bump) without touching the vendored Bonxai submodule itself.
+TEST_CASE("BonxaiLocalMap/point_to_voxel: points point_to_voxel() maps to the same key land in the "
+          "same Bonxai cell, and a different key lands in a different cell",
+          "[bonxai_local_map][task47]") {
+  const double voxel_size = 0.5;
+  auto map = make_map(voxel_size);
+  const Eigen::Vector3d p1(0.10, 0.10, 0.10);
+  const Eigen::Vector3d p2(0.40, 0.05, 0.20); // same point_to_voxel key as p1 at voxel_size=0.5
+  const Eigen::Vector3d p3(0.60, 0.10, 0.10); // different key
+
+  REQUIRE(cio_lio::map::point_to_voxel(p1, 1.0 / voxel_size) == cio_lio::map::point_to_voxel(p2, 1.0 / voxel_size));
+  REQUIRE(cio_lio::map::point_to_voxel(p1, 1.0 / voxel_size) != cio_lio::map::point_to_voxel(p3, 1.0 / voxel_size));
+
+  map.merge_voxel_aggregate(p1, p1, Eigen::Matrix3d::Zero(), 1);
+  map.merge_voxel_aggregate(p2, p2, Eigen::Matrix3d::Zero(), 1);
+  const auto agg_p1 = map.get_voxel_aggregate(p1);
+  REQUIRE(agg_p1.has_value());
+  REQUIRE(agg_p1->count == 2); // p1, p2 landed in the SAME Bonxai cell, as point_to_voxel() predicted
+
+  map.merge_voxel_aggregate(p3, p3, Eigen::Matrix3d::Zero(), 1);
+  const auto agg_p3 = map.get_voxel_aggregate(p3);
+  REQUIRE(agg_p3->count == 1); // p3's cell is independent of p1/p2's
 }

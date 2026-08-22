@@ -26,15 +26,20 @@
 // (the leave-one-out case actually used by the windowed optimizer's residual).
 
 #include "cio_lio_core/voxel_map_stats.hpp"
+#include "cio_lio_core/window_scan.hpp"
+#include "cio_lio_map/voxel_down_sample.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <random>
 #include <vector>
 
+using cio_lio::core::bin_scan;
 using cio_lio::core::fuse;
 using cio_lio::core::leave_one_out;
+using cio_lio::core::refresh_world_cache;
 using cio_lio::core::transform_to_world;
 using cio_lio::core::update_running_stats;
 using cio_lio::core::VoxelLocalStats;
+using cio_lio::core::WindowScan;
 using cio_lio::map::VoxelGaussian;
 
 namespace {
@@ -152,4 +157,50 @@ TEST_CASE("voxel_map_stats: leave_one_out() returns an empty aggregate when the 
   const VoxelGaussian only_source = direct_welford(points);
   const VoxelGaussian remaining = leave_one_out(only_source, only_source);
   REQUIRE(remaining.count == 0);
+}
+
+// Task 47 perf refactor: refresh_world_cache() must produce exactly what transform_to_world()
+// applied directly to local_stats (at the same pose) would -- it's a cached copy of the same
+// computation, not a new one, and every world_cache key must equal point_to_voxel() applied to that
+// same transformed mean.
+TEST_CASE("window_scan: refresh_world_cache() matches transform_to_world() applied directly to "
+          "local_stats at the scan's current pose",
+          "[window_scan][task47]") {
+  const double voxel_size = 0.4;
+  const auto raw_points = random_cluster(200, Eigen::Vector3d(5.0, 5.0, 5.0), 3.0, /*seed=*/480);
+
+  WindowScan scan;
+  bin_scan(scan, raw_points, voxel_size);
+  scan.pose = Sophus::SE3d(Eigen::Quaterniond(0.95, 0.05, 0.1, 0.02).normalized(), Eigen::Vector3d(2.0, -1.0, 0.5));
+  refresh_world_cache(scan, voxel_size);
+
+  // world_cache.size() <= local_stats.size(): two different LOCAL voxels can map to the same WORLD
+  // voxel after rotation (refresh_world_cache() merges those, doesn't overwrite -- see its own
+  // comment), so a strict per-key 1:1 correspondence isn't guaranteed. What IS guaranteed: the
+  // total point count and the overall fused Gaussian must match a from-scratch computation.
+  REQUIRE(scan.world_cache.size() <= scan.local_stats.size());
+
+  std::vector<VoxelGaussian> expected_per_local_voxel;
+  expected_per_local_voxel.reserve(scan.local_stats.size());
+  for (const auto& [local_coord, local_stats] : scan.local_stats) {
+    (void)local_coord;
+    expected_per_local_voxel.push_back(transform_to_world(local_stats, scan.pose));
+  }
+  const VoxelGaussian expected_fused = fuse(expected_per_local_voxel);
+
+  std::vector<VoxelGaussian> cached_per_world_voxel;
+  cached_per_world_voxel.reserve(scan.world_cache.size());
+  for (const auto& [world_coord, cached] : scan.world_cache) {
+    (void)world_coord;
+    // Every cached entry must be self-consistent: mean_local re-transformed by the SAME (bin-time)
+    // pose must reproduce the cached world mean exactly.
+    const Eigen::Vector3d reprojected = scan.pose.rotationMatrix() * cached.mean_local + scan.pose.translation();
+    REQUIRE(reprojected.isApprox(cached.world.mean, 1e-9));
+    cached_per_world_voxel.push_back(cached.world);
+  }
+  const VoxelGaussian cached_fused = fuse(cached_per_world_voxel);
+
+  REQUIRE(cached_fused.count == expected_fused.count);
+  REQUIRE(cached_fused.mean.isApprox(expected_fused.mean, 1e-9));
+  REQUIRE(cached_fused.covariance_sum.isApprox(expected_fused.covariance_sum, 1e-9));
 }

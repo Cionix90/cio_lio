@@ -22,8 +22,11 @@
  * SOFTWARE.
  */
 
+#include "cio_lio_core/profiler.hpp"
 #include "cio_lio_core/windowed_optimizer.hpp"
 #include "cio_lio_map/voxel_down_sample.hpp"
+#include <algorithm>
+#include <optional>
 #include <sophus/so3.hpp>
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
@@ -33,17 +36,6 @@
 namespace cio_lio::core {
 
 namespace {
-
-/** One scan's fixed residual term for the duration of one outer iteration's inner GN loop:
- *  mean_local is this scan's own voxel mean in its local frame (re-transformed to world at the
- *  scan's *current* pose every inner step); target_mean/target_information are the leave-one-out
- *  fused Gaussian's world-frame mean and (normalized, inverted) covariance, held fixed across all
- *  inner iterations (Decision 3). */
-struct ResidualTerm {
-  Eigen::Vector3d mean_local;
-  Eigen::Vector3d target_mean;
-  Eigen::Matrix3d target_information;
-};
 
 /** Same Jacobian/residual shape as CovarianceInformedCell::get_contribution() -- a rigid-transform
  *  point residual against a fixed Gaussian target, just at voxel-centroid granularity instead of
@@ -115,26 +107,46 @@ void solve_scan_inner_loop(WindowScan& scan, const std::vector<ResidualTerm>& re
 
 } // namespace
 
+std::optional<ResidualTerm> compute_residual_term_for_voxel(const WorldVoxelCache& cached,
+                                                             const cio_lio::map::VoxelGaussian& window_total,
+                                                             const std::optional<cio_lio::map::VoxelGaussian>& map_aggregate,
+                                                             int min_points_per_voxel) {
+  const cio_lio::map::VoxelGaussian fused_all =
+      map_aggregate.has_value() ? cio_lio::map::merge_gaussians(window_total, *map_aggregate) : window_total;
+  if (fused_all.count < min_points_per_voxel) {
+    return std::nullopt;
+  }
+  const cio_lio::map::VoxelGaussian target = leave_one_out(fused_all, cached.world);
+  if (target.count < min_points_per_voxel) {
+    return std::nullopt;
+  }
+  return ResidualTerm{cached.mean_local, target.mean, information_from_gaussian(target)};
+}
+
 void solve_window(MultiScanWindow& window, const WindowedOptimizerConfig& config) {
   auto& scans = window.scans();
   const size_t n = scans.size();
   if (n == 0) {
     return;
   }
-  const double inv_voxel_size = 1.0 / window.voxel_size();
 
-  // Subtask 6: per-voxel scratch table, reserved once and cleared (not reallocated) every outer
-  // iteration -- keyed by WORLD-frame voxel coordinate (each scan's local_stats keys are in that
-  // scan's own local frame and generally differ scan-to-scan for the same physical voxel). Each
-  // entry carries the contributing scan's index, its local-frame voxel mean (needed to rebuild the
-  // residual term below), and its world-frame Gaussian (needed for fuse()/leave_one_out()).
-  struct VoxelContribution {
-    size_t scan_index;
-    Eigen::Vector3d mean_local;
-    cio_lio::map::VoxelGaussian world;
-  };
-  std::unordered_map<Eigen::Vector3i, std::vector<VoxelContribution>, cio_lio::map::VoxelHash> voxel_table;
   std::vector<std::vector<ResidualTerm>> per_scan_residual_terms(n);
+
+  // Task 47 perf refactor: the persistent map never changes DURING one solve_window() call -- cache
+  // each touched voxel's get_voxel_aggregate() lookup at most ONCE per call (not once per outer
+  // iteration, as before), lazily extended if a later outer iteration's rebin touches a
+  // not-yet-cached voxel.
+  std::unordered_map<Eigen::Vector3i, std::optional<cio_lio::map::VoxelGaussian>, cio_lio::map::VoxelHash>
+      map_aggregate_cache;
+  const auto lookup_map_aggregate =
+      [&](const Eigen::Vector3i& coord) -> const std::optional<cio_lio::map::VoxelGaussian>& {
+    auto [it, inserted] = map_aggregate_cache.try_emplace(coord);
+    if (inserted) {
+      const Eigen::Vector3d representative = cio_lio::map::voxel_center(coord, window.voxel_size());
+      it->second = window.persistent_map().get_voxel_aggregate(representative);
+    }
+    return it->second;
+  };
 
   // Broader backstop against cross-outer-iteration compounding divergence -- see
   // WindowedOptimizerConfig::max_total_pose_delta's doc comment.
@@ -143,55 +155,52 @@ void solve_window(MultiScanWindow& window, const WindowedOptimizerConfig& config
     starting_poses[i] = scans[i].pose;
   }
 
+  // Task 48 perf investigation: MultiScanWindow::rebin_stale_scans() is the ONLY thing that can
+  // change world_cache/window_aggregate() during solve_window() (scan.pose updates from
+  // inner_solve_parallel don't touch either) -- so whenever an outer iteration's rebin call
+  // rebinned nothing, the fuse/leave-one-out step below would recompute byte-for-byte the same
+  // per_scan_residual_terms as last iteration. Measured on real data: this is the common case
+  // (~79% of outer iterations) and this step alone was ~58% of solve_window()'s total cost.
+  // fuse_needed starts true so outer==0 always computes at least once.
+  bool fuse_needed = true;
+
   for (size_t outer = 0; outer < config.max_outer_iterations; ++outer) {
-    voxel_table.clear();
+    std::vector<Sophus::SE3d> poses_before_outer(n);
     for (size_t i = 0; i < n; ++i) {
-      for (const auto& [local_coord, local_stats] : scans[i].local_stats) {
-        (void)local_coord;
-        const cio_lio::map::VoxelGaussian world = transform_to_world(local_stats, scans[i].pose);
-        const Eigen::Vector3i world_coord = cio_lio::map::point_to_voxel(world.mean, inv_voxel_size);
-        voxel_table[world_coord].push_back(VoxelContribution{i, local_stats.mean_local, world});
-      }
+      poses_before_outer[i] = scans[i].pose;
     }
 
-    for (auto& terms : per_scan_residual_terms) {
-      terms.clear();
-    }
-    std::vector<cio_lio::map::VoxelGaussian> gaussians_scratch;
-    for (auto& [world_coord, contributions] : voxel_table) {
-      (void)world_coord;
-      // Subtask 4: the fusion set is the window's own contributions to this voxel *and* the
-      // persistent map's existing aggregate there, if any -- the map anchors the window to
-      // previously-converged, evicted scans' evidence, not just to itself.
-      const auto map_aggregate = window.persistent_map().get_voxel_aggregate(contributions.front().world.mean);
-      if (contributions.size() < 2 && !map_aggregate.has_value()) {
-        continue; // a single window contribution with no map evidence has nothing to register against
+    if (fuse_needed) {
+      for (auto& terms : per_scan_residual_terms) {
+        terms.clear();
       }
-      gaussians_scratch.clear();
-      gaussians_scratch.reserve(contributions.size() + 1);
-      for (const auto& contribution : contributions) {
-        gaussians_scratch.push_back(contribution.world);
-      }
-      if (map_aggregate.has_value()) {
-        gaussians_scratch.push_back(*map_aggregate);
-      }
-      const cio_lio::map::VoxelGaussian fused_all = fuse(gaussians_scratch);
-
-      for (const auto& contribution : contributions) {
-        const cio_lio::map::VoxelGaussian target = leave_one_out(fused_all, contribution.world);
-        if (target.count <= 0) {
-          continue; // this scan was the only contributor after all -- no correction possible
+      // Task 47 perf refactor: no more per-outer-iteration voxel_table rebuild -- each scan's
+      // world_cache is only refreshed at bin/rebin time (see refresh_world_cache()'s doc comment),
+      // and window.window_aggregate() is maintained incrementally by MultiScanWindow itself. This
+      // loop just reads both, O(total world_cache entries across scans), not O(all local_stats
+      // re-transformed from scratch).
+      SCOPED_PROFILER("WindowedOptimizer::fuse_leave_one_out_math");
+      for (size_t i = 0; i < n; ++i) {
+        for (const auto& [world_coord, cached] : scans[i].world_cache) {
+          // Invariant (MultiScanWindow::add_to_aggregate()): world_coord is always present in
+          // window_aggregate() for as long as any scan's world_cache still references it.
+          const cio_lio::map::VoxelGaussian& window_total = window.window_aggregate().at(world_coord);
+          const auto& map_aggregate = lookup_map_aggregate(world_coord);
+          if (auto term = compute_residual_term_for_voxel(cached, window_total, map_aggregate, config.min_points_per_voxel)) {
+            per_scan_residual_terms[i].push_back(std::move(*term));
+          }
         }
-        per_scan_residual_terms[contribution.scan_index].push_back(
-            ResidualTerm{contribution.mean_local, target.mean, information_from_gaussian(target)});
       }
     }
 
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, n), [&](const tbb::blocked_range<size_t>& r) {
-      for (size_t i = r.begin(); i < r.end(); ++i) {
-        solve_scan_inner_loop(scans[i], per_scan_residual_terms[i], config);
-      }
-    });
+    {
+      SCOPED_PROFILER("WindowedOptimizer::inner_solve_parallel");
+      tbb::parallel_for(tbb::blocked_range<size_t>(0, n), [&](const tbb::blocked_range<size_t>& r) {
+        for (size_t i = r.begin(); i < r.end(); ++i) {
+          solve_scan_inner_loop(scans[i], per_scan_residual_terms[i], config);
+        }
+      });
+    }
 
     for (size_t i = 0; i < n; ++i) {
       const double total_delta = (starting_poses[i].inverse() * scans[i].pose).translation().norm();
@@ -200,7 +209,25 @@ void solve_window(MultiScanWindow& window, const WindowedOptimizerConfig& config
       }
     }
 
-    window.rebin_stale_scans();
+    {
+      SCOPED_PROFILER("WindowedOptimizer::rebin");
+      fuse_needed = window.rebin_stale_scans();
+    }
+
+    // Outer-loop early exit: if this iteration moved every scan by less than
+    // convergence_criterion (same SE3 tangent-space step-norm convention solve_scan_inner_loop()
+    // itself checks), further outer iterations would just re-fuse leave-one-out targets against
+    // essentially unchanged poses -- pure wasted compute. Previously the outer loop always ran
+    // the full max_outer_iterations unconditionally; on real bag data this was found (via
+    // profiling during the Task 47 real-time divergence investigation) to burn most of a
+    // solve_window() call's cost on already-converged outer iterations.
+    double max_outer_step = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+      max_outer_step = std::max(max_outer_step, (poses_before_outer[i].inverse() * scans[i].pose).log().norm());
+    }
+    if (max_outer_step < config.convergence_criterion) {
+      break;
+    }
   }
 }
 

@@ -60,6 +60,19 @@ public:
     size_t max_outer_iterations = 10;
     size_t max_inner_iterations_per_scan = 5;
     double convergence_criterion = 1e-5;
+    /** See WindowedOptimizerConfig::min_points_per_voxel's doc comment. */
+    int min_points_per_voxel = 2;
+    /** See WindowedOptimizerConfig::levenberg_marquardt_damping's doc comment -- Task 48: this and
+     *  the two knobs below were never previously exposed outside their WindowedOptimizerConfig
+     *  hardcoded default, all tuned reactively during the original real-time divergence debugging.
+     *  Exposed now to re-tune them once the real root cause (per-scan cost, not solver damping) is
+     *  under control -- a lower value may recover local tracking precision (RPE) without
+     *  reintroducing the instability it was raised to fix. */
+    double levenberg_marquardt_damping = 200.0;
+    /** See WindowedOptimizerConfig::max_step_norm's doc comment. */
+    double max_step_norm = 1.0;
+    /** See WindowedOptimizerConfig::max_total_pose_delta's doc comment. */
+    double max_total_pose_delta = 2.0;
 
     /** Same safety-valve philosophy as LIO::Config::max_pose_delta: after solve_window(), if the
      *  newly-pushed scan's converged pose has moved further than this from its IMU-predicted

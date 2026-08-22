@@ -27,6 +27,10 @@ window_size: 5
 max_outer_iterations: 10
 max_inner_iterations_per_scan: 5
 convergence_criterion: 0.00001
+min_points_per_voxel: 2
+levenberg_marquardt_damping: 200.0
+max_step_norm: 1.0
+max_total_pose_delta: 2.0
 # Lidar per-point timestamp processing - set when the heuristic fails.
 # lidar_timestamps.multiplier_to_seconds: 0.0   # 0.0 = autodetect; e.g. 1e-6 for microseconds
 # lidar_timestamps.force_absolute: false
