@@ -23,6 +23,7 @@
  */
 
 #pragma once
+#include "cio_lio_core/alternating_optimizer.hpp"
 #include "cio_lio_core/imu_preintegration.hpp"
 #include "cio_lio_core/multi_scan_window.hpp"
 #include "cio_lio_core/windowed_optimizer.hpp"
@@ -116,6 +117,23 @@ public:
      *  applied here (unlike LIO) because a bad windowed-solver result can permanently corrupt the
      *  shared persistent map on the next eviction, not just this one scan's own pose. */
     double max_pose_delta = 1.0;
+
+    /** Task 53 (two-stage alternating window/map optimizer): when true, register_scan() calls
+     *  optimize_window_alternating() instead of the existing single-stage solve_window() --
+     *  independently selectable so the two optimizers can be A/B compared on the same real-bag
+     *  data (the user's explicit request when this task was scoped), not a replacement. Default
+     *  false reproduces pre-this-change behavior exactly. */
+    bool use_alternating_optimizer = false;
+    /** See AlternatingOptimizerConfig::min_contributors's doc comment (compute_stage_a()'s
+     *  leave-one-out replacement guard). Only used when use_alternating_optimizer is true. */
+    int alternating_min_contributors = 2;
+    /** See AlternatingOptimizerConfig::min_map_points's doc comment (compute_stage_b()'s
+     *  persistent-map evidence floor). Only used when use_alternating_optimizer is true. */
+    int alternating_min_map_points = 5;
+    /** See AlternatingOptimizerConfig's doc comment -- oscillation-mitigation LM damping
+     *  multiplier step/cap. Only used when use_alternating_optimizer is true. */
+    double alternating_damping_multiplier_step = 2.0;
+    double alternating_max_damping_multiplier = 32.0;
   };
 
   Config config;
@@ -168,6 +186,12 @@ private:
   /** Zero-initialized, unestimated -- this iteration has no IMU-bias initialization phase (LIO's
    *  config.initialization_phase equivalent), consistent with the reduced scope noted above. */
   cio_lio::map::ImuBias imu_bias;
+
+  /** Task 53: persists across register_scan() calls, exactly like the rest of this class's running
+   *  state -- see AlternatingOptimizerState's doc comment for why window_transform is a
+   *  reporting/diagnostic accumulator only. Only touched when config.use_alternating_optimizer is
+   *  true. */
+  AlternatingOptimizerState alternating_state_;
 };
 
 } // namespace cio_lio::core

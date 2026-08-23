@@ -38,6 +38,11 @@ dilute_point_residual_by_count: true
 filter_dynamic_voxels: false
 search_map_neighbors_if_empty: false
 cost_verified_line_search: false
+use_alternating_optimizer: false
+alternating_min_contributors: 2
+alternating_min_map_points: 5
+alternating_damping_multiplier_step: 2.0
+alternating_max_damping_multiplier: 32.0
 publish_window_points: false
 window_points_topic: cio_lio_windowed/window_points
 # Lidar per-point timestamp processing - set when the heuristic fails.

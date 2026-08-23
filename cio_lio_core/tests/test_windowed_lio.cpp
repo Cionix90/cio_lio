@@ -146,6 +146,40 @@ TEST_CASE("WindowedLIO: a static scene (gravity-only IMU, identical repeated sca
   REQUIRE(lio.lidar_state.pose.so3().log().norm() < 0.5);
 }
 
+// Task 53: same end-to-end scenario as the static-scene test above, but with
+// use_alternating_optimizer=true -- confirms the alternating (Stage A/Stage B) path runs cleanly
+// through register_scan() (bootstrap, window fill, eviction, pose update) without crashing/NaN and
+// stays plausible on a trivial static scene. A tighter accuracy comparison against the default
+// (single-stage) path is done separately, on real bag data (see TASK.md's Task 53 entry).
+TEST_CASE("WindowedLIO: use_alternating_optimizer=true runs end-to-end on a static scene",
+          "[windowed_lio][task53]") {
+  WindowedLIO::Config config;
+  config.window_size = 3;
+  config.max_outer_iterations = 8;
+  config.use_alternating_optimizer = true;
+  WindowedLIO lio(config);
+
+  const auto cloud = jitter_cloud(make_hollow_cube(/*spacing=*/0.5, /*half_extent=*/5.0), 0.15, /*seed=*/5320);
+  constexpr double kScanDt = 0.1;
+
+  double t = 0.1;
+  lio.register_scan(cloud, instant_timestamps(cloud.size(), t));
+
+  for (int i = 0; i < 5; ++i) {
+    feed_static_imu(lio, t, t + kScanDt, /*n=*/10);
+    t += kScanDt;
+    const Vector3dVector result = lio.register_scan(cloud, instant_timestamps(cloud.size(), t));
+    REQUIRE_FALSE(result.empty());
+    REQUIRE(lio.lidar_state.pose.translation().allFinite());
+    REQUIRE(lio.lidar_state.pose.so3().log().allFinite());
+  }
+
+  REQUIRE(lio.window.size() == config.window_size);
+  REQUIRE_FALSE(lio.map.empty());
+  REQUIRE(lio.lidar_state.pose.translation().norm() < 0.5);
+  REQUIRE(lio.lidar_state.pose.so3().log().norm() < 0.5);
+}
+
 // Task 47 perf refactor bugfix: register_scan() used to pair deskew_scan() with the ORIGINAL,
 // un-clipped/un-downsampled timestamps vector, positionally mismatched against the (generally
 // shorter, differently-ordered -- downsample_scan()'s internal hash-map materialization order is

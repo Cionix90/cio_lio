@@ -154,6 +154,16 @@ public:
         declare_parameter<bool>("search_map_neighbors_if_empty", config.search_map_neighbors_if_empty);
     config.cost_verified_line_search =
         declare_parameter<bool>("cost_verified_line_search", config.cost_verified_line_search);
+    config.use_alternating_optimizer =
+        declare_parameter<bool>("use_alternating_optimizer", config.use_alternating_optimizer);
+    config.alternating_min_contributors =
+        declare_parameter<int>("alternating_min_contributors", config.alternating_min_contributors);
+    config.alternating_min_map_points =
+        declare_parameter<int>("alternating_min_map_points", config.alternating_min_map_points);
+    config.alternating_damping_multiplier_step = declare_parameter<double>(
+        "alternating_damping_multiplier_step", config.alternating_damping_multiplier_step);
+    config.alternating_max_damping_multiplier = declare_parameter<double>(
+        "alternating_max_damping_multiplier", config.alternating_max_damping_multiplier);
     lio_ = std::make_unique<core::WindowedLIO>(config);
 
     tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);

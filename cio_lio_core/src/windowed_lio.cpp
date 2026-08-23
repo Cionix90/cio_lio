@@ -245,21 +245,38 @@ cio_lio::map::Vector3dVector WindowedLIO::register_scan(const cio_lio::map::Vect
   const Sophus::SE3d imu_relative_to_predecessor = lidar_state.pose.inverse() * predicted_pose;
   window.push_scan(deskewed, predicted_pose, imu_relative_to_predecessor);
 
-  WindowedOptimizerConfig optimizer_config;
-  optimizer_config.max_outer_iterations = config.max_outer_iterations;
-  optimizer_config.max_inner_iterations_per_scan = config.max_inner_iterations_per_scan;
-  optimizer_config.convergence_criterion = config.convergence_criterion;
-  optimizer_config.min_points_per_voxel = config.min_points_per_voxel;
-  optimizer_config.levenberg_marquardt_damping = config.levenberg_marquardt_damping;
-  optimizer_config.max_step_norm = config.max_step_norm;
-  optimizer_config.max_total_pose_delta = config.max_total_pose_delta;
-  optimizer_config.imu_translation_weight = config.imu_translation_weight;
-  optimizer_config.imu_rotation_weight = config.imu_rotation_weight;
-  optimizer_config.dilute_point_residual_by_count = config.dilute_point_residual_by_count;
-  optimizer_config.filter_dynamic_voxels = config.filter_dynamic_voxels;
-  optimizer_config.search_map_neighbors_if_empty = config.search_map_neighbors_if_empty;
-  optimizer_config.cost_verified_line_search = config.cost_verified_line_search;
-  solve_window(window, optimizer_config);
+  // Task 53: the two optimizers are independently selectable (not one replacing the other) so
+  // they can be A/B compared on the same real-bag data -- see Config::use_alternating_optimizer's
+  // doc comment.
+  if (config.use_alternating_optimizer) {
+    AlternatingOptimizerConfig alternating_config;
+    alternating_config.max_outer_iterations = config.max_outer_iterations;
+    alternating_config.min_contributors = config.alternating_min_contributors;
+    alternating_config.min_map_points = config.alternating_min_map_points;
+    alternating_config.imu_translation_weight = config.imu_translation_weight;
+    alternating_config.imu_rotation_weight = config.imu_rotation_weight;
+    alternating_config.convergence_criterion = config.convergence_criterion;
+    alternating_config.levenberg_marquardt_damping = config.levenberg_marquardt_damping;
+    alternating_config.damping_multiplier_step = config.alternating_damping_multiplier_step;
+    alternating_config.max_damping_multiplier = config.alternating_max_damping_multiplier;
+    optimize_window_alternating(window, alternating_config, alternating_state_);
+  } else {
+    WindowedOptimizerConfig optimizer_config;
+    optimizer_config.max_outer_iterations = config.max_outer_iterations;
+    optimizer_config.max_inner_iterations_per_scan = config.max_inner_iterations_per_scan;
+    optimizer_config.convergence_criterion = config.convergence_criterion;
+    optimizer_config.min_points_per_voxel = config.min_points_per_voxel;
+    optimizer_config.levenberg_marquardt_damping = config.levenberg_marquardt_damping;
+    optimizer_config.max_step_norm = config.max_step_norm;
+    optimizer_config.max_total_pose_delta = config.max_total_pose_delta;
+    optimizer_config.imu_translation_weight = config.imu_translation_weight;
+    optimizer_config.imu_rotation_weight = config.imu_rotation_weight;
+    optimizer_config.dilute_point_residual_by_count = config.dilute_point_residual_by_count;
+    optimizer_config.filter_dynamic_voxels = config.filter_dynamic_voxels;
+    optimizer_config.search_map_neighbors_if_empty = config.search_map_neighbors_if_empty;
+    optimizer_config.cost_verified_line_search = config.cost_verified_line_search;
+    solve_window(window, optimizer_config);
+  }
 
   // Safety valve (see Config::max_pose_delta's doc comment): reject an implausible jump from the
   // IMU prediction rather than let it reach lidar_state (and, on the next eviction, the shared
