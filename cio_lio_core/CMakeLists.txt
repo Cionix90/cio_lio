@@ -89,6 +89,7 @@ compat_target_sources(
     src/windowed_lio.cpp
     src/stage_a_alignment.cpp
     src/stage_b_alignment.cpp
+    src/alternating_optimizer.cpp
   PUBLIC
   FILE_SET
   HEADERS
@@ -105,6 +106,7 @@ compat_target_sources(
     include/cio_lio_core/windowed_lio.hpp
     include/cio_lio_core/stage_a_alignment.hpp
     include/cio_lio_core/stage_b_alignment.hpp
+    include/cio_lio_core/alternating_optimizer.hpp
   BASE_DIRS include)
 
 target_link_libraries(
