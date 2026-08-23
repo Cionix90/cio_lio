@@ -23,6 +23,7 @@
  */
 
 #include "cio_lio_core/alternating_optimizer.hpp"
+#include "cio_lio_core/profiler.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -73,7 +74,10 @@ void optimize_window_alternating(MultiScanWindow& window, const AlternatingOptim
   }
 
   for (size_t outer = 0; outer < config.max_outer_iterations; ++outer) {
-    window.rebin_stale_scans();
+    {
+      SCOPED_PROFILER("AlternatingOptimizer::rebin");
+      window.rebin_stale_scans();
+    }
 
     // Oscillation mitigation: consecutive non-decreasing outer iterations multiply the LM damping
     // actually applied this iteration -- see AlternatingOptimizerConfig's doc comment.
@@ -81,12 +85,20 @@ void optimize_window_alternating(MultiScanWindow& window, const AlternatingOptim
                            std::min(std::pow(config.damping_multiplier_step, state.consecutive_non_decrease),
                                     config.max_damping_multiplier);
 
-    const StageAResult stage_a =
-        compute_stage_a(window, config.min_contributors, config.imu_translation_weight, config.imu_rotation_weight);
+    StageAResult stage_a;
+    {
+      SCOPED_PROFILER("AlternatingOptimizer::stage_a_build");
+      stage_a =
+          compute_stage_a(window, config.min_contributors, config.imu_translation_weight, config.imu_rotation_weight);
+    }
     // Correction 1 (see optimize_window_alternating()'s doc comment): always identity, never
     // state.window_transform -- every scan's pose already reflects every prior Stage B step
     // directly, so re-applying the cumulative transform here would double-count it.
-    const StageBResult stage_b = compute_stage_b(window, Sophus::SE3d(), config.min_map_points);
+    StageBResult stage_b;
+    {
+      SCOPED_PROFILER("AlternatingOptimizer::stage_b_build");
+      stage_b = compute_stage_b(window, Sophus::SE3d(), config.min_map_points);
+    }
 
     const double combined_cost = stage_a.cost + stage_b.cost;
     if (combined_cost >= state.prev_combined_cost) {
