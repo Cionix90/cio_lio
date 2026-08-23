@@ -24,7 +24,10 @@
 // must (2) trigger far more often on recently-window-joined scans than on older ones, given the
 // same per-step pose updates, and (2b) correctly weight the rotational contribution by a scan's own
 // mean point range (r_avg) -- a scan with distant points must accumulate cumulative_delta faster
-// than one with close points, for an identical sequence of rotation-carrying steps.
+// than one with close points, for an identical sequence of rotation-carrying steps. Task 50: these
+// two tests are unchanged in spirit (r_avg/cumulative_delta/rebin_threshold math is identical --
+// only bin_scan()'s signature/behavior changed, see bin_scan_points()); Test 2c (world_cache
+// staleness) is rewritten for the new per-point points[]/binned_pose representation.
 
 #include "cio_lio_core/window_scan.hpp"
 #include <catch2/catch_test_macros.hpp>
@@ -32,9 +35,8 @@
 #include <random>
 
 using cio_lio::core::accumulate_pose_delta;
-using cio_lio::core::bin_scan;
+using cio_lio::core::bin_scan_points;
 using cio_lio::core::needs_rebin;
-using cio_lio::core::refresh_world_cache;
 using cio_lio::core::set_rebin_threshold;
 using cio_lio::core::WindowScan;
 
@@ -67,7 +69,7 @@ TEST_CASE("window_scan: rebin frequency is concentrated on recently-joined (tigh
   constexpr size_t kWindowSize = 5;
   std::vector<WindowScan> scans(kWindowSize);
   for (size_t age = 0; age < kWindowSize; ++age) {
-    bin_scan(scans[age], raw_points, voxel_size);
+    bin_scan_points(scans[age], raw_points);
     set_rebin_threshold(scans[age], voxel_size, age);
   }
 
@@ -83,7 +85,11 @@ TEST_CASE("window_scan: rebin frequency is concentrated on recently-joined (tigh
       accumulate_pose_delta(scans[age], dx);
       if (needs_rebin(scans[age])) {
         ++rebin_events[age];
-        bin_scan(scans[age], raw_points, voxel_size); // re-bin resets cumulative_delta
+        // A rebin resets cumulative_delta -- points[].local is immutable and never needs
+        // re-reading (Task 47/48 finding, generalizes to Task 50's per-point representation: only
+        // world_coord/binned_pose need refreshing, which this isolated per-scan test has no
+        // MultiScanWindow context to exercise -- see test_multi_scan_window.cpp for that).
+        scans[age].cumulative_delta = 0.0;
       }
     }
   }
@@ -99,14 +105,13 @@ TEST_CASE("window_scan: rebin frequency is concentrated on recently-joined (tigh
 TEST_CASE("window_scan: cumulative_delta grows faster for a long-range scan than a short-range one, "
           "given identical pose updates",
           "[window_scan][task47]") {
-  const double voxel_size = 1.0;
   const auto short_range_points = random_cloud_at_range(200, 1.0, 3.0, /*seed=*/473);
   const auto long_range_points = random_cloud_at_range(200, 20.0, 40.0, /*seed=*/474);
 
   WindowScan short_range_scan;
   WindowScan long_range_scan;
-  bin_scan(short_range_scan, short_range_points, voxel_size);
-  bin_scan(long_range_scan, long_range_points, voxel_size);
+  bin_scan_points(short_range_scan, short_range_points);
+  bin_scan_points(long_range_scan, long_range_points);
   REQUIRE(long_range_scan.r_avg > short_range_scan.r_avg);
 
   // Identical sequence of steps with a real rotational component (a pure-translation step would
@@ -122,30 +127,30 @@ TEST_CASE("window_scan: cumulative_delta grows faster for a long-range scan than
   REQUIRE(long_range_scan.cumulative_delta > short_range_scan.cumulative_delta);
 }
 
-// Task 47 perf refactor, Test 2c: world_cache is only refreshed at bin/rebin time (see
-// refresh_world_cache()'s doc comment) -- this test validates that its staleness (vs. what a fresh
-// transform_to_world() at the scan's CURRENT, drifted pose would give) stays bounded by the exact
-// same rebin_threshold guarantee needs_rebin() already enforces for local_stats itself, for as long
-// as the scan hasn't yet tripped needs_rebin(). Extends Test 2's/2b's harness rather than inventing
-// a new validation methodology.
-TEST_CASE("window_scan: world_cache staleness never exceeds a small multiple of rebin_threshold, for "
-          "as long as needs_rebin() hasn't tripped",
-          "[window_scan][task47]") {
+// Task 47 perf refactor, Test 2c (Task 50: rewritten for points[]/binned_pose): a point's world
+// contribution is only refreshed at bin/rebin time -- this test validates that its staleness (vs.
+// what re-transforming it at the scan's CURRENT, drifted pose would give) stays bounded by the exact
+// same rebin_threshold guarantee needs_rebin() already enforces, for as long as the scan hasn't yet
+// tripped needs_rebin(). Extends Test 2's/2b's harness rather than inventing a new validation
+// methodology.
+TEST_CASE("window_scan: a point's world contribution staleness never exceeds a small multiple of "
+          "rebin_threshold, for as long as needs_rebin() hasn't tripped",
+          "[window_scan][task47][task50]") {
   const double voxel_size = 1.0;
   const auto raw_points = random_cloud_at_range(200, 5.0, 15.0, /*seed=*/475);
 
   WindowScan scan;
-  bin_scan(scan, raw_points, voxel_size);
+  bin_scan_points(scan, raw_points);
   set_rebin_threshold(scan, voxel_size, /*age_in_window=*/0); // tight threshold
-  refresh_world_cache(scan, voxel_size);
+  scan.binned_pose = scan.pose; // simulates MultiScanWindow::add_scan_points_to_aggregate()'s bookkeeping
 
   Eigen::Vector6d dx;
   dx << 0.005, 0.0, 0.0, 0.01, 0.0, 0.0;
 
   // Safety factor above 1.0: rebin_threshold bounds cumulative_delta, which weights rotation by
-  // r_avg (the scan's *mean* point range) -- an individual voxel's mean_local can sit further from
-  // the local origin than the average, so its own position error from a frozen-rotation
-  // approximation can exceed rebin_threshold by a bounded amount, not stay strictly under it.
+  // r_avg (the scan's *mean* point range) -- an individual point can sit further from the local
+  // origin than the average, so its own position error from a frozen-rotation approximation can
+  // exceed rebin_threshold by a bounded amount, not stay strictly under it.
   constexpr double kSafetyFactor = 2.0;
 
   int steps = 0;
@@ -154,10 +159,10 @@ TEST_CASE("window_scan: world_cache staleness never exceeds a small multiple of 
     accumulate_pose_delta(scan, dx);
     ++steps;
 
-    for (const auto& [world_coord, cached] : scan.world_cache) {
-      (void)world_coord;
-      const Eigen::Vector3d fresh_world_mean = scan.pose.rotationMatrix() * cached.mean_local + scan.pose.translation();
-      const double staleness = (fresh_world_mean - cached.world.mean).norm();
+    for (const auto& pt : scan.points) {
+      const Eigen::Vector3d fresh_world_point = scan.pose * pt.local;
+      const Eigen::Vector3d stale_world_point = scan.binned_pose * pt.local;
+      const double staleness = (fresh_world_point - stale_world_point).norm();
       REQUIRE(staleness < scan.rebin_threshold * kSafetyFactor);
     }
   }

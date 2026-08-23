@@ -3,6 +3,7 @@
 #include "cio_lio_map/voxel_gaussian.hpp"
 #include <Eigen/Core>
 #include <Eigen/Dense>
+#include <sophus/se3.hpp>
 #include <vector>
 
 namespace cio_lio::map {
@@ -40,7 +41,16 @@ namespace cio_lio::map {
             void get_points(PointList& points) const;
             void get_information(visualizeInformation& info) const;
             void update_information();
-            void get_contribution(const Eigen::Vector3d& point, LinearSystem& ls) const;
+            /** Follow-up investigation (2026-08-23, user-requested): `point_local` is the query point
+             *  in the CALLER's local (sensor/body) frame, BEFORE `pose` is applied -- not a
+             *  pre-transformed world-frame point, as this took before. Builds a RIGHT (body-frame)
+             *  perturbation Jacobian `J = [R, -R*hat(point_local)]` (R = pose.rotationMatrix()) against
+             *  this cell's own mean_/information_matrix_, matching the same fix already validated in
+             *  WindowedOptimizer's accumulate_residual_term() -- a LEFT (world-frame) Jacobian's
+             *  conditioning degrades quadratically with distance from the odom-frame origin, since it
+             *  depends on the unbounded world-frame point rather than the sensor-range-bounded local
+             *  one. See get_contribution()'s .cpp implementation for the full derivation. */
+            void get_contribution(const Eigen::Vector3d& point_local, const Sophus::SE3d& pose, LinearSystem& ls) const;
             double get_distance(const Eigen::Vector3d& point) const;
             static constexpr std::size_t maxPointsPerVoxel = cio_lio::map::kMaxPointsPerVoxel;
         private:

@@ -99,8 +99,12 @@ LinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
           // Compute data association and linear system
           LinearSystem ls;
           double closest_distance = 0.0;
-          const Eigen::Vector3d transformed_point = current_pose * point;
-          if(voxel_map.get_closest_neighbor(accessor, transformed_point,ls,closest_distance))
+          // Follow-up investigation (2026-08-23, user-requested): `point` is already the LOCAL-frame
+          // point -- pass it (and current_pose separately) instead of pre-transforming it to world
+          // frame here, so CovarianceInformedCell::get_contribution() can build a RIGHT (body-frame)
+          // perturbation Jacobian. get_closest_neighbor() still does the spatial lookup in world frame
+          // internally (computing pose * point_local itself). See that method's doc comment.
+          if(voxel_map.get_closest_neighbor(accessor, point, current_pose, ls, closest_distance))
           {
             if (closest_distance < max_correspondence_distance) {
               const auto& [H, b, chi] = ls;
@@ -137,8 +141,17 @@ Sophus::SE3d icp(const Vector3dVector& frame,
     const auto& [H, b, chi] =
         build_icp_linear_system(current_pose, frame, voxel_map, max_correspondence_distance);
 
-    const Eigen::Vector6d dx = H.ldlt().solve(-b);
-    current_pose = Sophus::SE3d::exp(dx) * current_pose;
+    // Follow-up investigation (2026-08-23, user-requested): fixed LM damping on H's diagonal, same
+    // rationale as WindowedOptimizerConfig::levenberg_marquardt_damping -- see
+    // LIO::Config::levenberg_marquardt_damping's doc comment.
+    const Eigen::Matrix6d H_damped = H + config.levenberg_marquardt_damping * Eigen::Matrix6d::Identity();
+    const Eigen::Vector6d dx = H_damped.ldlt().solve(-b);
+    // Follow-up investigation (2026-08-23, user-requested): RIGHT (body-frame) perturbation update,
+    // pairing build_icp_linear_system()'s new J = [R, -R*hat(point_local)] Jacobian (see
+    // CovarianceInformedCell::get_contribution()'s doc comment) -- was `Sophus::SE3d::exp(dx) *
+    // current_pose` (LEFT/world-frame), which is what the OLD `J = [I, -hat(point_world)]` Jacobian
+    // paired with.
+    current_pose = current_pose * Sophus::SE3d::exp(dx);
 
     if (dx.norm() < config.convergence_criterion || i == (config.max_iterations - 1)) {
       // TODO: proper debug logging

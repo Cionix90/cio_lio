@@ -88,8 +88,23 @@ namespace cio_lio::map
              *  registration's fuse() step include the persistent map's own existing knowledge of a
              *  voxel alongside the current window's scan contributions, per Subtask 4's "per ogni
              *  voxel toccato da almeno una scan della finestra e/o già presente nella mappa
-             *  persistente" fusion set. */
-            std::optional<cio_lio::map::VoxelGaussian> get_voxel_aggregate(const Eigen::Vector3d& world_location) const;
+             *  persistente" fusion set.
+             *
+             *  Follow-up investigation (2026-08-23, user-requested): `search_neighbors_if_empty`
+             *  (default false, matching pre-existing behavior exactly) -- when true, an empty exact
+             *  voxel falls back to the SAME 27-cell (26 neighbors + itself) search
+             *  get_closest_neighbor() already uses for the scan-to-map path, returning the CLOSEST
+             *  non-empty neighbor's aggregate instead of std::nullopt. Root-caused directly: with a
+             *  larger windowed `window_size`, a pose error of even a fraction of a voxel makes the
+             *  exact-voxel query land on a coordinate the map has never actually visited, silently
+             *  starving the residual of its persistent-map anchor and letting the window drift on
+             *  self-referential evidence alone -- the neighbor fallback recovers nearby, still-valid
+             *  map evidence in that case. The exact-voxel check always runs FIRST and is skipped
+             *  entirely (cheapest, most common case) if it already finds something -- the 27-cell
+             *  fallback only runs when that first lookup comes back empty, to keep the added cost
+             *  confined to the case it's meant to fix. */
+            std::optional<cio_lio::map::VoxelGaussian> get_voxel_aggregate(const Eigen::Vector3d& world_location,
+                                                                            bool search_neighbors_if_empty = false) const;
             void remove_points_far_from_location(const Eigen::Vector3d& origin);
             void pointcloud(std::vector<Eigen::Vector3d>& points) const;
             void covariance_information(std::vector<visualizeInformation>& covs_info) const;
@@ -98,14 +113,25 @@ namespace cio_lio::map
              *  TBB range's worth of ICP correspondence-search points). Create one ConstAccessor per range
              *  (via create_const_accessor()) and pass it to every query in that range: never share one
              *  accessor across threads/ranges (its cache state is not thread-safe to share), but reusing
-             *  it across many sequential queries from the *same* range is exactly what its cache is for. */
-            bool get_closest_neighbor(ConstAccessor& accessor, const Eigen::Vector3d& query, LinearSystem& ls,
-                                       double& closest_distance) const;
+             *  it across many sequential queries from the *same* range is exactly what its cache is for.
+             *
+             *  Follow-up investigation (2026-08-23, user-requested): `point_local` is the query point in
+             *  the CALLER's local (sensor/body) frame, BEFORE `pose` is applied -- not a pre-transformed
+             *  world-frame point, as this took before. The spatial lookup (which voxel to search) still
+             *  uses the world-frame point (`pose * point_local`, computed internally); only the point
+             *  handed to CellType::get_contribution() for the Jacobian changed frame, so the cell can
+             *  build a RIGHT (body-frame) perturbation Jacobian instead of the old numerically
+             *  ill-conditioned LEFT (world-frame) one -- see CovarianceInformedCell::get_contribution()'s
+             *  doc comment for the full derivation and root-cause. */
+            bool get_closest_neighbor(ConstAccessor& accessor, const Eigen::Vector3d& point_local,
+                                       const Sophus::SE3d& pose, LinearSystem& ls, double& closest_distance) const;
 
             /** Single-query convenience overload: creates one throwaway accessor internally. Fine for
              *  occasional/isolated queries (tests, one-off lookups); prefer the accessor-taking overload
-             *  above for any loop over multiple queries. */
-            bool get_closest_neighbor(const Eigen::Vector3d& query, LinearSystem& ls, double& closest_distance) const;
+             *  above for any loop over multiple queries. See the accessor-taking overload's doc comment
+             *  for `point_local`/`pose`'s meaning. */
+            bool get_closest_neighbor(const Eigen::Vector3d& point_local, const Sophus::SE3d& pose, LinearSystem& ls,
+                                       double& closest_distance) const;
 
             /** Creates a new ConstAccessor for repeated queries -- see get_closest_neighbor()'s accessor
              *  overload. Cheap to create; the cost this avoids is repeated *cold* tree traversals, not the

@@ -34,7 +34,6 @@
 #include <chrono>
 #include <random>
 
-using cio_lio::core::bin_scan;
 using cio_lio::core::MultiScanWindow;
 using cio_lio::core::needs_rebin;
 using cio_lio::core::solve_window;
@@ -94,7 +93,9 @@ TEST_CASE("windowed_optimizer: the rebin threshold measurably reduces the number
       cio_lio::core::accumulate_pose_delta(scan, dx);
       if (needs_rebin(scan)) {
         ++thresholded_rebins;
-        bin_scan(scan, *scan.raw_points, voxel_size);
+        // A rebin resets cumulative_delta -- points[].local is immutable and never needs
+        // re-reading (Task 47/48 finding, generalizes to Task 50's per-point representation).
+        scan.cumulative_delta = 0.0;
       }
     }
   }

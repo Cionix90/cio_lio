@@ -26,11 +26,20 @@ use_first_wins_reduce: true
 window_size: 5
 max_outer_iterations: 10
 max_inner_iterations_per_scan: 5
-convergence_criterion: 0.00001
+convergence_criterion: 0.0001
 min_points_per_voxel: 2
 levenberg_marquardt_damping: 200.0
 max_step_norm: 1.0
 max_total_pose_delta: 2.0
+imu_translation_weight: 0.0
+imu_rotation_weight: 0.0
+estimate_initial_bias: true
+dilute_point_residual_by_count: true
+filter_dynamic_voxels: false
+search_map_neighbors_if_empty: false
+cost_verified_line_search: false
+publish_window_points: false
+window_points_topic: cio_lio_windowed/window_points
 # Lidar per-point timestamp processing - set when the heuristic fails.
 # lidar_timestamps.multiplier_to_seconds: 0.0   # 0.0 = autodetect; e.g. 1e-6 for microseconds
 # lidar_timestamps.force_absolute: false

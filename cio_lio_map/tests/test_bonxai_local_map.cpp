@@ -118,8 +118,12 @@ TEST_CASE("BonxaiLocalMap: get_closest_neighbor() accessor-reuse overload matche
     cio_lio::map::LinearSystem reused_ls;
     double fresh_distance = 0.0;
     double reused_distance = 0.0;
-    const bool fresh_found = map.get_closest_neighbor(query, fresh_ls, fresh_distance);
-    const bool reused_found = map.get_closest_neighbor(reused_accessor, query, reused_ls, reused_distance);
+    // Follow-up investigation (2026-08-23): get_closest_neighbor() now takes point_local + pose
+    // instead of a pre-transformed world point -- pass Sophus::SE3d() (identity) here so query is
+    // treated as both local and world (matching map.update(points, Sophus::SE3d()) above).
+    const bool fresh_found = map.get_closest_neighbor(query, Sophus::SE3d(), fresh_ls, fresh_distance);
+    const bool reused_found =
+        map.get_closest_neighbor(reused_accessor, query, Sophus::SE3d(), reused_ls, reused_distance);
     REQUIRE(fresh_found == reused_found);
     REQUIRE_THAT(fresh_distance, Catch::Matchers::WithinAbs(reused_distance, 1e-12));
     if (!fresh_found) {
@@ -282,6 +286,81 @@ TEST_CASE("BonxaiLocalMap: get_voxel_aggregate() returns nullopt for an absent v
   // update() feeds raw points through add_point()'s incremental Welford path, not
   // merge_voxel_aggregate() -- covariance_sum should still match a from-scratch Welford pass exactly.
   REQUIRE(aggregate->covariance_sum.isApprox(reference.covariance_sum, 1e-9));
+}
+
+// Follow-up investigation (2026-08-23, user-requested): get_voxel_aggregate()'s optional 27-cell
+// (26 neighbors + itself) fallback, mirroring get_closest_neighbor()'s existing non-single-cell mode
+// -- exercises all three cases: default (false) ignores a populated neighbor, true falls back to it
+// when the exact voxel is empty, and true still prefers an exact match when one exists.
+TEST_CASE("BonxaiLocalMap: get_voxel_aggregate() with search_neighbors_if_empty=false (default) "
+          "ignores a populated neighbor",
+          "[bonxai_local_map][task_followup]") {
+  const double voxel_size = 5.0;
+  const Eigen::Vector3d populated_offset(11.0, 11.0, 11.0); // voxel (2,2,2)
+  const Eigen::Vector3d empty_query(16.0, 11.0, 11.0);      // voxel (3,2,2) -- a neighbor, itself empty
+
+  auto points = random_cloud(50, 1.0, /*seed=*/51);
+  for (auto& p : points) {
+    p += populated_offset;
+  }
+
+  auto map = make_map(voxel_size);
+  map.update(points, Sophus::SE3d());
+
+  REQUIRE(map.get_voxel_aggregate(populated_offset).has_value());        // exact voxel has data
+  REQUIRE_FALSE(map.get_voxel_aggregate(empty_query).has_value());       // default: exact-only
+  REQUIRE_FALSE(map.get_voxel_aggregate(empty_query, false).has_value()); // explicit false: same
+}
+
+TEST_CASE("BonxaiLocalMap: get_voxel_aggregate(search_neighbors_if_empty=true) falls back to the "
+          "closest populated neighbor when the exact voxel is empty",
+          "[bonxai_local_map][task_followup]") {
+  const double voxel_size = 5.0;
+  const Eigen::Vector3d populated_offset(11.0, 11.0, 11.0);
+  const Eigen::Vector3d empty_query(16.0, 11.0, 11.0); // neighbor voxel, itself empty
+
+  auto points = random_cloud(50, 1.0, /*seed=*/51);
+  for (auto& p : points) {
+    p += populated_offset;
+  }
+
+  auto map = make_map(voxel_size);
+  map.update(points, Sophus::SE3d());
+
+  const auto fallback = map.get_voxel_aggregate(empty_query, /*search_neighbors_if_empty=*/true);
+  const auto exact = map.get_voxel_aggregate(populated_offset);
+  REQUIRE(fallback.has_value());
+  REQUIRE(exact.has_value());
+  REQUIRE(fallback->count == exact->count);
+  REQUIRE(fallback->mean.isApprox(exact->mean, 1e-9));
+}
+
+TEST_CASE("BonxaiLocalMap: get_voxel_aggregate(search_neighbors_if_empty=true) still prefers an "
+          "exact match over any neighbor",
+          "[bonxai_local_map][task_followup]") {
+  const double voxel_size = 5.0;
+  const Eigen::Vector3d exact_offset(11.0, 11.0, 11.0);
+  const Eigen::Vector3d neighbor_offset(16.0, 11.0, 11.0);
+
+  auto exact_points = random_cloud(50, 1.0, /*seed=*/52);
+  for (auto& p : exact_points) {
+    p += exact_offset;
+  }
+  auto neighbor_points = random_cloud(50, 1.0, /*seed=*/53);
+  for (auto& p : neighbor_points) {
+    p += neighbor_offset;
+  }
+
+  auto map = make_map(voxel_size);
+  map.update(exact_points, Sophus::SE3d());
+  map.update(neighbor_points, Sophus::SE3d());
+
+  const auto fallback = map.get_voxel_aggregate(exact_offset, /*search_neighbors_if_empty=*/true);
+  const auto exact = map.get_voxel_aggregate(exact_offset, false);
+  REQUIRE(fallback.has_value());
+  REQUIRE(exact.has_value());
+  REQUIRE(fallback->count == exact->count);
+  REQUIRE(fallback->mean.isApprox(exact->mean, 1e-9));
 }
 
 // Task 47 perf refactor: voxel_size() is the single source of truth callers (MultiScanWindow) now

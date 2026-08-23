@@ -197,16 +197,45 @@ namespace cio_lio::map
     }
 
     template <VoxelCellType CellType>
-    std::optional<VoxelGaussian> BonxaiLocalMap<CellType>::get_voxel_aggregate(const Eigen::Vector3d& world_location) const
+    std::optional<VoxelGaussian> BonxaiLocalMap<CellType>::get_voxel_aggregate(const Eigen::Vector3d& world_location,
+                                                                                bool search_neighbors_if_empty) const
     {
         ConstAccessor accessor = voxelgrid_->createConstAccessor();
         const Bonxai::CoordT coord = voxelgrid_->posToCoord(world_location);
         const CellType* cell = accessor.value(coord);
-        if (cell == nullptr)
+        if (cell != nullptr)
+        {
+            return cell->get_aggregate();
+        }
+        if (!search_neighbors_if_empty)
         {
             return std::nullopt;
         }
-        return cell->get_aggregate();
+        // Follow-up investigation: exact voxel came back empty -- fall back to the same 27-cell
+        // (26 neighbors + itself, itself is redundant here but harmless) search get_closest_neighbor()
+        // already uses, picking the CLOSEST non-empty neighbor's aggregate by distance to
+        // world_location (same tie-break convention as that function).
+        double closest_distance = std::numeric_limits<double>::max();
+        const CellType* closest_cell = nullptr;
+        for (const auto& shift : voxel_shifts())
+        {
+            const Bonxai::CoordT neighbor_coord = coord + shift;
+            const CellType* neighbor_cell = accessor.value(neighbor_coord);
+            if (neighbor_cell != nullptr)
+            {
+                const double distance = neighbor_cell->get_distance(world_location);
+                if (distance < closest_distance)
+                {
+                    closest_distance = distance;
+                    closest_cell = neighbor_cell;
+                }
+            }
+        }
+        if (closest_cell != nullptr)
+        {
+            return closest_cell->get_aggregate();
+        }
+        return std::nullopt;
     }
 
     template <VoxelCellType CellType>
@@ -294,9 +323,15 @@ namespace cio_lio::map
         });
     }
     template <VoxelCellType CellType>
-    bool BonxaiLocalMap<CellType>::get_closest_neighbor(ConstAccessor& accessor, const Eigen::Vector3d& query,
-                                                        LinearSystem& ls, double& closest_distance) const
+    bool BonxaiLocalMap<CellType>::get_closest_neighbor(ConstAccessor& accessor, const Eigen::Vector3d& point_local,
+                                                        const Sophus::SE3d& pose, LinearSystem& ls,
+                                                        double& closest_distance) const
     {
+        // Follow-up investigation (2026-08-23, user-requested): the spatial lookup (which voxel(s) to
+        // search, distance-to-mean comparisons) is unchanged and still operates in WORLD frame -- only
+        // the final get_contribution() call now takes point_local/pose instead of a pre-transformed
+        // world point, see this method's doc comment in bonxai_local_map.hpp.
+        const Eigen::Vector3d query = pose * point_local;
         bool found = false;
         closest_distance = std::numeric_limits<double>::max();
         Bonxai::CoordT coord = voxelgrid_->posToCoord(query);
@@ -333,7 +368,7 @@ namespace cio_lio::map
             const CellType* closest_cell = accessor.value(closest_coord);
             if(closest_cell != nullptr)
             {
-                closest_cell->get_contribution(query, ls);
+                closest_cell->get_contribution(point_local, pose, ls);
                 found = true;
             }
         }
@@ -341,11 +376,11 @@ namespace cio_lio::map
     }
 
     template <VoxelCellType CellType>
-    bool BonxaiLocalMap<CellType>::get_closest_neighbor(const Eigen::Vector3d& query, LinearSystem& ls,
-                                                        double& closest_distance) const
+    bool BonxaiLocalMap<CellType>::get_closest_neighbor(const Eigen::Vector3d& point_local, const Sophus::SE3d& pose,
+                                                        LinearSystem& ls, double& closest_distance) const
     {
         ConstAccessor accessor = create_const_accessor();
-        return get_closest_neighbor(accessor, query, ls, closest_distance);
+        return get_closest_neighbor(accessor, point_local, pose, ls, closest_distance);
     }
 
     template <VoxelCellType CellType>

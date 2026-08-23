@@ -36,6 +36,7 @@ compat_target_sources(
           test_windowed_optimizer_convergence.cpp
           test_windowed_optimizer_cost.cpp
           test_windowed_optimizer_min_points.cpp
+          test_windowed_optimizer_dynamic_filter.cpp
           test_windowed_lio.cpp
           test_windowed_lio_debug.cpp
   PUBLIC

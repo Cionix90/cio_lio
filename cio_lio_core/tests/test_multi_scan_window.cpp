@@ -25,6 +25,7 @@
 // tests (and the windowed optimizer, Phase 5) build on.
 
 #include "cio_lio_core/multi_scan_window.hpp"
+#include "cio_lio_map/voxel_down_sample.hpp"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <random>
@@ -92,7 +93,7 @@ TEST_CASE("MultiScanWindow: rebin_stale_scans() re-bins a scan once its cumulati
   scan.cumulative_delta = threshold_before * 10.0;
   window.rebin_stale_scans();
 
-  REQUIRE(window.scans().back().cumulative_delta == 0.0); // bin_scan() reset it
+  REQUIRE(window.scans().back().cumulative_delta == 0.0); // rebin_stale_scans() reset it
   REQUIRE(window.scans().back().rebin_threshold == threshold_before); // age-based threshold unchanged by a rebin
 }
 
@@ -105,4 +106,122 @@ TEST_CASE("MultiScanWindow: voxel_size() matches the persistent map's own resolu
       localMapConfiguration{.voxel_size = 0.37, .clipping_distance = 1000.0, .single_cell_search = false});
   MultiScanWindow window(map, /*window_size=*/3);
   REQUIRE(window.voxel_size() == Catch::Approx(map.voxel_size()));
+}
+
+// Task 52 (dynamic-object voxel filtering): update_dynamic_voxel_state() compares each voxel's
+// CURRENT window_aggregate_ spread against its value at the previous call -- strictly grown becomes
+// dynamic, otherwise (shrunk, unchanged, or first observation) becomes/stays static. Uses
+// window_size=1 so every push_scan()+pop_oldest_if_full() pair fully replaces the voxel's
+// contributing scan, letting this test control exactly what spread is being compared at each step
+// (no residual carry-over from a scan that's still in the window from an earlier step).
+TEST_CASE("MultiScanWindow: update_dynamic_voxel_state() tracks growth/shrink cycles, reclassifying "
+          "a voxel back to static once its spread drops again",
+          "[multi_scan_window][task52]") {
+  BonxaiLocalMap<CovarianceInformedCell> map(
+      localMapConfiguration{.voxel_size = 1.0, .clipping_distance = 1000.0, .single_cell_search = false});
+  MultiScanWindow window(map, /*window_size=*/1);
+
+  const Eigen::Vector3d center(10.5, 10.5, 10.5); // interior of voxel [10,11)^3 either way
+  constexpr double kTightExtent = 0.02;
+  constexpr double kWideExtent = 0.4;
+  constexpr size_t kPointsPerScan = 50; // well above kMinPointsForCovariance
+
+  const auto push_and_classify = [&](double extent, unsigned int seed) {
+    window.push_scan(cluster_at(center, kPointsPerScan, extent, seed), Sophus::SE3d());
+    window.pop_oldest_if_full(); // evicts the PREVIOUS scan's points, matching windowed_lio.cpp's call order
+    window.update_dynamic_voxel_state();
+  };
+  const Eigen::Vector3i voxel_coord = cio_lio::map::point_to_voxel(center, 1.0 / window.voxel_size());
+  const auto is_dynamic = [&]() { return window.is_voxel_dynamic(voxel_coord); };
+
+  push_and_classify(kTightExtent, 900); // baseline: first-ever observation, no history to compare
+  REQUIRE_FALSE(is_dynamic());
+
+  push_and_classify(kWideExtent, 901); // spread grew tight -> wide
+  REQUIRE(is_dynamic());
+
+  push_and_classify(kTightExtent, 902); // spread shrank wide -> tight
+  REQUIRE_FALSE(is_dynamic());
+
+  push_and_classify(kWideExtent, 903); // grows again -- re-detected after having gone static
+  REQUIRE(is_dynamic());
+}
+
+TEST_CASE("MultiScanWindow: is_voxel_dynamic() is false for a voxel below the minimum point count, "
+          "and for one never observed at all",
+          "[multi_scan_window][task52]") {
+  BonxaiLocalMap<CovarianceInformedCell> map(
+      localMapConfiguration{.voxel_size = 1.0, .clipping_distance = 1000.0, .single_cell_search = false});
+  MultiScanWindow window(map, /*window_size=*/2);
+
+  // Never observed at all.
+  REQUIRE_FALSE(window.is_voxel_dynamic(Eigen::Vector3i(999, 999, 999)));
+
+  // Observed, but with too few points per scan (kMinPointsForCovariance=5) for a trustworthy spread.
+  const Eigen::Vector3d center(3.5, 3.5, 3.5);
+  const Eigen::Vector3i voxel_coord = cio_lio::map::point_to_voxel(center, 1.0 / window.voxel_size());
+  window.push_scan(cluster_at(center, /*n=*/2, 0.4, 910), Sophus::SE3d());
+  window.update_dynamic_voxel_state();
+  REQUIRE_FALSE(window.is_voxel_dynamic(voxel_coord));
+}
+
+// Task 52 follow-up (map-fusion filtering): pop_oldest_if_full(filter_dynamic_voxels) excludes a
+// departing point from the persistent map when its voxel is classified dynamic AT EVICTION TIME.
+TEST_CASE("MultiScanWindow: pop_oldest_if_full(filter_dynamic_voxels=true) excludes a departing "
+          "scan's dynamic-classified points from persistent-map fusion",
+          "[multi_scan_window][task52]") {
+  BonxaiLocalMap<CovarianceInformedCell> map(
+      localMapConfiguration{.voxel_size = 1.0, .clipping_distance = 1000.0, .single_cell_search = false});
+  MultiScanWindow window(map, /*window_size=*/1);
+
+  const Eigen::Vector3d center(20.5, 20.5, 20.5);
+  constexpr size_t kPointsPerScan = 50;
+
+  // Baseline (tight): first-ever observation of this voxel, no eviction yet (window not over
+  // capacity), not classified dynamic.
+  window.push_scan(cluster_at(center, kPointsPerScan, 0.02, 930), Sophus::SE3d());
+  window.pop_oldest_if_full();
+  window.update_dynamic_voxel_state();
+
+  // Wide: evicts the baseline scan (filter left at its default false here -- this eviction is just
+  // setup, not what's under test) and grows the voxel's spread enough to classify it dynamic.
+  window.push_scan(cluster_at(center, kPointsPerScan, 0.4, 931), Sophus::SE3d());
+  window.pop_oldest_if_full();
+  window.update_dynamic_voxel_state();
+  const Eigen::Vector3i voxel_coord = cio_lio::map::point_to_voxel(center, 1.0 / window.voxel_size());
+  REQUIRE(window.is_voxel_dynamic(voxel_coord));
+  REQUIRE(window.debug_dynamic_points_excluded_at_eviction == 0); // nothing excluded yet
+
+  // Another scan at the SAME (now dynamic-classified) voxel -- its own eviction, WITH the filter
+  // on, must exclude every one of its points from the persistent map.
+  window.push_scan(cluster_at(center, kPointsPerScan, 0.4, 932), Sophus::SE3d());
+  window.pop_oldest_if_full(/*filter_dynamic_voxels=*/true);
+
+  REQUIRE(window.debug_dynamic_points_excluded_at_eviction == kPointsPerScan);
+}
+
+TEST_CASE("MultiScanWindow: pop_oldest_if_full() with the default filter_dynamic_voxels=false still "
+          "fuses dynamic-classified points into the persistent map (pre-existing behavior unchanged)",
+          "[multi_scan_window][task52]") {
+  BonxaiLocalMap<CovarianceInformedCell> map(
+      localMapConfiguration{.voxel_size = 1.0, .clipping_distance = 1000.0, .single_cell_search = false});
+  MultiScanWindow window(map, /*window_size=*/1);
+
+  const Eigen::Vector3d center(20.5, 20.5, 20.5);
+  constexpr size_t kPointsPerScan = 50;
+
+  window.push_scan(cluster_at(center, kPointsPerScan, 0.02, 940), Sophus::SE3d());
+  window.pop_oldest_if_full();
+  window.update_dynamic_voxel_state();
+
+  window.push_scan(cluster_at(center, kPointsPerScan, 0.4, 941), Sophus::SE3d());
+  window.pop_oldest_if_full();
+  window.update_dynamic_voxel_state();
+  const Eigen::Vector3i voxel_coord = cio_lio::map::point_to_voxel(center, 1.0 / window.voxel_size());
+  REQUIRE(window.is_voxel_dynamic(voxel_coord));
+
+  window.push_scan(cluster_at(center, kPointsPerScan, 0.4, 942), Sophus::SE3d());
+  window.pop_oldest_if_full(); // default: filter_dynamic_voxels=false
+
+  REQUIRE(window.debug_dynamic_points_excluded_at_eviction == 0);
 }

@@ -26,45 +26,17 @@
 
 namespace cio_lio::core {
 
-void bin_scan(WindowScan& scan, const cio_lio::map::Vector3dVector& raw_points, double voxel_size) {
-  scan.local_stats.clear();
-  scan.raw_points = &raw_points;
+void bin_scan_points(WindowScan& scan, const cio_lio::map::Vector3dVector& local_points) {
+  scan.points.clear();
+  scan.points.reserve(local_points.size());
 
-  const double inv_voxel_size = 1.0 / voxel_size;
   double range_sum = 0.0;
-  for (const auto& point : raw_points) {
-    const Eigen::Vector3i coord = cio_lio::map::point_to_voxel(point, inv_voxel_size);
-    update_running_stats(scan.local_stats[coord], point);
+  for (const auto& point : local_points) {
+    scan.points.push_back(ScanPoint{point, Eigen::Vector3i::Zero()});
     range_sum += point.norm();
   }
-  scan.r_avg = raw_points.empty() ? 0.0 : range_sum / static_cast<double>(raw_points.size());
+  scan.r_avg = local_points.empty() ? 0.0 : range_sum / static_cast<double>(local_points.size());
   scan.cumulative_delta = 0.0;
-}
-
-void refresh_world_cache(WindowScan& scan, double voxel_size) {
-  scan.world_cache.clear();
-  scan.world_cache_pose = scan.pose;
-  const double inv_voxel_size = 1.0 / voxel_size;
-  for (const auto& [local_coord, local_stats] : scan.local_stats) {
-    (void)local_coord;
-    const cio_lio::map::VoxelGaussian world = transform_to_world(local_stats, scan.pose);
-    const Eigen::Vector3i world_coord = cio_lio::map::point_to_voxel(world.mean, inv_voxel_size);
-
-    const auto it = scan.world_cache.find(world_coord);
-    if (it == scan.world_cache.end()) {
-      scan.world_cache.emplace(world_coord, WorldVoxelCache{local_stats.mean_local, world});
-      continue;
-    }
-    // Two different LOCAL voxels of this same scan mapped to the same WORLD voxel after rotation
-    // (rare, but possible near a grid-alignment edge case) -- merge, don't overwrite, or one
-    // local voxel's contribution would be silently dropped. mean_local for the merged entry is
-    // reconstructed by projecting the merged world mean back through the scan's CURRENT (bin-time)
-    // pose, rather than picking one arbitrary contributor's mean_local -- self-consistent with
-    // world_mean = pose.rotationMatrix()*mean_local + pose.translation() at this exact pose.
-    const cio_lio::map::VoxelGaussian merged = cio_lio::map::merge_gaussians(it->second.world, world);
-    it->second.world = merged;
-    it->second.mean_local = scan.pose.inverse() * merged.mean;
-  }
 }
 
 void accumulate_pose_delta(WindowScan& scan, const Eigen::Vector6d& dx) {

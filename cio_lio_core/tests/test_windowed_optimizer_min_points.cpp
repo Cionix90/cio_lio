@@ -20,17 +20,18 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-// Task 47 perf refactor: min_points_per_voxel replaces the old "contributions.size() < 2"
-// contributor-count heuristic with an explicit total-point-count gate, applied both to the fused
-// evidence and to the leave-one-out target. Directly unit tests compute_residual_term_for_voxel()
-// (extracted to windowed_optimizer.hpp specifically to make this precise, rather than inferring
-// behavior from solve_window()'s aggregate pose-convergence output).
+// Task 50: min_points_per_voxel gates a POINT's residual on its voxel's fused (window + map)
+// evidence, self-inclusive (Option A -- no leave-one-out at the residual level, see
+// windowed_optimizer.hpp's ResidualTerm doc comment). Directly unit tests
+// compute_residual_term_for_point() (extracted to windowed_optimizer.hpp specifically to make this
+// precise, rather than inferring behavior from solve_window()'s aggregate pose-convergence output).
+// Replaces Task 47's test_windowed_optimizer_min_points.cpp, which covered the old leave-one-out
+// gate -- no longer applicable since Task 50 dropped leave-one-out from the residual.
 
 #include "cio_lio_core/windowed_optimizer.hpp"
 #include <catch2/catch_test_macros.hpp>
 
-using cio_lio::core::compute_residual_term_for_voxel;
-using cio_lio::core::WorldVoxelCache;
+using cio_lio::core::compute_residual_term_for_point;
 using cio_lio::map::VoxelGaussian;
 
 namespace {
@@ -41,59 +42,42 @@ VoxelGaussian gaussian_with_count(int count) {
   g.count = count;
   return g;
 }
-
-WorldVoxelCache cache_with_count(int count) {
-  return WorldVoxelCache{Eigen::Vector3d(0.1, 0.2, 0.3), gaussian_with_count(count)};
-}
 } // namespace
 
-TEST_CASE("compute_residual_term_for_voxel: below-threshold fused evidence (no map aggregate) "
+TEST_CASE("compute_residual_term_for_point: below-threshold fused evidence (no map aggregate) "
           "yields no residual term",
-          "[windowed_optimizer][task47]") {
-  const WorldVoxelCache cached = cache_with_count(1);
+          "[windowed_optimizer][task50]") {
+  const Eigen::Vector3d point_local(0.1, 0.2, 0.3);
   const VoxelGaussian window_total = gaussian_with_count(1); // total fused evidence: 1 point
-  const auto term = compute_residual_term_for_voxel(cached, window_total, std::nullopt, /*min_points_per_voxel=*/2);
+  const auto term = compute_residual_term_for_point(point_local, window_total, std::nullopt, /*min_points_per_voxel=*/2);
   REQUIRE_FALSE(term.has_value());
 }
 
-TEST_CASE("compute_residual_term_for_voxel: at-threshold fused evidence but below-threshold "
-          "leave-one-out target yields no residual term",
-          "[windowed_optimizer][task47]") {
-  // window_total already includes `cached`'s own contribution (matching solve_window()'s real
-  // usage, where window.window_aggregate() sums every in-window scan's world_cache including this
-  // one) -- so a window_total of count=2 with cached.world.count=1 leaves exactly 1 point after
-  // leave_one_out(), below min_points_per_voxel=2.
-  const WorldVoxelCache cached = cache_with_count(1);
-  const VoxelGaussian window_total = gaussian_with_count(2);
-  const auto term = compute_residual_term_for_voxel(cached, window_total, std::nullopt, /*min_points_per_voxel=*/2);
-  REQUIRE_FALSE(term.has_value());
-}
-
-TEST_CASE("compute_residual_term_for_voxel: at-threshold fused evidence AND at-threshold "
-          "leave-one-out target yields a residual term",
-          "[windowed_optimizer][task47]") {
-  const WorldVoxelCache cached = cache_with_count(1);
-  const VoxelGaussian window_total = gaussian_with_count(3); // leave_one_out leaves count=2
-  const auto term = compute_residual_term_for_voxel(cached, window_total, std::nullopt, /*min_points_per_voxel=*/2);
+TEST_CASE("compute_residual_term_for_point: at-threshold fused evidence yields a residual term "
+          "against the SELF-INCLUSIVE fused mean (no leave-one-out)",
+          "[windowed_optimizer][task50]") {
+  const Eigen::Vector3d point_local(0.1, 0.2, 0.3);
+  const VoxelGaussian window_total = gaussian_with_count(2); // includes this point's own contribution
+  const auto term = compute_residual_term_for_point(point_local, window_total, std::nullopt, /*min_points_per_voxel=*/2);
   REQUIRE(term.has_value());
-  REQUIRE(term->mean_local.isApprox(cached.mean_local));
+  REQUIRE(term->point_local.isApprox(point_local));
+  REQUIRE(term->target_mean.isApprox(window_total.mean)); // self-inclusive: no subtraction happened
 }
 
-TEST_CASE("compute_residual_term_for_voxel: a map aggregate can push otherwise-below-threshold "
+TEST_CASE("compute_residual_term_for_point: a map aggregate can push otherwise-below-threshold "
           "window evidence over the threshold",
-          "[windowed_optimizer][task47]") {
-  const WorldVoxelCache cached = cache_with_count(1);
+          "[windowed_optimizer][task50]") {
+  const Eigen::Vector3d point_local(0.1, 0.2, 0.3);
   const VoxelGaussian window_total = gaussian_with_count(1); // window alone: below threshold
   const VoxelGaussian map_aggregate = gaussian_with_count(2);
-  const auto term = compute_residual_term_for_voxel(cached, window_total, map_aggregate, /*min_points_per_voxel=*/2);
-  REQUIRE(term.has_value()); // fused_all.count = 1+2 = 3 >= 2, leave_one_out leaves 3-1 = 2 >= 2
+  const auto term = compute_residual_term_for_point(point_local, window_total, map_aggregate, /*min_points_per_voxel=*/2);
+  REQUIRE(term.has_value()); // fused_all.count = 1+2 = 3 >= 2
 }
 
-TEST_CASE("compute_residual_term_for_voxel: min_points_per_voxel=1 reproduces the old "
-          "\"target.count > 0\" gate (any nonzero remainder is usable)",
-          "[windowed_optimizer][task47]") {
-  const WorldVoxelCache cached = cache_with_count(1);
-  const VoxelGaussian window_total = gaussian_with_count(2); // leave_one_out leaves count=1
-  const auto term = compute_residual_term_for_voxel(cached, window_total, std::nullopt, /*min_points_per_voxel=*/1);
+TEST_CASE("compute_residual_term_for_point: min_points_per_voxel=1 admits even a single-point voxel",
+          "[windowed_optimizer][task50]") {
+  const Eigen::Vector3d point_local(0.1, 0.2, 0.3);
+  const VoxelGaussian window_total = gaussian_with_count(1);
+  const auto term = compute_residual_term_for_point(point_local, window_total, std::nullopt, /*min_points_per_voxel=*/1);
   REQUIRE(term.has_value());
 }

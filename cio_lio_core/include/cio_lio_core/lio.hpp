@@ -57,6 +57,18 @@ namespace cio_lio::core  {
         /** ICP convergence threshold. */
         double convergence_criterion = 1e-5;
 
+        /** Follow-up investigation (2026-08-23, user-requested): Levenberg-Marquardt-style fixed
+         *  damping added to H's diagonal before each ICP iteration's solve (H += damping * I), applied
+         *  alongside the RIGHT (body-frame) perturbation Jacobian fix in
+         *  CovarianceInformedCell::get_contribution() -- same rationale as
+         *  WindowedOptimizerConfig::levenberg_marquardt_damping's doc comment (a plain, unconditional
+         *  fix for occasional poorly-conditioned per-iteration systems, e.g. sparse or nearly-planar
+         *  correspondence sets). Default an order of magnitude below the windowed path's 200.0 since
+         *  build_icp_linear_system() returns H already normalized (averaged) by num_correspondences,
+         *  not summed -- its diagonal magnitude is a per-point scale, not an accumulated-over-window
+         *  one. */
+        double levenberg_marquardt_damping = 20.0;
+
         /** Max distance for ICP correspondences, as a multiplier of the *effective* ICP resolution
          *  (effective_scan_voxel_size()) rather than a fixed value in meters. Was a static
          *  max_correspondence_distance (m) before -- that stayed constant regardless of

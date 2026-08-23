@@ -105,6 +105,8 @@ public:
     odom_frame_ = declare_parameter<std::string>("odom_frame", odom_frame_);
     odom_topic_ = declare_parameter<std::string>("odom_topic", odom_topic_);
     invert_odom_tf_ = declare_parameter<bool>("invert_odom_tf", invert_odom_tf_);
+    publish_window_points_ = declare_parameter<bool>("publish_window_points", publish_window_points_);
+    window_points_topic_ = declare_parameter<std::string>("window_points_topic", window_points_topic_);
 
     extrinsic_imu2base_ = parse_extrinsic(*this, "imu");
     extrinsic_lidar2base_ = parse_extrinsic(*this, "lidar");
@@ -139,11 +141,30 @@ public:
     config.max_step_norm = declare_parameter<double>("max_step_norm", config.max_step_norm);
     config.max_total_pose_delta =
         declare_parameter<double>("max_total_pose_delta", config.max_total_pose_delta);
+    config.imu_translation_weight =
+        declare_parameter<double>("imu_translation_weight", config.imu_translation_weight);
+    config.imu_rotation_weight = declare_parameter<double>("imu_rotation_weight", config.imu_rotation_weight);
+    config.estimate_initial_bias =
+        declare_parameter<bool>("estimate_initial_bias", config.estimate_initial_bias);
+    config.dilute_point_residual_by_count =
+        declare_parameter<bool>("dilute_point_residual_by_count", config.dilute_point_residual_by_count);
+    config.filter_dynamic_voxels =
+        declare_parameter<bool>("filter_dynamic_voxels", config.filter_dynamic_voxels);
+    config.search_map_neighbors_if_empty =
+        declare_parameter<bool>("search_map_neighbors_if_empty", config.search_map_neighbors_if_empty);
+    config.cost_verified_line_search =
+        declare_parameter<bool>("cost_verified_line_search", config.cost_verified_line_search);
     lio_ = std::make_unique<core::WindowedLIO>(config);
 
     tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
     const rclcpp::QoS publisher_qos((rclcpp::SystemDefaultsQoS().keep_last(1).durability_volatile()));
     odom_publisher_ = create_publisher<nav_msgs::msg::Odometry>(odom_topic_, publisher_qos);
+    // Task 52 follow-up: only created/published when actually requested (declare_parameter above),
+    // same "opt-in, no cost when unused" precedent as WindowedOptimizerConfig::filter_dynamic_voxels
+    // itself -- gathering every in-window scan's points every register_scan() call is not free.
+    if (publish_window_points_) {
+      window_points_publisher_ = create_publisher<sensor_msgs::msg::PointCloud2>(window_points_topic_, publisher_qos);
+    }
 
     const auto qos_imu = rclcpp::SensorDataQoS().keep_last(100);
     const auto qos_lidar = rclcpp::SensorDataQoS().keep_last(10);
@@ -245,8 +266,30 @@ private:
     std::cerr << "[DBG-WALL] header_stamp_s=" << (header_stamp.count() / 1e9) << " wall_ms=" << wall_ms
               << " rebins=" << rebins_this_scan << "\n";
 
+    // TEMP DEBUG (Task 50 follow-up investigation): every in-window scan's pose, tagged with its
+    // stable debug_scan_id (constant for that scan's residency) and its current age (0 == most
+    // recently pushed) -- lets an offline pass reconstruct how a SPECIFIC scan's pose estimate
+    // evolves from entry to eviction, to distinguish "the optimizer's own estimate is unstable"
+    // from "execution/real-time pressure is corrupting an otherwise-stable estimate". Remove once
+    // root-caused.
+    {
+      const auto& scans = lio_->window.scans();
+      const size_t n = scans.size();
+      for (size_t i = 0; i < n; ++i) {
+        const size_t age = n - 1 - i;
+        const auto& t = scans[i].pose.translation();
+        const double rot_angle = scans[i].pose.so3().log().norm();
+        std::cerr << "[DBG-POSE] header_stamp_s=" << (header_stamp.count() / 1e9)
+                  << " scan_id=" << scans[i].debug_scan_id << " age=" << age << " x=" << t.x() << " y=" << t.y()
+                  << " z=" << t.z() << " rot_angle=" << rot_angle << "\n";
+      }
+    }
+
     publish_odometry(lio_->lidar_state);
     publish_tf(lio_->lidar_state);
+    if (publish_window_points_) {
+      publish_window_points(lio_->lidar_state);
+    }
   }
 
   void publish_odometry(const cio_lio::map::State& state) const {
@@ -258,6 +301,40 @@ private:
     utils::eigen_vector3d_to_ros_xyz(state.velocity, odom_msg.twist.twist.linear);
     utils::eigen_vector3d_to_ros_xyz(state.angular_velocity, odom_msg.twist.twist.angular);
     odom_publisher_->publish(odom_msg);
+  }
+
+  // Task 52 follow-up (user-requested, 2026-08-22; TEMPORARILY repurposed 2026-08-23 -- see below):
+  // publishes every point currently held by every in-window scan, in world/odom frame, as one
+  // PointCloud2 -- lets an external viewer (e.g. rviz2, color-transformed by "Intensity") directly
+  // see per-voxel state at each register_scan() call. Points are rendered at each scan's CURRENT
+  // best pose (scan.pose), not the possibly-stale binned_pose the intensity lookup itself is keyed
+  // against (scan.points[i].world_coord) -- same minor, accepted mismatch window that already
+  // exists between a point's world_coord and its true current position between rebins (see
+  // solve_window()'s own per-iteration re-transform).
+  //
+  // TEMP DEBUG (follow-up investigation, 2026-08-23, user-requested): intensity currently encodes
+  // MultiScanWindow::voxel_cost_intensity() (the [DBG-COSTDELTA] cost-trend snapshot from the last
+  // solve_window() call) INSTEAD of is_voxel_dynamic() -- 1.0 = that voxel's total residual cost
+  // DECREASED (the optimizer improved its fit) last call, 0.0 = INCREASED, 0.5 (neutral) = unchanged
+  // or not touched. This temporarily overrides the Task 52 dynamic/static visualization -- revert to
+  // `is_voxel_dynamic(pt.world_coord) ? 1.0F : 0.0F` once this investigation is done.
+  void publish_window_points(const cio_lio::map::State& state) const {
+    std::vector<Eigen::Vector3d> points;
+    std::vector<float> intensities;
+    const auto& scans = lio_->window.scans();
+    for (const auto& scan : scans) {
+      points.reserve(points.size() + scan.points.size());
+      intensities.reserve(intensities.size() + scan.points.size());
+      for (const auto& pt : scan.points) {
+        points.push_back(scan.pose * pt.local);
+        intensities.push_back(lio_->window.voxel_cost_intensity(pt.world_coord));
+      }
+    }
+    std_msgs::msg::Header header;
+    header.stamp = utils::to_ros_time(state.time);
+    header.frame_id = odom_frame_;
+    const auto msg = utils::eigen_to_point_cloud2_with_intensity(points, intensities, header);
+    window_points_publisher_->publish(*msg);
   }
 
   void publish_tf(const cio_lio::map::State& state) const {
@@ -282,6 +359,8 @@ private:
   std::string odom_frame_ = "odom";
   std::string odom_topic_ = "cio_lio_windowed/odom";
   bool invert_odom_tf_ = false;
+  bool publish_window_points_ = false;
+  std::string window_points_topic_ = "cio_lio_windowed/window_points";
 
   Sophus::SE3d extrinsic_imu2base_;
   Sophus::SE3d extrinsic_lidar2base_;
@@ -290,6 +369,7 @@ private:
   std::unique_ptr<core::WindowedLIO> lio_;
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_publisher_;
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr window_points_publisher_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr lidar_sub_;
 

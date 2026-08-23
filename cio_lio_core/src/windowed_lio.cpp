@@ -103,7 +103,7 @@ cio_lio::map::Vector3dVector WindowedLIO::register_scan(const cio_lio::map::Vect
     // real-bag pose divergence this task's implementation writeup documents.
     lidar_state = cio_lio::map::State{};
     lidar_state.time = current_lidar_time;
-    {
+    if (config.estimate_initial_bias) {
       std::lock_guard<std::mutex> lock(_imu_buffer_mutex);
       if (!imu_sample_buffer.empty()) {
         Eigen::Vector3d accel_sum = Eigen::Vector3d::Zero();
@@ -124,13 +124,19 @@ cio_lio::map::Vector3dVector WindowedLIO::register_scan(const cio_lio::map::Vect
                      "scan -- initial orientation/bias left at identity/zero.\n";
       }
     }
+    // Task 51 validation experiment: config.estimate_initial_bias=false skips the block above
+    // entirely -- lidar_state.pose stays raw identity and imu_bias stays zero-initialized, exactly
+    // matching LIO::bootstrap_first_scan()'s config.initialization_phase=false path. Still consumes
+    // (and clears) imu_sample_buffer below either way, since those samples are stale after this
+    // point regardless of whether they were used.
     dense_traj_buffer.reset();
     dense_traj_buffer.push_back(to_seconds(current_lidar_time), lidar_state.pose);
 
     const cio_lio::core::Vector3dVector clipped = clip_scan(scan, shim);
     const cio_lio::core::Vector3dVector filtered = downsample_scan(clipped, shim);
     window.push_scan(filtered, lidar_state.pose);
-    window.pop_oldest_if_full();
+    window.pop_oldest_if_full(config.filter_dynamic_voxels);
+    window.update_dynamic_voxel_state();
 
     // Also seed the persistent map directly with the bootstrap scan (LIO::bootstrap_first_scan()
     // does the same for the single-scan algorithm). Without this, solve_window() has no anchor at
@@ -183,6 +189,15 @@ cio_lio::map::Vector3dVector WindowedLIO::register_scan(const cio_lio::map::Vect
   // this single scan's motion prior rather than corrupting every scan after it.
   constexpr double kMaxPlausiblePredictedJumpMeters = 50.0;
   const double predicted_jump = (lidar_state.pose.inverse() * predicted_pose).translation().norm();
+  // TEMP DEBUG (follow-up investigation, 2026-08-23, user-requested): unconditional (not gated by the
+  // 50m implausibility threshold) per-scan log of the RAW IMU-integrated jump and the current velocity
+  // estimate feeding it -- isolates whether a divergence episode's pose growth originates UPSTREAM of
+  // solve_window() (a compounding velocity/IMU feedback loop, per this block's own doc comment above)
+  // or is instead solve_window() itself pulling an otherwise-reasonable initial guess further away
+  // (see the paired [DBG-SOLVEDELTA] log below, isolating solve_window()'s own contribution). Remove
+  // once root-caused.
+  std::cerr << "[DBG-PREDICT] predicted_jump=" << predicted_jump << " velocity_norm=" << lidar_state.velocity.norm()
+            << "\n";
   if (predicted_jump > kMaxPlausiblePredictedJumpMeters) {
     std::cerr << "[WARNING] WindowedLIO::register_scan: IMU-predicted jump (" << predicted_jump
               << "m) implausible for one scan interval -- resetting velocity, falling back to "
@@ -222,7 +237,13 @@ cio_lio::map::Vector3dVector WindowedLIO::register_scan(const cio_lio::map::Vect
                         config.deskew_time_bucket_eps)
           : downsampled;
 
-  window.push_scan(deskewed, predicted_pose);
+  // Task 50 IMU-factor follow-up: lidar_state.pose (BEFORE this scan is pushed) is this scan's
+  // immediate temporal predecessor's own final converged pose from the previous register_scan()
+  // call -- the relative transform to predicted_pose is exactly the IMU-preintegrated delta between
+  // them, already computed above via integrate_dense(), reused here rather than re-integrated.
+  // WindowScan::imu_relative_to_predecessor's doc comment.
+  const Sophus::SE3d imu_relative_to_predecessor = lidar_state.pose.inverse() * predicted_pose;
+  window.push_scan(deskewed, predicted_pose, imu_relative_to_predecessor);
 
   WindowedOptimizerConfig optimizer_config;
   optimizer_config.max_outer_iterations = config.max_outer_iterations;
@@ -232,6 +253,12 @@ cio_lio::map::Vector3dVector WindowedLIO::register_scan(const cio_lio::map::Vect
   optimizer_config.levenberg_marquardt_damping = config.levenberg_marquardt_damping;
   optimizer_config.max_step_norm = config.max_step_norm;
   optimizer_config.max_total_pose_delta = config.max_total_pose_delta;
+  optimizer_config.imu_translation_weight = config.imu_translation_weight;
+  optimizer_config.imu_rotation_weight = config.imu_rotation_weight;
+  optimizer_config.dilute_point_residual_by_count = config.dilute_point_residual_by_count;
+  optimizer_config.filter_dynamic_voxels = config.filter_dynamic_voxels;
+  optimizer_config.search_map_neighbors_if_empty = config.search_map_neighbors_if_empty;
+  optimizer_config.cost_verified_line_search = config.cost_verified_line_search;
   solve_window(window, optimizer_config);
 
   // Safety valve (see Config::max_pose_delta's doc comment): reject an implausible jump from the
@@ -240,6 +267,12 @@ cio_lio::map::Vector3dVector WindowedLIO::register_scan(const cio_lio::map::Vect
   // contamination the same bad solve_window() call may have caused to older window scans it also
   // updated, a known partial mitigation, not a complete one (see the implementation writeup).
   const double delta_norm = (predicted_pose.inverse() * window.scans().back().pose).translation().norm();
+  // TEMP DEBUG (follow-up investigation, 2026-08-23, user-requested): unconditional log of
+  // delta_norm -- solve_window()'s OWN contribution to the newest scan's pose, isolated from
+  // whatever predicted_pose already was (see the paired [DBG-PREDICT] log above). Only the >
+  // max_pose_delta case was previously logged (as a [WARNING], only at the moment of rejection);
+  // logging every call's value shows the trend leading up to that point. Remove once root-caused.
+  std::cerr << "[DBG-SOLVEDELTA] delta_norm=" << delta_norm << " max_pose_delta=" << config.max_pose_delta << "\n";
   if (delta_norm > config.max_pose_delta) {
     std::cerr << "[WARNING] WindowedLIO::register_scan: rejecting solve_window() update (delta_norm="
               << delta_norm << "m > max_pose_delta=" << config.max_pose_delta
@@ -247,7 +280,8 @@ cio_lio::map::Vector3dVector WindowedLIO::register_scan(const cio_lio::map::Vect
     window.scans().back().pose = predicted_pose;
   }
   const Sophus::SE3d new_pose = window.scans().back().pose;
-  window.pop_oldest_if_full();
+  window.pop_oldest_if_full(config.filter_dynamic_voxels);
+  window.update_dynamic_voxel_state();
 
   // Same body-frame finite-difference velocity update LIO::align_and_update() uses, guarded
   // against a near-zero dt (e.g. duplicate/near-duplicate real-sensor timestamps) blowing the

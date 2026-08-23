@@ -59,9 +59,45 @@ public:
     /** Windowed solver config (Subtask 6, Decision 3) -- outer re-fusion / per-scan inner GN caps. */
     size_t max_outer_iterations = 10;
     size_t max_inner_iterations_per_scan = 5;
-    double convergence_criterion = 1e-5;
+    /** See WindowedOptimizerConfig::convergence_criterion's doc comment -- a shared threshold for
+     *  both the inner loop's step-norm AND relative-cost-reduction stopping checks. */
+    double convergence_criterion = 1e-4;
     /** See WindowedOptimizerConfig::min_points_per_voxel's doc comment. */
     int min_points_per_voxel = 2;
+    /** See WindowedOptimizerConfig::imu_translation_weight's/imu_rotation_weight's doc comments --
+     *  both 0.0 by default (IMU factor disabled). */
+    double imu_translation_weight = 0.0;
+    double imu_rotation_weight = 0.0;
+    /** Task 51 validation experiment: when true (default, matches pre-existing behavior exactly),
+     *  register_scan()'s one-time bootstrap estimates initial gyroscope/accelerometer bias and
+     *  gravity direction from the IMU samples accumulated before the first LiDAR scan, under an
+     *  explicit "platform is static during this interval" assumption (see the bootstrap block's own
+     *  doc comment). When false, that estimation is skipped entirely -- imu_bias stays zero and
+     *  lidar_state.pose's orientation stays raw identity, exactly matching LIO::bootstrap_first_scan()
+     *  with config.initialization_phase=false. Added to test whether InnerCity1/Marketplace1's
+     *  catastrophic full-bag divergence (Task 51) is caused by this bootstrap silently absorbing real
+     *  platform motion (not sensor bias) into a permanent bias estimate when the static assumption is
+     *  false for those bags' recordings -- NOT a recommended permanent setting on its own (see Task
+     *  51's "what to do" step 2: disabling this unconditionally reintroduces the real-sensor-bias
+     *  problem this estimation was originally added to fix). */
+    bool estimate_initial_bias = true;
+    /** See WindowedOptimizerConfig::dilute_point_residual_by_count's doc comment -- default true
+     *  matches pre-existing behavior exactly. */
+    bool dilute_point_residual_by_count = true;
+    /** Gates TWO independent uses of the dynamic/static voxel classification when true (see
+     *  WindowedOptimizerConfig::filter_dynamic_voxels's doc comment for the first): (1) the
+     *  point-vs-map residual terms, as before, AND (2) MultiScanWindow::pop_oldest_if_full()'s
+     *  persistent-map fusion -- a departing point whose voxel is classified dynamic at the moment it
+     *  exits the window is never fused into the persistent map (see that method's doc comment).
+     *  Classification itself (MultiScanWindow::update_dynamic_voxel_state()) always runs regardless
+     *  of this flag. Default false reproduces pre-this-change behavior exactly on both fronts. */
+    bool filter_dynamic_voxels = false;
+    /** See WindowedOptimizerConfig::search_map_neighbors_if_empty's doc comment -- default false
+     *  matches pre-existing behavior exactly (hard single-voxel map lookup, no neighbor fallback). */
+    bool search_map_neighbors_if_empty = false;
+    /** See WindowedOptimizerConfig::cost_verified_line_search's doc comment -- default false matches
+     *  pre-existing behavior exactly (raw GN step applied unconditionally). */
+    bool cost_verified_line_search = false;
     /** See WindowedOptimizerConfig::levenberg_marquardt_damping's doc comment -- Task 48: this and
      *  the two knobs below were never previously exposed outside their WindowedOptimizerConfig
      *  hardcoded default, all tuned reactively during the original real-time divergence debugging.

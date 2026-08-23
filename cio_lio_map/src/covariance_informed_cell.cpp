@@ -97,12 +97,26 @@ namespace cio_lio::map  {
         return  (mean_ - point).norm();
     }
 
-    void CovarianceInformedCell::get_contribution(const Eigen::Vector3d& point, LinearSystem& ls) const
+    // Follow-up investigation (2026-08-23, user-requested): RIGHT (body-frame) perturbation Jacobian,
+    // matching the fix already validated in WindowedOptimizer's accumulate_residual_term() -- the OLD
+    // convention here took a pre-transformed WORLD-frame point and built J = [I, -hat(point_world)]
+    // (a LEFT perturbation, paired with the caller's `pose = Exp(dx) * pose` update): that Jacobian's
+    // rotation block depends on point_world, whose magnitude is UNBOUNDED (grows with distance
+    // traveled from the odom-frame origin), so H's conditioning degrades quadratically the farther
+    // scan-to-map ICP runs from the origin -- exactly the mechanism root-caused via H-eigenvalue
+    // instrumentation on the windowed path. `point_local` is bounded by sensor range regardless of
+    // trajectory length, so the new Jacobian's conditioning is stable throughout a run. Derivation
+    // (pose*Exp(dx)*point_local = pose*point_local + R*dv - R*hat(point_local)*dw + O(dx^2)):
+    // J = [R, -R*hat(point_local)]. Pairs with the caller applying `pose = pose * Exp(dx)` (right
+    // multiply) instead of the old left multiply.
+    void CovarianceInformedCell::get_contribution(const Eigen::Vector3d& point_local, const Sophus::SE3d& pose,
+                                                    LinearSystem& ls) const
     {
+        const Eigen::Matrix3d& R = pose.rotationMatrix();
         Matrix3_6d J;
-        J.block<3, 3>(0, 0) = Eigen::Matrix3d::Identity();
-        J.block<3, 3>(0, 3) = -1.0 * Sophus::SO3d::hat(point);
-        const Eigen::Vector3d residual = point - mean_;
+        J.block<3, 3>(0, 0) = R;
+        J.block<3, 3>(0, 3) = -R * Sophus::SO3d::hat(point_local);
+        const Eigen::Vector3d residual = pose * point_local - mean_;
         // Task 38: J.transpose() * information_matrix_ is identical in both the JTJ and JTr terms --
         // compute it once (into a concrete matrix, not an Eigen expression template -- `auto` here
         // would stay lazy and let the product be redone at each use site, defeating the point) and

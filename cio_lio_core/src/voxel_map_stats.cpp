@@ -28,31 +28,6 @@
 
 namespace cio_lio::core {
 
-void update_running_stats(VoxelLocalStats& stats, const Eigen::Vector3d& point) {
-  ++stats.count;
-  const Eigen::Vector3d delta = point - stats.mean_local;
-  stats.mean_local += delta / static_cast<double>(stats.count);
-  const Eigen::Vector3d delta2 = point - stats.mean_local;
-  stats.covariance_sum_local += delta * delta2.transpose();
-}
-
-cio_lio::map::VoxelGaussian transform_to_world(const VoxelLocalStats& local_stats, const Sophus::SE3d& pose) {
-  const Eigen::Matrix3d& R = pose.rotationMatrix();
-  cio_lio::map::VoxelGaussian world;
-  world.mean = R * local_stats.mean_local + pose.translation();
-  world.covariance_sum = R * local_stats.covariance_sum_local * R.transpose();
-  world.count = static_cast<int>(local_stats.count);
-  return world;
-}
-
-cio_lio::map::VoxelGaussian fuse(const std::vector<cio_lio::map::VoxelGaussian>& sources) {
-  cio_lio::map::VoxelGaussian fused; // count == 0, merge_gaussians() treats this as the empty identity
-  for (const auto& source : sources) {
-    fused = cio_lio::map::merge_gaussians(fused, source);
-  }
-  return fused;
-}
-
 cio_lio::map::VoxelGaussian leave_one_out(const cio_lio::map::VoxelGaussian& fused_all,
                                           const cio_lio::map::VoxelGaussian& excluded) {
   const double n_combined = static_cast<double>(fused_all.count);

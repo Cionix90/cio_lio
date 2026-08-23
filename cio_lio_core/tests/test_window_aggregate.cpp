@@ -24,7 +24,9 @@
 // (merge_gaussians on push/rebin, leave_one_out on rebin/pop) instead of being rebuilt from scratch
 // every solve_window() call. These tests validate that the incremental maintenance stays exactly
 // (test 1) and, over many cycles with periodic resync, approximately (test 2, best-effort) equal to
-// a from-scratch fuse() of every currently-in-window scan's world_cache.
+// a from-scratch fusion of every currently-in-window scan's points (Task 50: each point contributes
+// individually, as a degenerate Gaussian, at its scan's binned_pose -- replaces Task 47's
+// per-scan world_cache).
 
 #include "cio_lio_core/multi_scan_window.hpp"
 #include <catch2/catch_test_macros.hpp>
@@ -52,13 +54,16 @@ cio_lio::map::Vector3dVector cluster_at(const Eigen::Vector3d& center, size_t n,
   return points;
 }
 
-// Independent reference: fuse every currently-in-window scan's world_cache from scratch, per voxel.
+// Independent reference: fuse every currently-in-window scan's points from scratch, per voxel, each
+// point treated as a degenerate (count=1, covariance=0) Gaussian at its scan's binned_pose -- the
+// same construction MultiScanWindow::add_scan_points_to_aggregate() performs incrementally.
 std::unordered_map<Eigen::Vector3i, VoxelGaussian, VoxelHash> reference_aggregate(const MultiScanWindow& window) {
   std::unordered_map<Eigen::Vector3i, VoxelGaussian, VoxelHash> reference;
   for (const auto& scan : window.scans()) {
-    for (const auto& [world_coord, cached] : scan.world_cache) {
-      auto& entry = reference[world_coord];
-      entry = merge_gaussians(entry, cached.world);
+    for (const auto& pt : scan.points) {
+      const Eigen::Vector3d world_point = scan.binned_pose * pt.local;
+      auto& entry = reference[pt.world_coord];
+      entry = merge_gaussians(entry, VoxelGaussian{world_point, Eigen::Matrix3d::Zero(), 1});
     }
   }
   return reference;

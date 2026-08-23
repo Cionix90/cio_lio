@@ -27,91 +27,100 @@
 #include "cio_lio_map/util.hpp"
 #include "cio_lio_map/voxel_down_sample.hpp"
 #include <sophus/se3.hpp>
-#include <unordered_map>
+#include <vector>
 
 namespace cio_lio::core {
 
-/** Task 47 perf refactor: one voxel's cached WORLD-frame projection of a local_stats entry,
- *  computed by refresh_world_cache() at the scan's pose *at the time of the last bin/rebin event*
- *  (WindowScan::world_cache_pose) -- reused, not recomputed, by every outer iteration of
- *  solve_window() until the next rebin. mean_local is carried alongside purely so the windowed
- *  optimizer doesn't need a second lookup into local_stats to build a residual term. */
-struct WorldVoxelCache {
-  Eigen::Vector3d mean_local;
-  cio_lio::map::VoxelGaussian world;
+/** Task 50: one downsampled point of a WindowScan, tracked individually (replacing Task 47's
+ *  per-scan-per-voxel VoxelLocalStats binning) so the windowed optimizer's residual is computed
+ *  per-point against the window's single shared accumulator (MultiScanWindow::window_aggregate_),
+ *  matching the DMSA-SLAM reference design (see Task 50's TASK.md entry for the full comparison and
+ *  the math agreed with the user before implementation). `local` is immutable for as long as the
+ *  scan is in the window (downsampled points never change once a scan is pushed). `world_coord` is
+ *  the WORLD-frame voxel coordinate this point is CURRENTLY contributing to inside
+ *  window_aggregate_ -- computed at bin/rebin time under the scan's pose *at that moment*
+ *  (WindowScan::binned_pose), not recomputed every inner GN iteration: the same staleness bound
+ *  Task 47's rebin_threshold/cumulative_delta mechanism has always provided, now applied at
+ *  per-point granularity instead of per-voxel-mean granularity. */
+struct ScanPoint {
+  Eigen::Vector3d local;
+  Eigen::Vector3i world_coord;
 };
 
-/** Task 47, Subtask 1/3/3f: one scan's state inside the sliding window. `local_stats` is populated
- *  once at bin_scan() and never recomputed again for the rest of the scan's lifetime in the window
- *  (see bin_scan()'s doc comment for why a later rebin event doesn't need to touch it) -- the
- *  optimizer only ever reads it (via world_cache, transformed analytically -- see
- *  voxel_map_stats.hpp's transform_to_world()), never revisiting raw_points after the initial
- *  bin_scan() call. */
+/** Task 47, Subtask 1/3/3f (Task 50: per-point, not per-voxel): one scan's state inside the sliding
+ *  window. `points` is populated once at bin_scan_points() (scan entry) and never has entries
+ *  added/removed for the rest of the scan's lifetime in the window -- only each entry's
+ *  `world_coord` changes, at a rebin event (see MultiScanWindow::rebin_stale_scans()). The optimizer
+ *  reads `points` directly (each entry IS a residual target lookup key + the point itself), never
+ *  revisiting raw scan data after the initial bin_scan_points() call. */
 struct WindowScan {
   /** Current pose estimate -- the windowed optimizer's per-scan variable. */
   Sophus::SE3d pose;
 
-  /** Subtask 3b: mean distance of raw_points from the sensor origin, computed once at bin_scan()
-   *  time. Weights the rotational contribution to cumulative_delta -- a point far from the sensor
-   *  moves more, for the same rotation, than one close to it. */
+  /** Subtask 3b: mean distance of this scan's points from the sensor origin, computed once at
+   *  bin_scan_points() time. Weights the rotational contribution to cumulative_delta -- a point far
+   *  from the sensor moves more, for the same rotation, than one close to it. */
   double r_avg = 0.0;
 
   /** Subtask 3b/3c: accumulated estimate (in meters) of the average point displacement since the
-   *  last (re-)binning, reset to 0 there. Compared against rebin_threshold to decide when
-   *  local_stats has gone stale enough to warrant recomputing from raw_points. */
+   *  last (re-)binning, reset to 0 there. Compared against rebin_threshold to decide when a point's
+   *  world_coord assignment has gone stale enough to warrant recomputing. */
   double cumulative_delta = 0.0;
 
   /** Subtask 3c/3e: threshold (meters) cumulative_delta must exceed before a re-bin is triggered.
    *  Set by set_rebin_threshold(), tighter for recently-window-joined scans. */
   double rebin_threshold = 0.0;
 
-  /** Subtask 1: per-voxel sufficient statistics in this scan's own local (sensor) frame, keyed by
-   *  the same Eigen::Vector3i/VoxelHash scheme voxel_down_sample.hpp/DecoupledScanIndexer already
-   *  use elsewhere in this codebase (deliberately not Bonxai's internal coordinate type -- see
-   *  Decision 1 in the implementation plan). Reserved/reused across re-binning events via
-   *  unordered_map::clear(), never reallocated. */
-  std::unordered_map<Eigen::Vector3i, VoxelLocalStats, cio_lio::map::VoxelHash> local_stats;
+  /** Task 50 IMU-factor follow-up: the IMU-preintegrated relative transform from this scan's
+   *  immediate TEMPORAL predecessor (the scan pushed into the window immediately before this one --
+   *  NOT necessarily its current window neighbor, if the predecessor has since been evicted) to this
+   *  scan, i.e. `predecessor_pose_at_push_time.inverse() * this_scan_predicted_pose`. Computed ONCE
+   *  by WindowedLIO::register_scan() (reusing the SAME integrate_dense() call already used for the
+   *  scan's initial pose prediction) and set at push time -- never recomputed afterward, same
+   *  "computed once, read many times" pattern as r_avg. Used by solve_window() to build a per-outer-
+   *  iteration IMU regularization factor pulling this scan and its temporal predecessor toward
+   *  mutual IMU-consistency (see windowed_optimizer.hpp's ImuRotationFactor / the IMU translation
+   *  terms folded into the ordinary residual-term list) -- the continuous, per-window-pose-pair
+   *  factor the DMSA-SLAM reference design has and this codebase's windowed solver previously
+   *  lacked entirely (Task 49's comparison finding). Only meaningful if has_imu_factor is true. */
+  Sophus::SE3d imu_relative_to_predecessor;
 
-  /** Subtask 3f: non-owning reference to this scan's raw (already deskewed) points, needed to
-   *  re-bin. Backing storage is owned by MultiScanWindow's raw-points ring buffer -- guaranteed to
-   *  outlive this WindowScan for as long as it stays in the window. */
-  const cio_lio::map::Vector3dVector* raw_points = nullptr;
+  /** False only for the very first scan ever pushed into the window (WindowedLIO's bootstrap path,
+   *  which has no predecessor to preintegrate against) -- true for every other scan. */
+  bool has_imu_factor = false;
 
-  /** Task 47 perf refactor: world-frame cache of local_stats, keyed by WORLD-frame voxel
-   *  coordinate (the same coordinate space the persistent map's own voxel grid and
-   *  MultiScanWindow's window_aggregate use -- see BonxaiLocalMap::voxel_size()'s single-source-of-
-   *  truth doc comment). Populated by refresh_world_cache(), called immediately after every
-   *  bin_scan() (push and rebin) -- NEVER recomputed mid-solve_window(), unlike a per-outer-
-   *  iteration transform_to_world() would be. Staleness is bounded by the SAME
-   *  cumulative_delta <= rebin_threshold guarantee bin_scan()/local_stats already rely on. */
-  std::unordered_map<Eigen::Vector3i, WorldVoxelCache, cio_lio::map::VoxelHash> world_cache;
+  /** Task 50: this scan's downsampled points (local/sensor frame), each carrying its current
+   *  contribution coordinate into the window's shared accumulator (MultiScanWindow::
+   *  window_aggregate_). Owned directly (no ring-buffer indirection needed -- Task 47's
+   *  raw_points_ring_/WindowScan::raw_points pointer are gone, since there is no more separate
+   *  per-scan local voxel binning step to point back to). Reserved/reused across the scan's
+   *  lifetime, never reallocated per-iteration. */
+  std::vector<ScanPoint> points;
 
-  /** This scan's pose at the moment world_cache was last (re)computed -- not read by the
-   *  optimizer directly, kept for diagnostics/tests asserting world_cache's staleness bound. */
-  Sophus::SE3d world_cache_pose;
+  /** This scan's pose at the moment `points[].world_coord` was last (re)computed -- i.e. the pose
+   *  under which every point's CURRENT contribution to window_aggregate_ was actually added. Not
+   *  read by the optimizer directly; needed by MultiScanWindow::remove_scan_points_from_aggregate()
+   *  to correctly leave-one-out exactly what was added (never a fresher recomputation, which would
+   *  violate leave_one_out()'s algebraic-inverse precondition), and kept for diagnostics/tests
+   *  asserting the staleness bound. */
+  Sophus::SE3d binned_pose;
+
+  // TEMP DEBUG (Task 50 follow-up investigation): stable identifier assigned once by
+  // MultiScanWindow::push_scan(), constant for this physical scan's entire residency in the window
+  // -- lets an offline pass reconstruct one scan's own pose trajectory across multiple
+  // register_scan() calls (a scan's `age` in the window shifts by one at every call, so age alone
+  // can't be used to track it). Remove once root-caused.
+  size_t debug_scan_id = 0;
 };
 
-/** Subtask 1: computes local_stats and r_avg from raw_points in a single O(N) pass, and resets
- *  cumulative_delta to 0. Called exactly ONCE per scan, when it enters the window --
- *  local_stats/r_avg are keyed/computed entirely from raw_points (already-deskewed, immutable for
- *  the scan's lifetime in the window) in that scan's own LOCAL frame at a FIXED voxel_size, so
- *  re-running this on a later rebin event would produce byte-for-byte the same local_stats/r_avg as
- *  before -- pure wasted O(raw points) work (found during the Task 48 perf investigation; this used
- *  to also be called on every rebin event). What actually needs refreshing on a rebin is
- *  refresh_world_cache() below (its WORLD-frame projection, which genuinely depends on the scan's
- *  current, evolving pose) -- see MultiScanWindow::rebin_stale_scans(), which only resets
- *  cumulative_delta directly and calls refresh_world_cache(), not this function. voxel_size must
- *  match the window's/persistent map's own resolution. */
-void bin_scan(WindowScan& scan, const cio_lio::map::Vector3dVector& raw_points, double voxel_size);
-
-/** Task 47 perf refactor: (re)computes scan.world_cache and scan.world_cache_pose from
- *  scan.local_stats and scan.pose -- O(number of occupied local voxels), NOT O(raw points) (unlike
- *  bin_scan()). Must be called immediately after every bin_scan() call (both at push_scan() and at
- *  a rebin event) so world_cache's staleness bound stays tied to bin_scan()'s own rebin_threshold
- *  guarantee -- calling it at any other time (e.g. mid-outer-iteration) would silently widen that
- *  bound beyond what needs_rebin()/rebin_threshold were designed to guarantee. voxel_size must
- *  match the window's/persistent map's own resolution. */
-void refresh_world_cache(WindowScan& scan, double voxel_size);
+/** Subtask 1 (Task 50: per-point, no per-scan voxel binning): copies local_points into scan.points
+ *  and computes r_avg, resetting cumulative_delta to 0. Called exactly ONCE per scan, when it enters
+ *  the window -- local_points are already deskewed/downsampled by the caller. Does NOT touch
+ *  MultiScanWindow::window_aggregate_ or assign world_coord -- that's
+ *  MultiScanWindow::add_scan_points_to_aggregate()'s job, since it requires the shared accumulator
+ *  this free function deliberately has no access to (keeps window_scan.hpp's free functions pure
+ *  per-scan, no window-level state). */
+void bin_scan_points(WindowScan& scan, const cio_lio::map::Vector3dVector& local_points);
 
 /** Subtask 3b: folds one Gauss-Newton step's tangent-space update into cumulative_delta.
  *  dx follows the same Eigen::Vector6d layout Sophus::SE3d::exp() consumes elsewhere in this
