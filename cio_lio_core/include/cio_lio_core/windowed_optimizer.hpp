@@ -195,6 +195,21 @@ struct WindowedOptimizerConfig {
   bool cost_verified_line_search = false;
 };
 
+/** Follow-up investigation (2026-08-22)/Task 53 follow-up: accumulates one point-vs-target residual
+ *  term's contribution into a scan's own 6x6 H / 6x1 b (RIGHT/body-frame perturbation Jacobian,
+ *  J = [R, -R*hat(point_local)] -- see the .cpp definition's doc comment for the full derivation and
+ *  root-cause). Exposed (not file-local) so Stage A of the two-stage alternating optimizer
+ *  (stage_a_alignment.cpp) can reuse it verbatim for its own per-scan quad-term accumulation,
+ *  instead of duplicating the Jacobian. */
+void accumulate_residual_term(const ResidualTerm& term, const Sophus::SE3d& pose, Eigen::Matrix6d& H,
+                              Eigen::Vector6d& b);
+
+/** Task 50 IMU-factor follow-up/Task 53 follow-up: rotation-only IMU regularization counterpart of
+ *  accumulate_residual_term() -- see the .cpp definition's doc comment for the residual/Jacobian
+ *  shape. Exposed for the same reason as accumulate_residual_term() above. */
+void accumulate_imu_rotation_factor(const ImuRotationFactor& factor, const Sophus::SE3d& pose, Eigen::Matrix6d& H,
+                                    Eigen::Vector6d& b);
+
 /** Task 50 (replaces Task 47's compute_residual_term_for_voxel()): the per-point fuse/gate decision,
  *  extracted into a small, directly-unit-testable free function -- costs nothing at runtime inside
  *  solve_window()'s hot loop (the compiler inlines it back). fused_all = window_total (+

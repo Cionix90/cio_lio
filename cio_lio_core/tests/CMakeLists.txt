@@ -41,6 +41,7 @@ compat_target_sources(
           test_windowed_lio.cpp
           test_windowed_lio_debug.cpp
           test_trace_jacobian.cpp
+          test_stage_equivalence.cpp
   PUBLIC
   FILE_SET
   HEADERS

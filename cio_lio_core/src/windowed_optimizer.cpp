@@ -37,8 +37,6 @@
 
 namespace cio_lio::core {
 
-namespace {
-
 /** Follow-up investigation (2026-08-22): RIGHT (body-frame) perturbation Jacobian --
  *  `scan.pose <- scan.pose * Exp(dx)` (see solve_scan_inner_loop()'s pose update), NOT a LEFT
  *  (world-frame) convention `Exp(dx) * scan.pose`. Derivation (same hat()/Exp() sign convention this
@@ -59,7 +57,9 @@ namespace {
  *  CovarianceInformedCell::get_contribution() otherwise (a rigid-transform point residual against a
  *  fixed Gaussian target) -- note that function still uses the world-frame convention (LIO's own
  *  icp() has no LM damping at all, so it was never exposed to this failure mode the same way; left
- *  unchanged there, out of this fix's scope). */
+ *  unchanged there, out of this fix's scope). Task 53 follow-up: moved out of this file's anonymous
+ *  namespace and declared in windowed_optimizer.hpp so Stage A (stage_a_alignment.cpp) can reuse it
+ *  verbatim for its own per-scan H/b accumulation, instead of duplicating the Jacobian. */
 void accumulate_residual_term(const ResidualTerm& term, const Sophus::SE3d& pose, Eigen::Matrix6d& H,
                               Eigen::Vector6d& b) {
   const Eigen::Matrix3d R = pose.rotationMatrix();
@@ -87,7 +87,8 @@ void accumulate_residual_term(const ResidualTerm& term, const Sophus::SE3d& pose
  *  ResidualTerm translation half of the same IMU factor, which DOES pick up the new R/-R*hat(0)=0
  *  Jacobian shape from the switch above -- see solve_window()'s IMU-translation-term construction).
  *  Deliberately NOT divided by any point/term count when folded into H/b (see
- *  solve_scan_inner_loop()) -- see ImuRotationFactor::weight's doc comment. */
+ *  solve_scan_inner_loop()) -- see ImuRotationFactor::weight's doc comment. Task 53 follow-up: moved
+ *  out of the anonymous namespace, see accumulate_residual_term()'s doc comment above. */
 void accumulate_imu_rotation_factor(const ImuRotationFactor& factor, const Sophus::SE3d& pose, Eigen::Matrix6d& H,
                                     Eigen::Vector6d& b) {
   const Eigen::Vector3d residual = (factor.target_rotation.inverse() * pose.so3()).log();
@@ -97,6 +98,8 @@ void accumulate_imu_rotation_factor(const ImuRotationFactor& factor, const Sophu
   H += JtW * J;
   b += JtW * residual;
 }
+
+namespace {
 
 /** Total weighted residual cost (sum of r^T*Omega*r over every term) at a given pose -- used by the
  *  cost-based stopping criterion below. Deliberately a separate, cheap pass (O(n_terms), no H/b
