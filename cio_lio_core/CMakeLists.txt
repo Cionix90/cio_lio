@@ -87,6 +87,7 @@ compat_target_sources(
     src/multi_scan_window.cpp
     src/windowed_optimizer.cpp
     src/windowed_lio.cpp
+    src/stage_a_alignment.cpp
   PUBLIC
   FILE_SET
   HEADERS
@@ -101,6 +102,7 @@ compat_target_sources(
     include/cio_lio_core/multi_scan_window.hpp
     include/cio_lio_core/windowed_optimizer.hpp
     include/cio_lio_core/windowed_lio.hpp
+    include/cio_lio_core/stage_a_alignment.hpp
   BASE_DIRS include)
 
 target_link_libraries(
