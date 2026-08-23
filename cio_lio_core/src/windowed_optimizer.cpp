@@ -299,6 +299,30 @@ std::optional<ResidualTerm> compute_residual_term_for_point(const Eigen::Vector3
   return ResidualTerm{point_local, fused_all.mean, information_from_gaussian(fused_all)};
 }
 
+void build_imu_factors_for_scan(size_t i, const std::deque<WindowScan>& scans,
+                                const std::vector<Sophus::SE3d>& poses_before_outer,
+                                double imu_translation_weight, double imu_rotation_weight,
+                                std::vector<ResidualTerm>& translation_terms,
+                                std::vector<ImuRotationFactor>& rotation_factors) {
+  translation_terms.clear();
+  rotation_factors.clear();
+  const size_t n = scans.size();
+  // scans[i]'s temporal predecessor is scans[i-1] (deque front = oldest, back = newest -- see
+  // push_scan()'s emplace_back()); its successor is scans[i+1].
+  if (i >= 1 && scans[i].has_imu_factor) {
+    const Sophus::SE3d predicted_pose = poses_before_outer[i - 1] * scans[i].imu_relative_to_predecessor;
+    translation_terms.push_back(ResidualTerm{Eigen::Vector3d::Zero(), predicted_pose.translation(),
+                                             imu_translation_weight * Eigen::Matrix3d::Identity()});
+    rotation_factors.push_back(ImuRotationFactor{predicted_pose.so3(), imu_rotation_weight});
+  }
+  if (i + 1 < n && scans[i + 1].has_imu_factor) {
+    const Sophus::SE3d predicted_pose = poses_before_outer[i + 1] * scans[i + 1].imu_relative_to_predecessor.inverse();
+    translation_terms.push_back(ResidualTerm{Eigen::Vector3d::Zero(), predicted_pose.translation(),
+                                             imu_translation_weight * Eigen::Matrix3d::Identity()});
+    rotation_factors.push_back(ImuRotationFactor{predicted_pose.so3(), imu_rotation_weight});
+  }
+}
+
 void solve_window(MultiScanWindow& window, const WindowedOptimizerConfig& config) {
   auto& scans = window.scans();
   const size_t n = scans.size();
@@ -560,32 +584,19 @@ void solve_window(MultiScanWindow& window, const WindowedOptimizerConfig& config
     }
 
     // Task 50 IMU-factor follow-up: build/refresh this outer iteration's IMU regularization terms.
-    // scans[i]'s temporal predecessor is scans[i-1] (deque front = oldest, back = newest -- see
-    // push_scan()'s emplace_back()); its successor is scans[i+1]. Both neighbors' poses are taken
-    // AT THE START of this outer iteration (poses_before_outer, already tracked for the outer-step
-    // convergence check below) and held fixed for every scan's inner loop this iteration -- the same
-    // Gauss-Seidel-style "fixed target, current pose" treatment the point-vs-map residuals already
-    // use, just refreshed every iteration instead of only at rebin.
+    // Both neighbors' poses are taken AT THE START of this outer iteration (poses_before_outer,
+    // already tracked for the outer-step convergence check below) and held fixed for every scan's
+    // inner loop this iteration -- the same Gauss-Seidel-style "fixed target, current pose"
+    // treatment the point-vs-map residuals already use, just refreshed every iteration instead of
+    // only at rebin. Task 53 follow-up: the actual per-scan construction is now
+    // build_imu_factors_for_scan() (windowed_optimizer.hpp), extracted so the two-stage
+    // alternating optimizer's Stage A can reuse it verbatim.
     if (config.imu_translation_weight > 0.0 || config.imu_rotation_weight > 0.0) {
       SCOPED_PROFILER("WindowedOptimizer::imu_factor_build");
       for (size_t i = 0; i < n; ++i) {
-        per_scan_imu_translation_terms[i].clear();
-        per_scan_imu_rotation_factors[i].clear();
-        if (i >= 1 && scans[i].has_imu_factor) {
-          const Sophus::SE3d predicted_pose = poses_before_outer[i - 1] * scans[i].imu_relative_to_predecessor;
-          per_scan_imu_translation_terms[i].push_back(
-              ResidualTerm{Eigen::Vector3d::Zero(), predicted_pose.translation(),
-                           config.imu_translation_weight * Eigen::Matrix3d::Identity()});
-          per_scan_imu_rotation_factors[i].push_back(ImuRotationFactor{predicted_pose.so3(), config.imu_rotation_weight});
-        }
-        if (i + 1 < n && scans[i + 1].has_imu_factor) {
-          const Sophus::SE3d predicted_pose =
-              poses_before_outer[i + 1] * scans[i + 1].imu_relative_to_predecessor.inverse();
-          per_scan_imu_translation_terms[i].push_back(
-              ResidualTerm{Eigen::Vector3d::Zero(), predicted_pose.translation(),
-                           config.imu_translation_weight * Eigen::Matrix3d::Identity()});
-          per_scan_imu_rotation_factors[i].push_back(ImuRotationFactor{predicted_pose.so3(), config.imu_rotation_weight});
-        }
+        build_imu_factors_for_scan(i, scans, poses_before_outer, config.imu_translation_weight,
+                                   config.imu_rotation_weight, per_scan_imu_translation_terms[i],
+                                   per_scan_imu_rotation_factors[i]);
       }
     }
 

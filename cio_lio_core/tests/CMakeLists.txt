@@ -30,6 +30,7 @@ compat_target_sources(
           test_imu_preintegration.cpp
           test_register_scan.cpp
           test_voxel_fusion.cpp
+          test_voxel_map_stats.cpp
           test_rebinning_frequency.cpp
           test_multi_scan_window.cpp
           test_window_aggregate.cpp

@@ -206,6 +206,22 @@ std::optional<ResidualTerm> compute_residual_term_for_point(const Eigen::Vector3
                                                              const std::optional<cio_lio::map::VoxelGaussian>& map_aggregate,
                                                              int min_points_per_voxel);
 
+/** Task 53 follow-up (prerequisite plumbing for the two-stage alternating window/map optimizer):
+ *  extracted from solve_window()'s per-outer-iteration IMU-factor-construction step so Stage A can
+ *  reuse it verbatim instead of duplicating the logic. Builds scan `i`'s IMU regularization terms
+ *  against its temporal predecessor/successor (`scans[i-1]`/`scans[i+1]`, whichever are in-window
+ *  and have `has_imu_factor` set), using each neighbor's pose from `poses_before_outer` (fixed for
+ *  the current outer iteration, same Gauss-Seidel "fixed target, current pose" treatment the
+ *  point-vs-map residuals already use). Clears `translation_terms`/`rotation_factors` first,
+ *  matching solve_window()'s existing per-outer-iteration refresh behavior -- a scan with no
+ *  in-window IMU-linked neighbor this call ends up with both empty, not stale entries from a
+ *  previous iteration. */
+void build_imu_factors_for_scan(size_t i, const std::deque<WindowScan>& scans,
+                                const std::vector<Sophus::SE3d>& poses_before_outer,
+                                double imu_translation_weight, double imu_rotation_weight,
+                                std::vector<ResidualTerm>& translation_terms,
+                                std::vector<ImuRotationFactor>& rotation_factors);
+
 /** Runs the windowed joint registration: for each outer iteration, derives every touched voxel's
  *  fused (window + persistent map, self-inclusive) target from window.window_aggregate() (the
  *  window's own incrementally-maintained per-voxel sum, built directly from every in-window point --
