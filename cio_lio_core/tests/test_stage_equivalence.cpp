@@ -28,6 +28,7 @@
 // consistently on both sides of the comparison.
 
 #include "cio_lio_core/stage_a_alignment.hpp"
+#include "cio_lio_core/stage_b_alignment.hpp"
 #include "cio_lio_core/voxel_map_stats.hpp"
 #include "synthetic_clouds.hpp"
 #include <catch2/catch_test_macros.hpp>
@@ -37,6 +38,7 @@
 #include <unordered_set>
 
 using cio_lio::core::compute_stage_a;
+using cio_lio::core::compute_stage_b;
 using cio_lio::core::information_from_gaussian;
 using cio_lio::core::MultiScanWindow;
 using cio_lio::map::BonxaiLocalMap;
@@ -114,4 +116,59 @@ TEST_CASE("stage_a_alignment: compute_stage_a() cost matches a direct raw-point-
   }
 
   REQUIRE_THAT(stage_a.cost, Catch::Matchers::WithinRel(reference_cost, 1e-9));
+}
+
+TEST_CASE("stage_b_alignment: compute_stage_b() cost matches a direct raw-point-residual summation",
+          "[stage_b_alignment][task53]") {
+  const auto world_points = cio_lio::tests::make_hollow_cube(/*spacing=*/0.2, /*half_extent=*/2.0);
+
+  BonxaiLocalMap<CovarianceInformedCell> map(
+      localMapConfiguration{.voxel_size = 0.8, .clipping_distance = 1000.0, .single_cell_search = false});
+  // Seed the persistent map with the SAME structure the window is registered against (identity
+  // pose, matching ground_truth_poses[0] below) -- gives realistic, non-degenerate residuals.
+  map.update(world_points, Sophus::SE3d());
+
+  const std::vector<Sophus::SE3d> ground_truth_poses = {
+      Sophus::SE3d(),
+      Sophus::SE3d(Sophus::SO3d::exp(Eigen::Vector3d(0.0, 0.0, 0.04)), Eigen::Vector3d(0.10, 0.0, 0.0)),
+      Sophus::SE3d(Sophus::SO3d::exp(Eigen::Vector3d(0.0, 0.0, 0.08)), Eigen::Vector3d(0.20, 0.05, 0.0)),
+  };
+  std::mt19937 rng(5302);
+  std::uniform_real_distribution<double> trans_noise(-0.05, 0.05);
+  std::uniform_real_distribution<double> rot_noise(-0.02, 0.02);
+
+  MultiScanWindow window(map, /*window_size=*/ground_truth_poses.size());
+  for (const auto& gt_pose : ground_truth_poses) {
+    const Vector3dVector local_points = transform_points(world_points, gt_pose.inverse());
+    const Sophus::SE3d perturbation(
+        Sophus::SO3d::exp(Eigen::Vector3d(rot_noise(rng), rot_noise(rng), rot_noise(rng))),
+        Eigen::Vector3d(trans_noise(rng), trans_noise(rng), trans_noise(rng)));
+    window.push_scan(local_points, perturbation * gt_pose);
+  }
+
+  const Sophus::SE3d delta_T(Sophus::SO3d::exp(Eigen::Vector3d(0.01, -0.02, 0.03)),
+                             Eigen::Vector3d(0.03, -0.01, 0.02));
+  constexpr int kMinMapPoints = 5;
+  const auto stage_b = compute_stage_b(window, delta_T, kMinMapPoints);
+
+  // Independent reference: every point of EVERY in-window scan (Stage B treats the whole window as
+  // one rigid block -- no scan-0 exclusion, unlike Stage A), transformed by delta_T*scan.pose,
+  // against the map's own per-voxel aggregate (only where it meets kMinMapPoints).
+  double reference_cost = 0.0;
+  for (const auto& scan : window.scans()) {
+    for (const auto& pt : scan.points) {
+      const Eigen::Vector3d representative =
+          cio_lio::map::voxel_center(pt.world_coord, window.voxel_size());
+      const auto map_stats = map.get_voxel_aggregate(representative);
+      if (!map_stats.has_value() || map_stats->count < kMinMapPoints) {
+        continue;
+      }
+      const Eigen::Matrix3d omega = information_from_gaussian(*map_stats);
+      const Eigen::Vector3d world_point = delta_T * (scan.pose * pt.local);
+      const Eigen::Vector3d residual = world_point - map_stats->mean;
+      reference_cost += residual.transpose() * omega * residual;
+    }
+  }
+
+  REQUIRE_THAT(stage_b.cost, Catch::Matchers::WithinRel(reference_cost, 1e-9));
 }
