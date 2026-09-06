@@ -72,58 +72,12 @@ void fill_point_cloud2_xyz(const std::vector<Eigen::Vector3d>& points, PointClou
   }
 }
 
-// Task 52 follow-up: same shape as create_point_cloud2_msg() above, with a 4th FLOAT32 "intensity"
-// field appended -- kept as a separate function rather than a `bool intensity` parameter on the
-// existing one, since the timestamp field's addPointField pattern above only matters for the
-// deskew-timestamp use case and mixing the two would need every caller to pass both flags.
-PointCloud2::UniquePtr create_point_cloud2_msg_with_intensity(const size_t n_points, const Header& header) {
-  PointCloud2::UniquePtr cloud_msg = std::make_unique<PointCloud2>();
-  sensor_msgs::PointCloud2Modifier modifier(*cloud_msg);
-  cloud_msg->header = header;
-  cloud_msg->header.frame_id = FixFrameId(cloud_msg->header.frame_id);
-  cloud_msg->fields.clear();
-  int offset = 0;
-  offset = addPointField(*cloud_msg, "x", 1, PointField::FLOAT32, offset);
-  offset = addPointField(*cloud_msg, "y", 1, PointField::FLOAT32, offset);
-  offset = addPointField(*cloud_msg, "z", 1, PointField::FLOAT32, offset);
-  offset = addPointField(*cloud_msg, "intensity", 1, PointField::FLOAT32, offset);
-  offset += sizeOfPointField(PointField::FLOAT32);
-
-  cloud_msg->point_step = offset;
-  cloud_msg->row_step = cloud_msg->width * cloud_msg->point_step;
-  cloud_msg->data.resize(static_cast<size_t>(cloud_msg->height) * cloud_msg->row_step);
-  modifier.resize(n_points);
-  return cloud_msg;
-}
-
-void fill_point_cloud2_xyzi(const std::vector<Eigen::Vector3d>& points, const std::vector<float>& intensities,
-                            PointCloud2& msg) {
-  sensor_msgs::PointCloud2Iterator<float> msg_x(msg, "x");
-  sensor_msgs::PointCloud2Iterator<float> msg_y(msg, "y");
-  sensor_msgs::PointCloud2Iterator<float> msg_z(msg, "z");
-  sensor_msgs::PointCloud2Iterator<float> msg_i(msg, "intensity");
-  for (size_t i = 0; i < points.size(); i++, ++msg_x, ++msg_y, ++msg_z, ++msg_i) {
-    const Eigen::Vector3d& point = points[i];
-    *msg_x = static_cast<float>(point.x());
-    *msg_y = static_cast<float>(point.y());
-    *msg_z = static_cast<float>(point.z());
-    *msg_i = intensities[i];
-  }
-}
 } // namespace
 namespace cio_lio::ros::utils {
 
 PointCloud2::UniquePtr eigen_to_point_cloud2(const std::vector<Eigen::Vector3d>& points, const Header& header) {
   PointCloud2::UniquePtr msg = create_point_cloud2_msg(points.size(), header);
   fill_point_cloud2_xyz(points, *msg);
-  return msg;
-}
-
-PointCloud2::UniquePtr eigen_to_point_cloud2_with_intensity(const std::vector<Eigen::Vector3d>& points,
-                                                             const std::vector<float>& intensities,
-                                                             const Header& header) {
-  PointCloud2::UniquePtr msg = create_point_cloud2_msg_with_intensity(points.size(), header);
-  fill_point_cloud2_xyzi(points, intensities, *msg);
   return msg;
 }
 

@@ -30,19 +30,6 @@ compat_target_sources(
           test_imu_preintegration.cpp
           test_register_scan.cpp
           test_voxel_fusion.cpp
-          test_voxel_map_stats.cpp
-          test_rebinning_frequency.cpp
-          test_multi_scan_window.cpp
-          test_window_aggregate.cpp
-          test_windowed_optimizer_convergence.cpp
-          test_windowed_optimizer_cost.cpp
-          test_windowed_optimizer_min_points.cpp
-          test_windowed_optimizer_dynamic_filter.cpp
-          test_windowed_lio.cpp
-          test_windowed_lio_debug.cpp
-          test_trace_jacobian.cpp
-          test_stage_equivalence.cpp
-          test_alternating_optimizer.cpp
   PUBLIC
   FILE_SET
   HEADERS

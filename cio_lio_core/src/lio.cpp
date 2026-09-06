@@ -141,8 +141,7 @@ Sophus::SE3d icp(const Vector3dVector& frame,
     const auto& [H, b, chi] =
         build_icp_linear_system(current_pose, frame, voxel_map, max_correspondence_distance);
 
-    // Follow-up investigation (2026-08-23, user-requested): fixed LM damping on H's diagonal, same
-    // rationale as WindowedOptimizerConfig::levenberg_marquardt_damping -- see
+    // Follow-up investigation (2026-08-23, user-requested): fixed LM damping on H's diagonal -- see
     // LIO::Config::levenberg_marquardt_damping's doc comment.
     const Eigen::Matrix6d H_damped = H + config.levenberg_marquardt_damping * Eigen::Matrix6d::Identity();
     const Eigen::Vector6d dx = H_damped.ldlt().solve(-b);

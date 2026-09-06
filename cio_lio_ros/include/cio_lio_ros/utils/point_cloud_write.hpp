@@ -29,13 +29,4 @@
 namespace cio_lio::ros::utils {
 std::unique_ptr<sensor_msgs::msg::PointCloud2> eigen_to_point_cloud2(const std::vector<Eigen::Vector3d>& points,
                                                                      const std_msgs::msg::Header& header);
-
-// Task 52 follow-up: same x/y/z layout as eigen_to_point_cloud2(), plus a 4th FLOAT32 "intensity"
-// field -- used to carry the dynamic/static voxel classification (see MultiScanWindow::
-// is_voxel_dynamic()) alongside each point, so an external viewer (e.g. rviz2's "Intensity" color
-// transformer) can visually distinguish them without a second topic. `intensities.size()` must equal
-// `points.size()`.
-std::unique_ptr<sensor_msgs::msg::PointCloud2> eigen_to_point_cloud2_with_intensity(
-    const std::vector<Eigen::Vector3d>& points, const std::vector<float>& intensities,
-    const std_msgs::msg::Header& header);
 }

@@ -60,11 +60,4 @@ Eigen::Matrix3d information_from_gaussian(const cio_lio::map::VoxelGaussian& gau
   return covariance.inverse();
 }
 
-Eigen::Matrix3d normalized_covariance(const cio_lio::map::VoxelGaussian& gaussian) {
-  if (gaussian.count < 2) {
-    return Eigen::Matrix3d::Zero();
-  }
-  return gaussian.covariance_sum / (static_cast<double>(gaussian.count) - 1);
-}
-
 } // namespace cio_lio::core

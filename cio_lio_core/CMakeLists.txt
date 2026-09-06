@@ -83,13 +83,6 @@ compat_target_sources(
     src/preprocess_scan.cpp
     src/process_timestamps.cpp
     src/voxel_map_stats.cpp
-    src/window_scan.cpp
-    src/multi_scan_window.cpp
-    src/windowed_optimizer.cpp
-    src/windowed_lio.cpp
-    src/stage_a_alignment.cpp
-    src/stage_b_alignment.cpp
-    src/alternating_optimizer.cpp
   PUBLIC
   FILE_SET
   HEADERS
@@ -100,13 +93,6 @@ compat_target_sources(
     include/cio_lio_core/process_timestamps.hpp
     include/cio_lio_core/profiler.hpp
     include/cio_lio_core/voxel_map_stats.hpp
-    include/cio_lio_core/window_scan.hpp
-    include/cio_lio_core/multi_scan_window.hpp
-    include/cio_lio_core/windowed_optimizer.hpp
-    include/cio_lio_core/windowed_lio.hpp
-    include/cio_lio_core/stage_a_alignment.hpp
-    include/cio_lio_core/stage_b_alignment.hpp
-    include/cio_lio_core/alternating_optimizer.hpp
   BASE_DIRS include)
 
 target_link_libraries(
