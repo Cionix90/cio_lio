@@ -82,6 +82,7 @@ compat_target_sources(
     src/lio.cpp
     src/preprocess_scan.cpp
     src/process_timestamps.cpp
+    src/voxel_map_stats.cpp
   PUBLIC
   FILE_SET
   HEADERS
@@ -91,6 +92,7 @@ compat_target_sources(
     include/cio_lio_core/preprocess_scan.hpp
     include/cio_lio_core/process_timestamps.hpp
     include/cio_lio_core/profiler.hpp
+    include/cio_lio_core/voxel_map_stats.hpp
   BASE_DIRS include)
 
 target_link_libraries(

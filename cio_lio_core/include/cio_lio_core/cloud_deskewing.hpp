@@ -25,8 +25,15 @@
 #pragma once
 
 #include "cio_lio_core/imu_preintegration.hpp"
+#include "cio_lio_map/util.hpp"
+#include <algorithm>
+#include <concepts>
+#include <unordered_map>
 
 namespace cio_lio::core {
+using cio_lio::map::Nsec;
+using cio_lio::map::TimestampVector;
+using cio_lio::map::Vector3dVector;
 
 /** Interpolates the dense IMU-rate trajectory `traj` at time `t` (seconds): LERP on
  *  translation, SLERP on rotation quaternions, between the two dense-trajectory poses
@@ -34,15 +41,58 @@ namespace cio_lio::core {
  *  `traj` must not be empty.
  *
  *  Deliberately a binary search (std::upper_bound), not a hand-maintained monotonic
- *  cursor: the existing deskew_scan() (lio.cpp) queries a `relative_pose_at_time`-style
- *  functor once with the scan's end time *before* iterating scan points in whatever
- *  order they arrive in the (downsampled, not timestamp-order-guaranteed) point cloud --
- *  a shared monotonic cursor across that mixed access pattern would silently break. The
- *  dense trajectory is tiny (tens of samples per scan, see
- *  DenseTrajectoryBuffer/ImuSampleBuffer's reserve() sizing), so O(log n) per query is
- *  cheap and this stays a drop-in replacement for the closed-form relative_motion()
- *  functor deskew_scan() and DecoupledScanIndexer::compute() already expect (Nsec ->
- *  Sophus::SE3d, composed by the caller against the scan-start pose). */
+ *  cursor: deskew_scan() below queries a `relative_pose_at_time`-style functor once with
+ *  the scan's end time *before* iterating scan points in whatever order they arrive in
+ *  the (downsampled, not timestamp-order-guaranteed) point cloud -- a shared monotonic
+ *  cursor across that mixed access pattern would silently break. The dense trajectory is
+ *  tiny (tens of samples per scan, see DenseTrajectoryBuffer/ImuSampleBuffer's reserve()
+ *  sizing), so O(log n) per query is cheap and this stays a drop-in replacement for the
+ *  closed-form relative_motion() functor deskew_scan() and DecoupledScanIndexer::compute()
+ *  already expect (Nsec -> Sophus::SE3d, composed by the caller against the scan-start
+ *  pose). */
 Sophus::SE3d interpolate(const DenseTrajectoryBuffer& traj, double t);
+
+/** Deskews frame by composing, per point, the relative motion (from relative_pose_at_time,
+ *  typically interpolate() above bound against a DenseTrajectoryBuffer) between that point's own
+ *  timestamp and the scan's end_time. time_bucket_eps_s > 0 (Task 30, Option 2) buckets per-point
+ *  timestamps within that epsilon so the expensive relative_pose_at_time() call (a real
+ *  Sophus::SE3d::exp()/SLERP) runs once per bucket instead of once per raw point -- mirrors glim's
+ *  CloudDeskewing::deskew. Originally private to LIO's own preprocess() pipeline (lio.cpp); moved
+ *  here (Task 47) so the windowed multi-scan registration's own per-scan deskewing can reuse it
+ *  exactly rather than duplicating it. */
+template <typename Functor>
+  requires requires(Functor f, Nsec stamp) {
+    { f(stamp) } -> std::same_as<Sophus::SE3d>;
+  }
+Vector3dVector deskew_scan(const Vector3dVector& frame, const TimestampVector& timestamps, const Nsec end_time,
+                           const Functor& relative_pose_at_time, const double time_bucket_eps_s = 0.0) {
+  const Sophus::SE3d scan_to_scan_motion_inverse = relative_pose_at_time(end_time).inverse();
+
+  if (time_bucket_eps_s <= 0.0) {
+    Vector3dVector deskewed(frame.size());
+    std::transform(frame.cbegin(), frame.cend(), timestamps.cbegin(), deskewed.begin(),
+                   [&](const Eigen::Vector3d& point, const Nsec timestamp) {
+                     return (scan_to_scan_motion_inverse * relative_pose_at_time(timestamp)) * point;
+                   });
+    return deskewed;
+  }
+
+  const int64_t bucket_ns = static_cast<int64_t>(time_bucket_eps_s * 1e9);
+  std::unordered_map<int64_t, Sophus::SE3d> bucket_pose_cache;
+  // Task 38: the number of distinct buckets is bounded by (scan duration / time_bucket_eps_s), order
+  // ~100 for typical scan durations and the shipped eps -- not frame.size().
+  constexpr size_t kTypicalBucketCountReserve = 256;
+  bucket_pose_cache.reserve(kTypicalBucketCountReserve);
+  Vector3dVector deskewed(frame.size());
+  for (size_t i = 0; i < frame.size(); ++i) {
+    const int64_t bucket_key = timestamps[i].count() / bucket_ns;
+    auto [it, inserted] = bucket_pose_cache.try_emplace(bucket_key, Sophus::SE3d{});
+    if (inserted) {
+      it->second = scan_to_scan_motion_inverse * relative_pose_at_time(timestamps[i]);
+    }
+    deskewed[i] = it->second * frame[i];
+  }
+  return deskewed;
+}
 
 } // namespace cio_lio::core

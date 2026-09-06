@@ -221,7 +221,8 @@ if(NOT CIO_LIO_ROS_FETCH_CONTENT_DEPS AND CIO_LIO_ROS_CORE_IS_IMPORTED
     cio_lio_msgs)
 endif()
 
-install(TARGETS cio_lio_online_node_component cio_lio_online_imu_rate_node_component cio_lio_offline_node
+install(TARGETS cio_lio_online_node_component cio_lio_online_imu_rate_node_component
+                cio_lio_offline_node
         LIBRARY DESTINATION lib
         RUNTIME DESTINATION lib/${PROJECT_NAME})
 

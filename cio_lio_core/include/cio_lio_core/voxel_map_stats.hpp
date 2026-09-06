@@ -1,0 +1,46 @@
+/*
+ * MIT License
+ *
+ * Copyright (c) 2025 Jacopo Cioni.
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+#pragma once
+#include "cio_lio_map/voxel_gaussian.hpp"
+#include <Eigen/Core>
+
+namespace cio_lio::core {
+
+/** Task 50: the algebraic inverse of cio_lio::map::merge_gaussians() -- given the fusion of all
+ *  sources (fused_all) and one particular source (excluded), recovers the fusion of every *other*
+ *  source, without re-fusing from scratch. Returns an empty (count == 0) aggregate if excluded was
+ *  the only contributor to fused_all (n_a <= 0 -- no correction possible, caller must skip this
+ *  voxel). */
+cio_lio::map::VoxelGaussian leave_one_out(const cio_lio::map::VoxelGaussian& fused_all,
+                                          const cio_lio::map::VoxelGaussian& excluded);
+
+/** Normalizes a Gaussian's raw covariance_sum into an information (inverse-covariance) matrix, for
+ *  weighting a residual against it -- same convention (variance floor, minimum-points fallback to
+ *  identity) as CovarianceInformedCell::compute_covariance()/update_information(), so a residual
+ *  built from this is weighted consistently with how the existing point-to-cell ICP weights its own
+ *  residuals. */
+Eigen::Matrix3d information_from_gaussian(const cio_lio::map::VoxelGaussian& gaussian);
+
+} // namespace cio_lio::core

@@ -1,7 +1,9 @@
 #pragma once
 
+#include "cio_lio_map/voxel_gaussian.hpp"
 #include <Eigen/Core>
 #include <Eigen/Dense>
+#include <sophus/se3.hpp>
 #include <vector>
 
 namespace cio_lio::map {
@@ -28,10 +30,27 @@ namespace cio_lio::map {
              *  aggregate, without revisiting those points individually. A no-op when other_count <= 0. */
             void merge_aggregate(const Eigen::Vector3d& other_mean, const Eigen::Matrix3d& other_covariance_sum,
                                   int other_count);
+            /** Task 47: the read-side counterpart of merge_aggregate() -- returns this cell's own
+             *  running aggregate (raw covariance_sum, same unnormalized convention as
+             *  merge_aggregate()'s inputs and VoxelGaussian in general), so a caller can fold the
+             *  persistent map's existing knowledge of a voxel into a fresh fuse()/leave_one_out()
+             *  computation without going through the normalized get_information() path. Not part of
+             *  the generic VoxelCellType concept (CovarianceInformedCell-specific, matching
+             *  BonxaiLocalMap's single current instantiation). */
+            VoxelGaussian get_aggregate() const;
             void get_points(PointList& points) const;
             void get_information(visualizeInformation& info) const;
             void update_information();
-            void get_contribution(const Eigen::Vector3d& point, LinearSystem& ls) const;
+            /** Follow-up investigation (2026-08-23, user-requested): `point_local` is the query point
+             *  in the CALLER's local (sensor/body) frame, BEFORE `pose` is applied -- not a
+             *  pre-transformed world-frame point, as this took before. Builds a RIGHT (body-frame)
+             *  perturbation Jacobian `J = [R, -R*hat(point_local)]` (R = pose.rotationMatrix()) against
+             *  this cell's own mean_/information_matrix_, matching the same fix already validated in
+             *  WindowedOptimizer's accumulate_residual_term() -- a LEFT (world-frame) Jacobian's
+             *  conditioning degrades quadratically with distance from the odom-frame origin, since it
+             *  depends on the unbounded world-frame point rather than the sensor-range-bounded local
+             *  one. See get_contribution()'s .cpp implementation for the full derivation. */
+            void get_contribution(const Eigen::Vector3d& point_local, const Sophus::SE3d& pose, LinearSystem& ls) const;
             double get_distance(const Eigen::Vector3d& point) const;
             static constexpr std::size_t maxPointsPerVoxel = cio_lio::map::kMaxPointsPerVoxel;
         private:

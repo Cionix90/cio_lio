@@ -71,6 +71,7 @@ void fill_point_cloud2_xyz(const std::vector<Eigen::Vector3d>& points, PointClou
     *msg_z = static_cast<float>(point.z());
   }
 }
+
 } // namespace
 namespace cio_lio::ros::utils {
 

@@ -57,51 +57,8 @@ inline void transform_points(const Sophus::SE3d& T, Vector3dVector& points) {
   std::transform(points.begin(), points.end(), points.begin(), [&](const auto& point) { return T * point; });
 }
 
-template <typename Functor>
-  requires requires(Functor f, Nsec stamp) {
-    { f(stamp) } -> std::same_as<Sophus::SE3d>;
-  }
-Vector3dVector deskew_scan(const Vector3dVector& frame,
-                           const TimestampVector& timestamps,
-                           const Nsec end_time,
-                           const Functor& relative_pose_at_time,
-                           const double time_bucket_eps_s = 0.0) {
-  const Sophus::SE3d scan_to_scan_motion_inverse = relative_pose_at_time(end_time).inverse();
-
-  if (time_bucket_eps_s <= 0.0) {
-    Vector3dVector deskewed(frame.size());
-    std::transform(frame.cbegin(), frame.cend(), timestamps.cbegin(), deskewed.begin(),
-                   [&](const Eigen::Vector3d& point, const Nsec timestamp) {
-                     return (scan_to_scan_motion_inverse * relative_pose_at_time(timestamp)) * point;
-                   });
-    return deskewed;
-  }
-
-  // Task 30, Option 2: bucket per-point timestamps within time_bucket_eps_s so the expensive
-  // relative_pose_at_time() (a real Sophus::SE3d::exp()) runs once per bucket instead of once per
-  // raw point, then apply the cached pose via a cheap lookup + transform. Mirrors glim's
-  // CloudDeskewing::deskew (0.1ms-deduplicated bucket table + SLERP-once-per-bucket).
-  const int64_t bucket_ns = static_cast<int64_t>(time_bucket_eps_s * 1e9);
-  std::unordered_map<int64_t, Sophus::SE3d> bucket_pose_cache;
-  // Task 38: the number of distinct buckets is bounded by (scan duration / time_bucket_eps_s), order
-  // ~100 for typical scan durations and the shipped eps -- not frame.size() (hundreds, post-downsample
-  // on the default path), which was reserving a hash table sized for a bucket count that never occurs.
-  constexpr size_t kTypicalBucketCountReserve = 256;
-  bucket_pose_cache.reserve(kTypicalBucketCountReserve);
-  Vector3dVector deskewed(frame.size());
-  for (size_t i = 0; i < frame.size(); ++i) {
-    const int64_t bucket_key = timestamps[i].count() / bucket_ns;
-    // Task 38: cache the fully-composed pose (scan_to_scan_motion_inverse * relative_pose), not just
-    // relative_pose_at_time()'s raw result -- that composition is identical for every point sharing a
-    // bucket, so this hoists it out of the per-point path instead of recomputing it on every iteration.
-    auto [it, inserted] = bucket_pose_cache.try_emplace(bucket_key, Sophus::SE3d{});
-    if (inserted) {
-      it->second = scan_to_scan_motion_inverse * relative_pose_at_time(timestamps[i]);
-    }
-    deskewed[i] = it->second * frame[i];
-  }
-  return deskewed;
-}
+// deskew_scan() moved to cloud_deskewing.hpp (Task 47) so the windowed multi-scan registration's
+// own per-scan deskewing can reuse it directly instead of duplicating it.
 
 using LinearSystem = std::tuple<Eigen::Matrix6d, Eigen::Vector6d, double>;
 LinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
@@ -142,8 +99,12 @@ LinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
           // Compute data association and linear system
           LinearSystem ls;
           double closest_distance = 0.0;
-          const Eigen::Vector3d transformed_point = current_pose * point;
-          if(voxel_map.get_closest_neighbor(accessor, transformed_point,ls,closest_distance))
+          // Follow-up investigation (2026-08-23, user-requested): `point` is already the LOCAL-frame
+          // point -- pass it (and current_pose separately) instead of pre-transforming it to world
+          // frame here, so CovarianceInformedCell::get_contribution() can build a RIGHT (body-frame)
+          // perturbation Jacobian. get_closest_neighbor() still does the spatial lookup in world frame
+          // internally (computing pose * point_local itself). See that method's doc comment.
+          if(voxel_map.get_closest_neighbor(accessor, point, current_pose, ls, closest_distance))
           {
             if (closest_distance < max_correspondence_distance) {
               const auto& [H, b, chi] = ls;
@@ -180,8 +141,16 @@ Sophus::SE3d icp(const Vector3dVector& frame,
     const auto& [H, b, chi] =
         build_icp_linear_system(current_pose, frame, voxel_map, max_correspondence_distance);
 
-    const Eigen::Vector6d dx = H.ldlt().solve(-b);
-    current_pose = Sophus::SE3d::exp(dx) * current_pose;
+    // Follow-up investigation (2026-08-23, user-requested): fixed LM damping on H's diagonal -- see
+    // LIO::Config::levenberg_marquardt_damping's doc comment.
+    const Eigen::Matrix6d H_damped = H + config.levenberg_marquardt_damping * Eigen::Matrix6d::Identity();
+    const Eigen::Vector6d dx = H_damped.ldlt().solve(-b);
+    // Follow-up investigation (2026-08-23, user-requested): RIGHT (body-frame) perturbation update,
+    // pairing build_icp_linear_system()'s new J = [R, -R*hat(point_local)] Jacobian (see
+    // CovarianceInformedCell::get_contribution()'s doc comment) -- was `Sophus::SE3d::exp(dx) *
+    // current_pose` (LEFT/world-frame), which is what the OLD `J = [I, -hat(point_world)]` Jacobian
+    // paired with.
+    current_pose = current_pose * Sophus::SE3d::exp(dx);
 
     if (dx.norm() < config.convergence_criterion || i == (config.max_iterations - 1)) {
       // TODO: proper debug logging
