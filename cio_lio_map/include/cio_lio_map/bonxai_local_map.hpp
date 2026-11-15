@@ -33,6 +33,10 @@ namespace cio_lio::map
         double voxel_size;
         double clipping_distance;
         bool single_cell_search = true;
+        // Points sorted by voxel, one CellType::addScanGroup() per cell per scan (cio_lio_step.md §6.1 #1-2).
+        bool grouped_update = false;
+        // Far-cell removal every k updates (§6.2 #9); 1 = every scan.
+        int clip_every = 1;
     };
     class covarianceInformation
     {
@@ -148,9 +152,13 @@ namespace cio_lio::map
             double voxel_size() const { return voxelgrid_->voxelSize(); }
         private:
             void add_points( const std::vector<Eigen::Vector3d>& points);
+            void addPointsGrouped(const std::vector<Eigen::Vector3d>& points);
             void update_cells();
             double clipping_distance_;
             bool single_cell_search_;
+            bool m_grouped_update;
+            int m_clip_every;
+            int m_updates_since_clip{0};
             std::unique_ptr<Bonxai::VoxelGrid<CellType>> voxelgrid_;
             static constexpr int kUpdateEveryNPoints = 8;
             /** Task 38: fixed-size buffer instead of a std::list -- avoids one heap alloc/dealloc per

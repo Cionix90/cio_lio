@@ -1,5 +1,6 @@
 #pragma once
 #include <concepts>
+#include <span>
 #include <vector>
 #include <Eigen/Core>
 #include <Eigen/Dense>
@@ -43,5 +44,8 @@ namespace cio_lio::map {
         { b.get_points(points) } -> std::same_as<void>;
         { a.get_information(info)} -> std::same_as<void>;
         { b.get_information(info)} -> std::same_as<void>;
+        { a.addScanGroup(std::span<const Eigen::Vector3d>{}) } -> std::same_as<void>;
+        // Inactive cells (e.g. younger than map_min_scans) are not ICP correspondences.
+        { b.isActive() } -> std::same_as<bool>;
     };
 }

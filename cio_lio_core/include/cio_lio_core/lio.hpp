@@ -8,6 +8,7 @@
 #include "cio_lio_core/imu_preintegration.hpp"
 #include <mutex>
 #include <optional>
+#include <string>
 #include <tbb/task_arena.h>
 namespace cio_lio::core  {
     using cio_lio::map::BonxaiLocalMap;
@@ -172,6 +173,32 @@ namespace cio_lio::core  {
          *  configuration; default off preserves the simpler single-resolution pipeline for anyone
          *  not tuning for this trade-off. */
         bool use_decoupled_downsampling = false;
+
+        // --- Cell models of cio_lio_step.md (§2-6). Defaults reproduce the original algorithm. ---
+        /** "p2d" (point-to-distribution, original) or "quad_n" (per-cell model: plane/quadric/gaussian). */
+        std::string residual = "p2d";
+        double residual_sigma = 0.05;
+        bool quad_n_floor = true;
+        /** Thickness threshold tau [m]. */
+        double quad_n_cls = 0.03;
+        /** 0 = B (planes+quadrics+gaussians), 3/4 = A (absolute/relative), 5/6 = C (early/mature quadrics). */
+        int quad_n_cls_mode = 0;
+        double quad_n_cls_ratio = 0.05;
+        double quad_n_sel = 0.5;
+        int quad_n_fit = 2;
+        /** After ICP the map receives every deskewed point in [min_range, max_range], not only keypoints. */
+        bool map_all_points = false;
+        /** The n points a scan puts in one cell weigh min(1, 1/n) each. */
+        bool map_scan_weight = false;
+        int map_min_scans = 5;
+        /** Stop ICP half way through a 2-cycle (two consecutive, nearly opposite steps below 1e-3). */
+        bool icp_cycle_stop = false;
+        /** Remove far cells every k map updates (approximate, §6.2 #9). */
+        int map_clip_every = 1;
+        /** At most m points per scan and cell in the 4th-order moments, 0 = no cap (approximate, §6.2 #10). */
+        int quad_n_mom_cap = 0;
+        /** Newton iterations for the foot on the quadric; 1 = Sampson distance (approximate, §6.2 #11). */
+        int quad_n_foot_iters = 30;
     };
     /** Configuration parameters. */
   Config config;
@@ -199,6 +226,8 @@ namespace cio_lio::core  {
     Vector3dVector filtered_frame;
     /** ICP correspondence-search keypoints. */
     Vector3dVector keypoints;
+    /** Every clipped, deskewed point of the scan -- filled only when config.map_all_points is set. */
+    Vector3dVector map_points;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
     double preprocess_time_ms = 0.0;
     double clip_time_ms = 0.0;

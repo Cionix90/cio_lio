@@ -3,6 +3,9 @@
 #include "bonxai/grid_coord.hpp"
 #include <Eigen/src/Core/Matrix.h>
 #include <algorithm>
+#include <cstdint>
+#include <span>
+#include <stdexcept>
 #include <limits>
 #include "cio_lio_map/covariance_informed_cell.hpp"
 #include <tbb/blocked_range.h>
@@ -12,6 +15,51 @@ namespace {
 // Task 33: same serial-fallback convention used elsewhere in this codebase -- avoids tbb::parallel_for
 // overhead on the small batches a single scan often produces.
 constexpr size_t kTransformParallelThreshold = 1024;
+constexpr size_t kGroupGrainSize = 16;
+constexpr std::int64_t COORD_OFFSET = std::int64_t{1} << 20;
+constexpr std::uint64_t COORD_MASK = (std::uint64_t{1} << 21) - 1;
+constexpr std::size_t RADIX_BITS = 16;
+constexpr std::size_t RADIX_BUCKETS = std::size_t{1} << RADIX_BITS;
+
+std::uint64_t packCoordComponent(std::int32_t value) {
+  const std::int64_t shifted = static_cast<std::int64_t>(value) + COORD_OFFSET;
+  if (shifted < 0 || shifted > static_cast<std::int64_t>(COORD_MASK)) {
+    throw std::out_of_range("BonxaiLocalMap: voxel coordinate out of the 21-bit grouping key range.");
+  }
+  return static_cast<std::uint64_t>(shifted);
+}
+
+std::uint64_t packCoord(const Bonxai::CoordT& coord) {
+  return (packCoordComponent(coord.x) << 42) | (packCoordComponent(coord.y) << 21) | packCoordComponent(coord.z);
+}
+
+// Stable LSD radix sort (4 passes of 16 bits over the 63-bit key): equal keys keep acquisition order.
+std::vector<std::uint32_t> radixSortedOrder(const std::vector<std::uint64_t>& keys) {
+  const std::size_t count = keys.size();
+  std::vector<std::uint32_t> order(count);
+  std::vector<std::uint32_t> scratch(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    order[i] = static_cast<std::uint32_t>(i);
+  }
+  std::vector<std::size_t> histogram(RADIX_BUCKETS);
+  for (std::size_t shift = 0; shift < 64; shift += RADIX_BITS) {
+    std::fill(histogram.begin(), histogram.end(), 0);
+    for (const std::uint32_t index : order) {
+      ++histogram[(keys[index] >> shift) & (RADIX_BUCKETS - 1)];
+    }
+    std::size_t running = 0;
+    for (std::size_t& bucket : histogram) {
+      const std::size_t bucket_count = bucket;
+      bucket = running;
+      running += bucket_count;
+    }
+    for (const std::uint32_t index : order) {
+      scratch[histogram[(keys[index] >> shift) & (RADIX_BUCKETS - 1)]++] = index;
+    }
+    order.swap(scratch);
+  }
+  return order;
+}
 } // namespace
 
 namespace {
@@ -108,8 +156,58 @@ namespace cio_lio::map
     BonxaiLocalMap<CellType>::BonxaiLocalMap(const localMapConfiguration& config):
     clipping_distance_(config.clipping_distance),
     single_cell_search_(config.single_cell_search),
+    m_grouped_update{config.grouped_update},
+    m_clip_every{std::max(1, config.clip_every)},
     voxelgrid_(std::make_unique<Bonxai::VoxelGrid<CellType>>(config.voxel_size))
     {}
+
+    template <VoxelCellType CellType>
+    void BonxaiLocalMap<CellType>::addPointsGrouped(const std::vector<Eigen::Vector3d>& points)
+    {
+        const std::size_t count = points.size();
+        if (count == 0) {
+            return;
+        }
+        std::vector<Bonxai::CoordT> coords(count);
+        std::vector<std::uint64_t> keys(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            coords[i] = voxelgrid_->posToCoord(points[i]);
+            keys[i] = packCoord(coords[i]);
+        }
+        const std::vector<std::uint32_t> order = radixSortedOrder(keys);
+
+        std::vector<Eigen::Vector3d> sorted_points(count);
+        std::vector<std::size_t> group_starts;
+        for (std::size_t k = 0; k < count; ++k) {
+            sorted_points[k] = points[order[k]];
+            if (k == 0 || keys[order[k]] != keys[order[k - 1]]) {
+                group_starts.push_back(k);
+            }
+        }
+        const std::size_t num_groups = group_starts.size();
+        group_starts.push_back(count);
+
+        // Cell creation mutates the tree, so it stays serial; leaf storage never moves afterwards,
+        // which keeps the collected pointers valid for the parallel per-cell updates below.
+        std::vector<CellType*> cells(num_groups, nullptr);
+        typename Bonxai::VoxelGrid<CellType>::Accessor accessor = voxelgrid_->createAccessor();
+        for (std::size_t g = 0; g < num_groups; ++g) {
+            const Bonxai::CoordT& coord = coords[order[group_starts[g]]];
+            CellType* cell = accessor.value(coord);
+            if (cell == nullptr) {
+                accessor.setValue(coord, CellType());
+                cell = accessor.value(coord);
+            }
+            cells[g] = cell;
+        }
+        tbb::parallel_for(tbb::blocked_range<std::size_t>(0, num_groups, kGroupGrainSize),
+                          [&](const tbb::blocked_range<std::size_t>& range) {
+                              for (std::size_t g = range.begin(); g < range.end(); ++g) {
+                                  cells[g]->addScanGroup(std::span<const Eigen::Vector3d>(
+                                      sorted_points.data() + group_starts[g], group_starts[g + 1] - group_starts[g]));
+                              }
+                          });
+    }
     template <VoxelCellType CellType>
     void BonxaiLocalMap<CellType>::clear()
     {
@@ -254,8 +352,15 @@ namespace cio_lio::map
                 transformed_points[i] = pose * points[i];
             }
         }
-        add_points(transformed_points);
-        remove_points_far_from_location(pose.translation());
+        if (m_grouped_update) {
+            addPointsGrouped(transformed_points);
+        } else {
+            add_points(transformed_points);
+        }
+        if (++m_updates_since_clip >= m_clip_every) {
+            remove_points_far_from_location(pose.translation());
+            m_updates_since_clip = 0;
+        }
         if (++updates_since_last_release_ >= kReleaseMemoryEveryNUpdates) {
             release_unused_memory();
             updates_since_last_release_ = 0;
@@ -309,15 +414,16 @@ namespace cio_lio::map
     void BonxaiLocalMap<CellType>::remove_points_far_from_location(const Eigen::Vector3d& origin)
     {
         typename Bonxai::VoxelGrid<CellType>::Accessor accessor = voxelgrid_->createAccessor();
-        voxelgrid_->forEachCell([&accessor, &origin, this](const CellType& cov_info, const Bonxai::CoordT& coord)
+        // Distance from the mean only, no covariance recomputation (cio_lio_step.md §6.1 #3).
+        voxelgrid_->forEachCell([&accessor, &origin, this](const CellType& cell, const Bonxai::CoordT& coord)
         {
-            Eigen::Vector3d mean;
-            Eigen::Matrix3d covariance;
-            int point_num = 0;
-            visualizeInformation visual_info;
-            cov_info.get_information(visual_info);
-            if((std::get<0>(visual_info) - origin).norm() > clipping_distance_)
+            if(cell.get_distance(origin) > clipping_distance_)
             {
+                // setCellOff keeps the content: reset it so any heap-held quadric data is freed now.
+                CellType* stored = accessor.value(coord);
+                if (stored != nullptr) {
+                    *stored = CellType();
+                }
                 accessor.setCellOff(coord);
             }
         });
@@ -339,7 +445,7 @@ namespace cio_lio::map
         if(single_cell_search_)
         {
             const CellType* cell = accessor.value(coord);
-            if(cell != nullptr)
+            if(cell != nullptr && cell->isActive())
             {
                 closest_distance = cell->get_distance(query);
                 closest_coord = coord;
@@ -352,7 +458,7 @@ namespace cio_lio::map
                 Bonxai::CoordT neighbor_coord = coord + shift;
 
                 const CellType* cell = accessor.value(neighbor_coord);
-                if(cell != nullptr)
+                if(cell != nullptr && cell->isActive())
                 {
                     double distance = cell->get_distance(query);
                     if(distance < closest_distance)

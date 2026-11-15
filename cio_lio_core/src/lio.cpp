@@ -61,7 +61,64 @@ inline void transform_points(const Sophus::SE3d& T, Vector3dVector& points) {
 // own per-scan deskewing can reuse it directly instead of duplicating it.
 
 using LinearSystem = std::tuple<Eigen::Matrix6d, Eigen::Vector6d, double>;
-LinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
+using CountedLinearSystem = std::tuple<Eigen::Matrix6d, Eigen::Vector6d, double, int>;
+
+cio_lio::map::ResidualType parse_residual(const std::string& residual) {
+  if (residual == "p2d") {
+    return cio_lio::map::ResidualType::P2D;
+  }
+  if (residual == "quad_n") {
+    return cio_lio::map::ResidualType::QUAD_N;
+  }
+  throw std::invalid_argument("LIO::Config::residual must be 'p2d' or 'quad_n', got '" + residual + "'.");
+}
+
+cio_lio::map::ClassificationMode parse_classification_mode(int mode) {
+  using cio_lio::map::ClassificationMode;
+  switch (mode) {
+    case 0: return ClassificationMode::THICKNESS_WITH_QUADRIC;
+    case 3: return ClassificationMode::PLANE_OR_GAUSSIAN_ABSOLUTE;
+    case 4: return ClassificationMode::PLANE_OR_GAUSSIAN_RELATIVE;
+    case 5: return ClassificationMode::QUADRIC_OR_GAUSSIAN;
+    case 6: return ClassificationMode::QUADRIC_OR_GAUSSIAN_MATURE;
+    default:
+      throw std::invalid_argument("LIO::Config::quad_n_cls_mode must be 0, 3, 4, 5 or 6, got " +
+                                  std::to_string(mode) + ".");
+  }
+}
+
+// Configures the process-wide cell model (CovarianceInformedCell::setModelConfig) and returns the map
+// configuration; quad_n always uses the grouped per-scan update, since its scan counter lives there.
+cio_lio::map::localMapConfiguration configure_map(const LIO::Config& config) {
+  if (config.quad_n_fit != 2) {
+    throw std::invalid_argument("LIO::Config::quad_n_fit: only the constrained fit (2) is implemented.");
+  }
+  cio_lio::map::CellModelConfig cell;
+  cell.residual = parse_residual(config.residual);
+  cell.residual_sigma = config.residual_sigma;
+  cell.quad_n_floor = config.quad_n_floor;
+  cell.quad_n_cls = config.quad_n_cls;
+  cell.quad_n_cls_mode = parse_classification_mode(config.quad_n_cls_mode);
+  cell.quad_n_cls_ratio = config.quad_n_cls_ratio;
+  cell.quad_n_sel = config.quad_n_sel;
+  cell.quad_n_fit = config.quad_n_fit;
+  cell.map_min_scans = config.map_min_scans;
+  cell.map_scan_weight = config.map_scan_weight;
+  cell.quad_n_mom_cap = config.quad_n_mom_cap;
+  cell.quad_n_foot_iters = config.quad_n_foot_iters;
+  cell.voxel_size = effective_voxel_size(config);
+  CovarianceInformedCell::setModelConfig(cell);
+
+  const bool grouped = cell.residual == cio_lio::map::ResidualType::QUAD_N || config.map_scan_weight ||
+                       config.map_all_points;
+  return cio_lio::map::localMapConfiguration{.voxel_size = effective_voxel_size(config),
+                                             .clipping_distance = config.max_range,
+                                             .single_cell_search = config.single_cell_search,
+                                             .grouped_update = grouped,
+                                             .clip_every = config.map_clip_every};
+}
+
+CountedLinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
                                      const cio_lio::core::Vector3dVector& frame,
                                      const cio_lio::core::BonxaiLocalMap<CovarianceInformedCell>& voxel_map,
                                      const double& max_correspondence_distance) {
@@ -119,11 +176,14 @@ LinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
       linear_system_reduce);
 
   if (num_correspondences == 0) {
-    throw std::runtime_error("Number of correspondences are 0.");
+    return {Eigen::Matrix6d::Zero(), Eigen::Vector6d::Zero(), 0.0, 0};
   }
 
-  return {H_icp / num_correspondences, b_icp / num_correspondences, 0.5 * chi_icp};
+  return {H_icp / num_correspondences, b_icp / num_correspondences, 0.5 * chi_icp, num_correspondences};
 }
+
+constexpr double CYCLE_STEP_THRESHOLD = 1e-3;
+constexpr double CYCLE_OPPOSITE_COSINE = -0.9;
 
 Sophus::SE3d icp(const Vector3dVector& frame,
                  const BonxaiLocalMap<CovarianceInformedCell>& voxel_map,
@@ -136,15 +196,32 @@ Sophus::SE3d icp(const Vector3dVector& frame,
       effective_scan_voxel_size(config) * config.max_correspondence_distance_multiplier;
 
   Sophus::SE3d current_pose = initial_guess;
+  Eigen::Vector6d previous_dx = Eigen::Vector6d::Zero();
 
   for (size_t i = 0; i < config.max_iterations; ++i) {
-    const auto& [H, b, chi] =
+    const auto& [H, b, chi, num_correspondences] =
         build_icp_linear_system(current_pose, frame, voxel_map, max_correspondence_distance);
+    if (num_correspondences == 0) {
+      // quad_n: cells stay inactive for their first map_min_scans scans, so right after start-up the
+      // map can legitimately offer no correspondence -- keep the IMU prediction.
+      if (config.residual == "quad_n") {
+        break;
+      }
+      throw std::runtime_error("Number of correspondences are 0.");
+    }
 
     // Follow-up investigation (2026-08-23, user-requested): fixed LM damping on H's diagonal -- see
     // LIO::Config::levenberg_marquardt_damping's doc comment.
     const Eigen::Matrix6d H_damped = H + config.levenberg_marquardt_damping * Eigen::Matrix6d::Identity();
     const Eigen::Vector6d dx = H_damped.ldlt().solve(-b);
+    // cio_lio_step.md §2.4: two consecutive, nearly opposite small steps are a 2-cycle -- stop half way.
+    const bool is_cycle = config.icp_cycle_stop && i > 0 && dx.norm() < CYCLE_STEP_THRESHOLD &&
+                          dx.dot(previous_dx) < CYCLE_OPPOSITE_COSINE * dx.norm() * previous_dx.norm();
+    if (is_cycle) {
+      current_pose = current_pose * Sophus::SE3d::exp(0.5 * dx);
+      break;
+    }
+    previous_dx = dx;
     // Follow-up investigation (2026-08-23, user-requested): RIGHT (body-frame) perturbation update,
     // pairing build_icp_linear_system()'s new J = [R, -R*hat(point_local)] Jacobian (see
     // CovarianceInformedCell::get_contribution()'s doc comment) -- was `Sophus::SE3d::exp(dx) *
@@ -175,7 +252,7 @@ inline Sophus::SO3d align_accel_to_z_world(const Eigen::Vector3d& accel) {
 
 namespace cio_lio::core {
     LIO::LIO(const Config& config_)
-        : config(config_), map(localMapConfiguration{.voxel_size = effective_voxel_size(config_), .clipping_distance =config_.max_range, .single_cell_search = config_.single_cell_search}) {
+        : config(config_), map(configure_map(config_)) {
     // Pin TBB's worker pool to config.max_num_threads (0 = leave at TBB default).
     [[maybe_unused]] static const auto tbb_thread_limit = [&] {
         const int threads = config.max_num_threads > 0 ? config.max_num_threads : tbb::this_task_arena::max_concurrency();
@@ -249,7 +326,7 @@ namespace cio_lio::core {
 
     auto preproc = preprocess_scan(scan, config);
     if (!config.initialization_phase) {
-        map.update(preproc.keypoints, lidar_state.pose);
+        map.update(config.map_all_points ? clip_scan(scan, config) : preproc.keypoints, lidar_state.pose);
         std::cout << "[INFO] Odometry map frame initialized with first lidar scan.\n";
     }
     return std::move(preproc.filtered_frame);
@@ -453,6 +530,7 @@ namespace cio_lio::core {
 #endif
     Vector3dVector filtered_frame;
     Vector3dVector keypoints;
+    Vector3dVector map_points;
 
     if (_decoupled_indexer.has_value()) {
         // Task 41: deskew-after-downsample is now the only ordering (see Config's removed
@@ -485,6 +563,11 @@ namespace cio_lio::core {
                                                             config.icp_voxel_multiplier, strategy);
         }
         keypoints = std::move(decoupled_result.keypoints);
+        if (config.map_all_points) {
+            map_points = config.deskew ? deskew_scan(clipped_points, clipped_timestamps, current_lidar_time,
+                                                     relative_pose_at_time, config.deskew_time_bucket_eps)
+                                       : clipped_points;
+        }
         // The map input is DecoupledScanIndexer's own (denser) base-pass output -- this is what
         // reaches map.update()'s plain per-point path (see align_and_update()'s dispatch).
         filtered_frame = std::move(decoupled_result.fine_points);
@@ -508,6 +591,11 @@ namespace cio_lio::core {
         const auto downsample_start_time = std::chrono::steady_clock::now();
 #endif
         auto [downsampled_points, downsampled_timestamps] = downsample_scan(clipped_points, clipped_timestamps, config);
+        if (config.map_all_points) {
+            map_points = config.deskew ? deskew_scan(clipped_points, clipped_timestamps, current_lidar_time,
+                                                     relative_pose_at_time, config.deskew_time_bucket_eps)
+                                       : clipped_points;
+        }
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         downsample_time_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                                        downsample_start_time)
@@ -542,6 +630,7 @@ namespace cio_lio::core {
     pre.initial_guess = initial_guess;
     pre.filtered_frame = std::move(filtered_frame);
     pre.keypoints = std::move(keypoints);
+    pre.map_points = std::move(map_points);
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
     pre.preprocess_time_ms = clip_time_ms + deskew_time_ms + downsample_time_ms;
     pre.clip_time_ms = clip_time_ms;
@@ -652,7 +741,9 @@ namespace cio_lio::core {
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         const auto map_update_start_time = std::chrono::steady_clock::now();
 #endif
-        if (config.use_decoupled_downsampling) {
+        if (config.map_all_points) {
+            map.update(pre.map_points, lidar_state.pose);
+        } else if (config.use_decoupled_downsampling) {
             // Task 44: dense fine_points (via pre.filtered_frame), plain per-point path.
             map.update(pre.filtered_frame, lidar_state.pose);
         } else {
