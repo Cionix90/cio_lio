@@ -338,6 +338,24 @@ configurable_parameters = [
         "type": "int",
         "description": "Newton iterations for the foot on the quadric; 1 = Sampson (approximate).",
     },
+    {
+        "name": "quad_n_plane_tangent",
+        "default": "0.0",
+        "type": "float",
+        "description": "In-plane information of plane cells, from plane (0) towards gaussian (1).",
+    },
+    {
+        "name": "quad_n_young_points",
+        "default": "0",
+        "type": "int",
+        "description": "Cells below map_min_scans with at least this many points contribute (0 = inactive).",
+    },
+    {
+        "name": "quad_n_robust",
+        "default": "0.0",
+        "type": "float",
+        "description": "Cauchy scale on the squared Mahalanobis residual (0 = off).",
+    },
     # lidar per-point timestamp processing parameters
     {
         "name": "lidar_timestamps.multiplier_to_seconds",

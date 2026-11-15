@@ -74,6 +74,7 @@ namespace cio_lio::map {
             Eigen::Matrix3d legacyCovariance() const;
             void quadricContribution(const Eigen::Vector3d& point_local, const Sophus::SE3d& pose,
                                      LinearSystem& ls) const;
+            static double cauchyWeight(double squared_mahalanobis);
 
             int m_accumulated_points;
             double m_weight_sum;

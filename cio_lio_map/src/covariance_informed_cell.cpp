@@ -247,6 +247,15 @@ namespace cio_lio::map  {
     void CovarianceInformedCell::updateInformationModel()
     {
         if (m_scan_count < s_config.map_min_scans) {
+            if (s_config.young_min_points > 0 &&
+                m_accumulated_points >= std::max(s_config.young_min_points, kMinPointsForCovariance)) {
+                // Task 63: young cells contribute like p2d's (gaussian) instead of staying inactive.
+                const double young_sigma_sq = s_config.residual_sigma * s_config.residual_sigma;
+                m_model = CellModel::GAUSSIAN;
+                m_information_matrix = (covariance() + young_sigma_sq * Eigen::Matrix3d::Identity()).inverse() +
+                                       s_config.information_floor_delta * Eigen::Matrix3d::Identity();
+                return;
+            }
             m_model = CellModel::INACTIVE;
             return;
         }
@@ -323,6 +332,14 @@ namespace cio_lio::map  {
             case CellModel::PLANE: {
                 const double denominator = s_config.quad_n_floor ? lambda0 + sigma_sq : std::max(lambda0, 1e-6);
                 m_information_matrix = normal * normal.transpose() / denominator + floor;
+                if (s_config.plane_tangent_weight > 0.0) {
+                    // Task 63: in-plane information, as the gaussian model has it, scaled by c.
+                    for (int axis = 1; axis < 3; ++axis) {
+                        const Eigen::Vector3d direction = solver.eigenvectors().col(axis);
+                        m_information_matrix += s_config.plane_tangent_weight * direction *
+                                                direction.transpose() / (eigenvalues[axis] + sigma_sq);
+                    }
+                }
                 break;
             }
             case CellModel::GAUSSIAN:
@@ -384,9 +401,19 @@ namespace cio_lio::map  {
         J.block<3, 3>(0, 3) = -R * Sophus::SO3d::hat(point_local);
         const Eigen::Vector3d residual = pose * point_local - m_mean;
         const Eigen::Matrix<double, 6, 3> JtI = J.transpose() * m_information_matrix;
-        ls = std::make_tuple(JtI * J,
-                             JtI * residual,
+        double robust = 1.0;
+        if (s_config.residual == ResidualType::QUAD_N && s_config.robust_scale > 0.0) {
+            robust = cauchyWeight(residual.dot(m_information_matrix * residual));
+        }
+        ls = std::make_tuple(robust * (JtI * J),
+                             robust * (JtI * residual),
                              residual.squaredNorm());
+    }
+
+    double CovarianceInformedCell::cauchyWeight(double squared_mahalanobis)
+    {
+        const double scale_sq = s_config.robust_scale * s_config.robust_scale;
+        return 1.0 / (1.0 + squared_mahalanobis / scale_sq);
     }
 
     void CovarianceInformedCell::quadricContribution(const Eigen::Vector3d& point_local, const Sophus::SE3d& pose,
@@ -418,7 +445,10 @@ namespace cio_lio::map  {
             direction = alpha * quadric_normal + (1.0 - alpha) * m_normal;
         }
         const double sigma_sq = s_config.residual_sigma * s_config.residual_sigma;
-        const double weight = 1.0 / (sigma_sq + alpha * m_fit->error + (1.0 - alpha) * m_smallest_variance);
+        double weight = 1.0 / (sigma_sq + alpha * m_fit->error + (1.0 - alpha) * m_smallest_variance);
+        if (s_config.robust_scale > 0.0) {
+            weight *= cauchyWeight(weight * residual * residual);
+        }
 
         const Eigen::Matrix3d& R = pose.rotationMatrix();
         Vector6d jacobian;

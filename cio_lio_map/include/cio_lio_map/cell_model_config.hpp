@@ -34,6 +34,16 @@ namespace cio_lio::map {
         double quad_prior_sigma_x{0.01};
         double quad_prior_tau_q{0.5};
         double voxel_size{1.0};
+        // Task 63 (RPE refinement), all off by default.
+        // Plane model: add c * sum_i e_i e_i^T / (lambda_i + sigma^2) over the two in-plane axes, so c in [0, 1]
+        // interpolates the plane information (c = 0) towards the gaussian one (c = 1).
+        double plane_tangent_weight{0.0};
+        // > 0: a cell still below map_min_scans but holding at least this many points contributes with the
+        // gaussian information instead of staying inactive.
+        int young_min_points{0};
+        // > 0: Cauchy weight 1 / (1 + m^2 / k^2) on each contribution, m^2 the residual's squared Mahalanobis
+        // norm under the cell information, k this value.
+        double robust_scale{0.0};
     };
 
     // Moments are only accumulated where the classification rule can pick a quadric (§6.1 #4).

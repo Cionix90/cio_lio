@@ -106,6 +106,9 @@ cio_lio::map::localMapConfiguration configure_map(const LIO::Config& config) {
   cell.map_scan_weight = config.map_scan_weight;
   cell.quad_n_mom_cap = config.quad_n_mom_cap;
   cell.quad_n_foot_iters = config.quad_n_foot_iters;
+  cell.plane_tangent_weight = config.quad_n_plane_tangent;
+  cell.young_min_points = config.quad_n_young_points;
+  cell.robust_scale = config.quad_n_robust;
   cell.voxel_size = effective_voxel_size(config);
   CovarianceInformedCell::setModelConfig(cell);
 

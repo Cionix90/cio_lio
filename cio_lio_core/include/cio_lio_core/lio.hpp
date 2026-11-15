@@ -199,6 +199,12 @@ namespace cio_lio::core  {
         int quad_n_mom_cap = 0;
         /** Newton iterations for the foot on the quadric; 1 = Sampson distance (approximate, §6.2 #11). */
         int quad_n_foot_iters = 30;
+        /** Task 63: in-plane information of plane cells, c in [0, 1] from plane (0) towards gaussian (1). */
+        double quad_n_plane_tangent = 0.0;
+        /** Task 63: > 0 lets cells below map_min_scans with at least this many points contribute (gaussian). */
+        int quad_n_young_points = 0;
+        /** Task 63: > 0 applies a Cauchy weight with this scale to the squared Mahalanobis residual. */
+        double quad_n_robust = 0.0;
     };
     /** Configuration parameters. */
   Config config;

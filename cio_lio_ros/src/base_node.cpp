@@ -73,7 +73,10 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    icp_cycle_stop,
                                    map_clip_every,
                                    quad_n_mom_cap,
-                                   quad_n_foot_iters)
+                                   quad_n_foot_iters,
+                                   quad_n_plane_tangent,
+                                   quad_n_young_points,
+                                   quad_n_robust)
 } // namespace cio_lio::core
 
 namespace cio_lio::ros {
@@ -207,6 +210,11 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
       node->declare_parameter<int>("quad_n_mom_cap", lio_config.quad_n_mom_cap);
   lio_config.quad_n_foot_iters =
       node->declare_parameter<int>("quad_n_foot_iters", lio_config.quad_n_foot_iters);
+  lio_config.quad_n_plane_tangent =
+      node->declare_parameter<double>("quad_n_plane_tangent", lio_config.quad_n_plane_tangent);
+  lio_config.quad_n_young_points =
+      node->declare_parameter<int>("quad_n_young_points", lio_config.quad_n_young_points);
+  lio_config.quad_n_robust = node->declare_parameter<double>("quad_n_robust", lio_config.quad_n_robust);
   init_truth_topic = node->declare_parameter<std::string>("init_truth_topic", init_truth_topic);
   if (!init_truth_topic.empty()) {
     // Attitude and velocity come from ground truth + IMU instead of a static interval.

@@ -134,6 +134,9 @@ namespace {
         integer("map_clip_every", &LIO::Config::map_clip_every);
         integer("quad_n_mom_cap", &LIO::Config::quad_n_mom_cap);
         integer("quad_n_foot_iters", &LIO::Config::quad_n_foot_iters);
+        real("quad_n_plane_tangent", &LIO::Config::quad_n_plane_tangent);
+        integer("quad_n_young_points", &LIO::Config::quad_n_young_points);
+        real("quad_n_robust", &LIO::Config::quad_n_robust);
         return setters;
     }
 
