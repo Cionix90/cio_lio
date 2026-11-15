@@ -20,7 +20,7 @@ namespace cio_lio::ros::utils {
         Sophus::SO3d attitude;
     };
 
-    // Needs ground truth on both sides of `time` and IMU samples within 0.1 s of it; nullopt otherwise.
+    // Needs ground truth on both sides of `time` and IMU samples within 0.25 s of it; nullopt otherwise.
     std::optional<TruthInit> truthInitAt(const std::vector<TruthSample>& truth,
                                          const std::vector<cio_lio::map::ImuControl>& imu, double time);
 }

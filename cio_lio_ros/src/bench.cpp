@@ -282,7 +282,12 @@ int main(int argc, char** argv) {
                 lio.setInitialState(init->attitude, init->velocity_body);
                 std::cerr << "[bench] init_v_truth: body velocity " << init->velocity_body.transpose() << "\n";
             } else {
-                std::cerr << "[bench] init_v_truth: not enough ground truth/IMU around the first scan\n";
+                std::cerr << "[bench] init_v_truth: not enough ground truth/IMU around the first scan at "
+                          << toSeconds(timestamps.max) << " s (truth " << gt.size() << " samples "
+                          << (gt.empty() ? 0.0 : gt.front().time) << "-" << (gt.empty() ? 0.0 : gt.back().time)
+                          << " s, imu " << early_imu.size() << " samples "
+                          << (early_imu.empty() ? 0.0 : toSeconds(early_imu.front().time)) << "-"
+                          << (early_imu.empty() ? 0.0 : toSeconds(early_imu.back().time)) << " s)\n";
             }
         }
         first_scan = false;

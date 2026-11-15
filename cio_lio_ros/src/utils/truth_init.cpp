@@ -7,7 +7,8 @@
 namespace cio_lio::ros::utils {
 
     namespace {
-        constexpr double IMU_WINDOW_S = 0.1;
+        // The IMU samples read before a scan's message end ~0.1 s before its last point time.
+        constexpr double IMU_WINDOW_S = 0.25;
         constexpr double MAX_TRUTH_LAG_S = 0.3;
     }
 
