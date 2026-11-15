@@ -21,8 +21,8 @@
 // SOFTWARE.
 
 // Synchronous, single-process benchmark runner (the cio_lio_bench of cio_lio_step.md §9): reads a
-// rosbag2 directly, feeds IMU and LiDAR to LIO in bag order without threads or throttling, and
-// writes the trajectory (TUM) and the per-scan wall time.
+// rosbag2 directly, feeds IMU and LiDAR to LIO without threads or throttling (each scan once the IMU covering
+// it has been read, as the online node does), and writes the trajectory (TUM) and the per-scan wall time.
 //
 // cio_lio_bench <bag_dir> <preset.yaml> <out_prefix> [start:=s] [scans:=n] [init_v_truth:=1]
 //               [<LIO option>:=<value> ...]
@@ -251,39 +251,36 @@ int main(int argc, char** argv) {
     timing << "scan,stamp,ms\n";
     tum << std::fixed << std::setprecision(9);
 
+    // A scan is processed only once an IMU sample newer than its last point has been read, with every IMU sample
+    // up to that point fed first - as ThreadedNode does online. In the bag, the IMU samples covering the last
+    // ~0.1 s of a scan come after the scan's message; feeding in bag order would leave each scan without them
+    // and then drop them as "IMU message from the past".
+    struct PendingScan {
+        cio_lio::core::Vector3dVector points;
+        cio_lio::core::TimestampVector times;
+        cio_lio::core::Nsec max;
+    };
+    std::deque<PendingScan> pending;
+    std::deque<cio_lio::core::ImuControl> imu_buffer;
     std::vector<cio_lio::core::ImuControl> early_imu;
     std::vector<double> scan_ms;
     long scans = 0;
     bool first_scan = true;
     bool failed = false;
+    bool stop = false;
     std::string failure;
-    while (reader.has_next()) {
-        const auto bag_msg = reader.read_next();
-        if (bag_msg->topic_name == bench.imu_topic) {
-            const auto imu = cio_lio::ros::imu_msg_to_imu_data(deserialize<sensor_msgs::msg::Imu>(*bag_msg));
-            if (first_scan) {
-                early_imu.push_back(imu);
-            }
-            lio.add_imu_measurement(imu);
-            continue;
-        }
-        if (bag_msg->topic_name != bench.lidar_topic) {
-            continue;
-        }
-        const auto cloud = std::make_shared<sensor_msgs::msg::PointCloud2>(
-            deserialize<sensor_msgs::msg::PointCloud2>(*bag_msg));
-        const auto header_stamp = cio_lio::ros::utils::to_ns(cloud->header.stamp);
-        const auto [points, raw_times] = cio_lio::ros::utils::point_cloud2_to_eigen_with_timestamps(cloud);
-        const auto timestamps = cio_lio::core::process_timestamps(raw_times, header_stamp, timestamp_config);
 
+    auto process_front = [&]() {
+        const PendingScan scan = std::move(pending.front());
+        pending.pop_front();
         if (first_scan && bench.init_v_truth) {
-            const auto init = cio_lio::ros::utils::truthInitAt(gt, early_imu, toSeconds(timestamps.max));
+            const auto init = cio_lio::ros::utils::truthInitAt(gt, early_imu, toSeconds(scan.max));
             if (init) {
                 lio.setInitialState(init->attitude, init->velocity_body);
                 std::cerr << "[bench] init_v_truth: body velocity " << init->velocity_body.transpose() << "\n";
             } else {
                 std::cerr << "[bench] init_v_truth: not enough ground truth/IMU around the first scan at "
-                          << toSeconds(timestamps.max) << " s (truth " << gt.size() << " samples "
+                          << toSeconds(scan.max) << " s (truth " << gt.size() << " samples "
                           << (gt.empty() ? 0.0 : gt.front().time) << "-" << (gt.empty() ? 0.0 : gt.back().time)
                           << " s, imu " << early_imu.size() << " samples "
                           << (early_imu.empty() ? 0.0 : toSeconds(early_imu.front().time)) << "-"
@@ -291,14 +288,18 @@ int main(int argc, char** argv) {
             }
         }
         first_scan = false;
+        for (; !imu_buffer.empty() && imu_buffer.front().time < scan.max; imu_buffer.pop_front()) {
+            lio.add_imu_measurement(imu_buffer.front());
+        }
 
         const auto t0 = std::chrono::steady_clock::now();
         try {
-            lio.register_scan(points, timestamps.times);
+            lio.register_scan(scan.points, scan.times);
         } catch (const std::exception& e) {
             failed = true;
             failure = e.what();
-            break;
+            stop = true;
+            return;
         }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         scan_ms.push_back(ms);
@@ -309,14 +310,42 @@ int main(int argc, char** argv) {
             << pose.translation().z() << ' ' << q.x() << ' ' << q.y() << ' ' << q.z() << ' ' << q.w() << '\n';
         timing << scans << ',' << std::setprecision(9) << stamp << ',' << std::setprecision(4) << ms << '\n';
         if (++scans == bench.max_scans) {
-            break;
+            stop = true;
+            return;
         }
         // A position several km away means the estimate diverged; stop instead of growing the map.
         if (pose.translation().norm() > 5000.0) {
             failed = true;
             failure = "diverged (|t| > 5 km)";
-            break;
+            stop = true;
         }
+    };
+
+    while (reader.has_next() && !stop) {
+        const auto bag_msg = reader.read_next();
+        if (bag_msg->topic_name == bench.imu_topic) {
+            const auto imu = cio_lio::ros::imu_msg_to_imu_data(deserialize<sensor_msgs::msg::Imu>(*bag_msg));
+            if (first_scan) {
+                early_imu.push_back(imu);
+            }
+            imu_buffer.push_back(imu);
+            while (!stop && !pending.empty() && imu_buffer.back().time > pending.front().max) {
+                process_front();
+            }
+            continue;
+        }
+        if (bag_msg->topic_name != bench.lidar_topic) {
+            continue;
+        }
+        const auto cloud = std::make_shared<sensor_msgs::msg::PointCloud2>(
+            deserialize<sensor_msgs::msg::PointCloud2>(*bag_msg));
+        const auto header_stamp = cio_lio::ros::utils::to_ns(cloud->header.stamp);
+        auto [points, raw_times] = cio_lio::ros::utils::point_cloud2_to_eigen_with_timestamps(cloud);
+        auto timestamps = cio_lio::core::process_timestamps(raw_times, header_stamp, timestamp_config);
+        pending.push_back({std::move(points), std::move(timestamps.times), timestamps.max});
+    }
+    while (!stop && !pending.empty()) {
+        process_front();
     }
 
     const double total = std::accumulate(scan_ms.begin(), scan_ms.end(), 0.0);
