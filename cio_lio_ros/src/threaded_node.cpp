@@ -38,6 +38,7 @@ namespace cio_lio::ros {
 ThreadedNode::ThreadedNode(const std::string& node_name, const rclcpp::NodeOptions& options) : BaseNode(node_name, options) {
   max_lidar_buffer_size = static_cast<size_t>(node->declare_parameter<int>(
       "async.max_lidar_buffer_size", static_cast<int>(max_lidar_buffer_size)));
+  truth_init_pending = !init_truth_topic.empty();
   preprocess_thread = std::jthread([this]() { preprocess_loop(); });
   odometry_thread = std::jthread([this]() { odometry_loop(); });
 }
@@ -45,6 +46,9 @@ ThreadedNode::ThreadedNode(const std::string& node_name, const rclcpp::NodeOptio
 void ThreadedNode::imu_callback(const sensor_msgs::msg::Imu::ConstSharedPtr& imu_msg) {
   if (!ensure_frame_and_extrinsics(imu_frame, imu_msg->header.frame_id, "IMU")) {
     return;
+  }
+  if (truth_init_pending) {
+    startup_imu.push_back(imu_msg_to_imu_data(*imu_msg));
   }
   {
     std::lock_guard lock(buffer_mutex);
@@ -70,6 +74,17 @@ void ThreadedNode::lidar_callback(const sensor_msgs::msg::PointCloud2::ConstShar
   }
   try {
     const auto [timestamps, scan] = process_lidar_msg(lidar_msg);
+    if (truth_init_pending) {
+      const auto init = utils::truthInitAt(truth_samples, startup_imu, core::to_seconds(timestamps.max));
+      if (!init) {
+        return;
+      }
+      lio->setInitialState(init->attitude, init->velocity_body);
+      truth_init_pending = false;
+      startup_imu.clear();
+      RCLCPP_INFO_STREAM(node->get_logger(), "Start-up from ground truth, body velocity "
+                                                 << init->velocity_body.transpose());
+    }
     {
       std::lock_guard lock(buffer_mutex);
       lidar_buffer.emplace(timestamps, scan);
@@ -167,4 +182,16 @@ ThreadedNode::~ThreadedNode() {
   odometry_condition_variable.notify_all();
 }
 
+} // namespace cio_lio::ros
+namespace cio_lio::ros {
+void ThreadedNode::truth_callback(const geometry_msgs::msg::PoseStamped::ConstSharedPtr& pose_msg) {
+  if (!truth_init_pending) {
+    return;
+  }
+  const auto& p = pose_msg->pose.position;
+  const auto& q = pose_msg->pose.orientation;
+  truth_samples.push_back({pose_msg->header.stamp.sec + pose_msg->header.stamp.nanosec * 1e-9,
+                           Sophus::SE3d(Eigen::Quaterniond(q.w, q.x, q.y, q.z).normalized(),
+                                        Eigen::Vector3d(p.x, p.y, p.z))});
+}
 } // namespace cio_lio::ros

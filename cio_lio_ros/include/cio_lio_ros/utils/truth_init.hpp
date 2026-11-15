@@ -1,0 +1,26 @@
+#pragma once
+
+#include "cio_lio_map/util.hpp"
+#include <Eigen/Core>
+#include <optional>
+#include <sophus/se3.hpp>
+#include <vector>
+
+namespace cio_lio::ros::utils {
+
+    struct TruthSample {
+        double time;
+        Sophus::SE3d pose;
+    };
+
+    // Start-up state for a sequence that does not begin at rest (the init_v_truth of cio_lio_step.md):
+    // body-frame velocity from ground truth, attitude from IMU specific force minus truth acceleration.
+    struct TruthInit {
+        Eigen::Vector3d velocity_body{Eigen::Vector3d::Zero()};
+        Sophus::SO3d attitude;
+    };
+
+    // Needs ground truth on both sides of `time` and IMU samples within 0.1 s of it; nullopt otherwise.
+    std::optional<TruthInit> truthInitAt(const std::vector<TruthSample>& truth,
+                                         const std::vector<cio_lio::map::ImuControl>& imu, double time);
+}

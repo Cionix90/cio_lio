@@ -242,6 +242,102 @@ configurable_parameters = [
         "type": "int",
         "description": "Only used when use_decoupled_downsampling is set. scan_voxel_size becomes preprocess_voxel_size * icp_voxel_multiplier. Must be a positive integer.",
     },
+    {
+        "name": "init_truth_topic",
+        "default": "",
+        "type": "string",
+        "description": "Ground-truth PoseStamped topic used once at start-up for attitude and body velocity (sequences that do not start at rest). Empty = static initialization_phase.",
+    },
+    {
+        "name": "residual",
+        "default": "p2d",
+        "type": "string",
+        "description": "cio_lio_step.md: 'p2d' (original point-to-distribution) or 'quad_n' (each cell picks plane/quadric/gaussian).",
+    },
+    {
+        "name": "residual_sigma",
+        "default": "0.05",
+        "type": "float",
+        "description": "quad_n noise sigma [m] added to every cell model.",
+    },
+    {
+        "name": "quad_n_floor",
+        "default": "true",
+        "type": "bool",
+        "description": "quad_n: plane information n n'/(lambda0 + sigma^2) (noise floor).",
+    },
+    {
+        "name": "quad_n_cls",
+        "default": "0.03",
+        "type": "float",
+        "description": "quad_n thickness threshold tau [m].",
+    },
+    {
+        "name": "quad_n_cls_mode",
+        "default": "0",
+        "type": "int",
+        "description": "quad_n rule: 0 = planes+quadrics+gaussians (B), 3/4 = planes+gaussians abs/rel (A), 5/6 = quadrics+gaussians early/mature (C).",
+    },
+    {
+        "name": "quad_n_cls_ratio",
+        "default": "0.05",
+        "type": "float",
+        "description": "Mode 4: plane if lambda0 < ratio * lambda1.",
+    },
+    {
+        "name": "quad_n_sel",
+        "default": "0.5",
+        "type": "float",
+        "description": "Mode 0: the quadric must beat the plane by this factor (eta).",
+    },
+    {
+        "name": "quad_n_fit",
+        "default": "2",
+        "type": "int",
+        "description": "Quadric fit; only the constrained fit (2) is implemented.",
+    },
+    {
+        "name": "map_all_points",
+        "default": "false",
+        "type": "bool",
+        "description": "After ICP the map receives every deskewed point, not only keypoints.",
+    },
+    {
+        "name": "map_scan_weight",
+        "default": "false",
+        "type": "bool",
+        "description": "The n points of a scan in one cell weigh min(1, 1/n) each.",
+    },
+    {
+        "name": "map_min_scans",
+        "default": "5",
+        "type": "int",
+        "description": "quad_n: a cell joins ICP only after this many scans.",
+    },
+    {
+        "name": "icp_cycle_stop",
+        "default": "false",
+        "type": "bool",
+        "description": "Stop ICP half way through a 2-cycle of small opposite steps.",
+    },
+    {
+        "name": "map_clip_every",
+        "default": "1",
+        "type": "int",
+        "description": "Remove far cells every k map updates (approximate when > 1).",
+    },
+    {
+        "name": "quad_n_mom_cap",
+        "default": "0",
+        "type": "int",
+        "description": "At most m points per scan and cell in the quadric moments, 0 = no cap (approximate).",
+    },
+    {
+        "name": "quad_n_foot_iters",
+        "default": "30",
+        "type": "int",
+        "description": "Newton iterations for the foot on the quadric; 1 = Sampson (approximate).",
+    },
     # lidar per-point timestamp processing parameters
     {
         "name": "lidar_timestamps.multiplier_to_seconds",
@@ -571,7 +667,7 @@ def launch_setup(context, *args, **kwargs):
     if mode == "online":
         node_executable = "online_imu_rate_node" if odom_at_imu_rate else "online_node"
     elif mode == "offline":
-        node_executable = "offline_node"
+        node_executable = "cio_lio_offline_node"
     else:
         raise RuntimeError(f"Unknown mode '{mode}'. Valid: online | offline.")
 

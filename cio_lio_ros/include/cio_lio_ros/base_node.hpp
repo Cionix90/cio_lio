@@ -72,6 +72,8 @@ public:
   std::string deskewed_scan_topic = "cio_lio/frame";
 
   bool dump_results = false;
+  // Ground-truth PoseStamped topic used once at start-up (init_v_truth); empty = static start-up.
+  std::string init_truth_topic;
   std::string results_dir = "results";
   std::string run_name = "cio_lio_run";
 

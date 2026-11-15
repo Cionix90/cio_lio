@@ -285,6 +285,9 @@ namespace cio_lio::core  {
 
   /** Add an IMU measurement expressed in the base frame. */
   void add_imu_measurement(const ImuControl& base_imu);
+  /** Start-up attitude and body-frame velocity for a sequence that does not begin at rest; only
+   *  effective before the first LiDAR scan. */
+  void setInitialState(const Sophus::SO3d& attitude, const Eigen::Vector3d& velocity_body);
 
   /**
    * Add an IMU measurement expressed in the IMU frame and transform it

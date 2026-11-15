@@ -1,0 +1,327 @@
+// MIT License
+//
+// Copyright (c) 2026 Jacopo Cioni.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+// Synchronous, single-process benchmark runner (the cio_lio_bench of cio_lio_step.md §9): reads a
+// rosbag2 directly, feeds IMU and LiDAR to LIO in bag order without threads or throttling, and
+// writes the trajectory (TUM) and the per-scan wall time.
+//
+// cio_lio_bench <bag_dir> <preset.yaml> <out_prefix> [start:=s] [scans:=n] [init_v_truth:=1]
+//               [<LIO option>:=<value> ...]
+
+#include "cio_lio_core/lio.hpp"
+#include "cio_lio_core/process_timestamps.hpp"
+#include "cio_lio_ros/base_node.hpp"
+#include "cio_lio_ros/utils/point_cloud_read.hpp"
+#include "cio_lio_ros/utils/time.hpp"
+#include "cio_lio_ros/utils/truth_init.hpp"
+
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <rclcpp/serialization.hpp>
+#include <rosbag2_cpp/reader.hpp>
+#include <rosbag2_storage/storage_filter.hpp>
+#include <sensor_msgs/msg/imu.hpp>
+#include <sensor_msgs/msg/point_cloud2.hpp>
+
+#include <chrono>
+#include <cmath>
+#include <deque>
+#include <fstream>
+#include <functional>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <numeric>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+    using cio_lio::core::LIO;
+
+    struct BenchOptions {
+        std::string imu_topic{"/imu/data"};
+        std::string lidar_topic{"/ouster/points"};
+        std::string gt_topic{"/odyssey/gt_pose"};
+        double start_offset_s{0.0};
+        long max_scans{-1};
+        bool init_v_truth{false};
+    };
+
+    std::string trim(const std::string& text) {
+        const auto first = text.find_first_not_of(" \t\r\"'");
+        if (first == std::string::npos) {
+            return "";
+        }
+        const auto last = text.find_last_not_of(" \t\r\"'");
+        return text.substr(first, last - first + 1);
+    }
+
+    bool parseBool(const std::string& value) {
+        if (value == "true" || value == "True" || value == "1") {
+            return true;
+        }
+        if (value == "false" || value == "False" || value == "0") {
+            return false;
+        }
+        throw std::invalid_argument("not a bool: " + value);
+    }
+
+    using Setter = std::function<void(LIO::Config&, const std::string&)>;
+
+    std::map<std::string, Setter> configSetters() {
+        std::map<std::string, Setter> setters;
+        auto flag = [&](const std::string& name, bool LIO::Config::* field) {
+            setters[name] = [field](LIO::Config& c, const std::string& v) { c.*field = parseBool(v); };
+        };
+        auto real = [&](const std::string& name, double LIO::Config::* field) {
+            setters[name] = [field](LIO::Config& c, const std::string& v) { c.*field = std::stod(v); };
+        };
+        auto integer = [&](const std::string& name, int LIO::Config::* field) {
+            setters[name] = [field](LIO::Config& c, const std::string& v) { c.*field = std::stoi(v); };
+        };
+        flag("deskew", &LIO::Config::deskew);
+        setters["max_iterations"] = [](LIO::Config& c, const std::string& v) { c.max_iterations = std::stoul(v); };
+        real("voxel_size", &LIO::Config::voxel_size);
+        real("scan_voxel_size", &LIO::Config::scan_voxel_size);
+        real("max_range", &LIO::Config::max_range);
+        real("min_range", &LIO::Config::min_range);
+        real("convergence_criterion", &LIO::Config::convergence_criterion);
+        real("levenberg_marquardt_damping", &LIO::Config::levenberg_marquardt_damping);
+        real("max_correspondence_distance_multiplier", &LIO::Config::max_correspondence_distance_multiplier);
+        integer("max_num_threads", &LIO::Config::max_num_threads);
+        integer("preprocess_num_threads", &LIO::Config::preprocess_num_threads);
+        flag("initialization_phase", &LIO::Config::initialization_phase);
+        flag("single_cell_search", &LIO::Config::single_cell_search);
+        real("max_pose_delta", &LIO::Config::max_pose_delta);
+        real("deskew_time_bucket_eps", &LIO::Config::deskew_time_bucket_eps);
+        flag("use_first_wins_reduce", &LIO::Config::use_first_wins_reduce);
+        real("preprocess_voxel_size", &LIO::Config::preprocess_voxel_size);
+        integer("icp_voxel_multiplier", &LIO::Config::icp_voxel_multiplier);
+        flag("use_decoupled_downsampling", &LIO::Config::use_decoupled_downsampling);
+        setters["residual"] = [](LIO::Config& c, const std::string& v) { c.residual = v; };
+        real("residual_sigma", &LIO::Config::residual_sigma);
+        flag("quad_n_floor", &LIO::Config::quad_n_floor);
+        real("quad_n_cls", &LIO::Config::quad_n_cls);
+        integer("quad_n_cls_mode", &LIO::Config::quad_n_cls_mode);
+        real("quad_n_cls_ratio", &LIO::Config::quad_n_cls_ratio);
+        real("quad_n_sel", &LIO::Config::quad_n_sel);
+        integer("quad_n_fit", &LIO::Config::quad_n_fit);
+        flag("map_all_points", &LIO::Config::map_all_points);
+        flag("map_scan_weight", &LIO::Config::map_scan_weight);
+        integer("map_min_scans", &LIO::Config::map_min_scans);
+        flag("icp_cycle_stop", &LIO::Config::icp_cycle_stop);
+        integer("map_clip_every", &LIO::Config::map_clip_every);
+        integer("quad_n_mom_cap", &LIO::Config::quad_n_mom_cap);
+        integer("quad_n_foot_iters", &LIO::Config::quad_n_foot_iters);
+        return setters;
+    }
+
+    void applyOption(const std::string& key, const std::string& value, LIO::Config& config, BenchOptions& bench,
+                     const std::map<std::string, Setter>& setters) {
+        if (key == "start") {
+            bench.start_offset_s = std::stod(value);
+        } else if (key == "scans") {
+            bench.max_scans = std::stol(value);
+        } else if (key == "init_v_truth") {
+            bench.init_v_truth = parseBool(value);
+        } else if (key == "imu_topic") {
+            bench.imu_topic = value;
+        } else if (key == "lidar_topic") {
+            bench.lidar_topic = value;
+        } else if (auto it = setters.find(key); it != setters.end()) {
+            it->second(config, value);
+        }
+        // Node-only keys (frames, publishing, rviz, extrinsics) are ignored: presets use identity extrinsics.
+    }
+
+    void loadPreset(const std::string& path, LIO::Config& config, BenchOptions& bench,
+                    const std::map<std::string, Setter>& setters) {
+        std::ifstream file(path);
+        if (!file) {
+            throw std::runtime_error("cannot open preset " + path);
+        }
+        std::string line;
+        while (std::getline(file, line)) {
+            line = line.substr(0, line.find('#'));
+            const auto colon = line.find(':');
+            if (colon == std::string::npos) {
+                continue;
+            }
+            const std::string key = trim(line.substr(0, colon));
+            const std::string value = trim(line.substr(colon + 1));
+            if (key.empty() || value.empty() || value.front() == '[') {
+                continue;
+            }
+            applyOption(key, value, config, bench, setters);
+        }
+    }
+
+    template <typename T>
+    T deserialize(const rosbag2_storage::SerializedBagMessage& bag_msg) {
+        static rclcpp::Serialization<T> serializer;
+        const rclcpp::SerializedMessage serialized(*bag_msg.serialized_data);
+        T msg;
+        serializer.deserialize_message(&serialized, &msg);
+        return msg;
+    }
+
+    double toSeconds(const cio_lio::core::Nsec& time) {
+        return std::chrono::duration<double>(time).count();
+    }
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 4) {
+        std::cerr << "usage: cio_lio_bench <bag_dir> <preset.yaml> <out_prefix> [start:=s] [scans:=n] "
+                     "[init_v_truth:=1] [<option>:=<value> ...]\n";
+        return 2;
+    }
+    const std::string bag_dir = argv[1];
+    const std::string preset = argv[2];
+    const std::string out_prefix = argv[3];
+
+    LIO::Config config;
+    BenchOptions bench;
+    cio_lio::core::TimestampProcessingConfig timestamp_config;
+    const auto setters = configSetters();
+    loadPreset(preset, config, bench, setters);
+    for (int i = 4; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const auto separator = arg.find(":=");
+        if (separator == std::string::npos) {
+            throw std::invalid_argument("expected <key>:=<value>, got " + arg);
+        }
+        applyOption(arg.substr(0, separator), arg.substr(separator + 2), config, bench, setters);
+    }
+    if (bench.init_v_truth) {
+        // Attitude and velocity come from ground truth + IMU; no static initialization interval.
+        config.initialization_phase = false;
+    }
+
+    rosbag2_cpp::Reader reader;
+    reader.open(bag_dir);
+    const auto bag_start = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        reader.get_metadata().starting_time.time_since_epoch());
+    const auto start_ns = bag_start.count() + static_cast<long long>(bench.start_offset_s * 1e9);
+
+    // Ground truth is read up front (small) for init_v_truth.
+    std::vector<cio_lio::ros::utils::TruthSample> gt;
+    if (bench.init_v_truth) {
+        rosbag2_cpp::Reader gt_reader;
+        gt_reader.open(bag_dir);
+        gt_reader.set_filter(rosbag2_storage::StorageFilter{{bench.gt_topic}});
+        gt_reader.seek(std::max<long long>(bag_start.count(), start_ns - 1'000'000'000LL));
+        while (gt_reader.has_next() && gt.size() < 100) {
+            const auto msg = deserialize<geometry_msgs::msg::PoseStamped>(*gt_reader.read_next());
+            const auto& p = msg.pose.position;
+            const auto& q = msg.pose.orientation;
+            gt.push_back({msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9,
+                          Sophus::SE3d(Eigen::Quaterniond(q.w, q.x, q.y, q.z).normalized(),
+                                       Eigen::Vector3d(p.x, p.y, p.z))});
+        }
+    }
+
+    reader.set_filter(rosbag2_storage::StorageFilter{{bench.imu_topic, bench.lidar_topic}});
+    reader.seek(start_ns);
+
+    LIO lio(config);
+    std::ofstream tum(out_prefix + "_tum.txt");
+    std::ofstream timing(out_prefix + "_time.csv");
+    timing << "scan,stamp,ms\n";
+    tum << std::fixed << std::setprecision(9);
+
+    std::vector<cio_lio::core::ImuControl> early_imu;
+    std::vector<double> scan_ms;
+    long scans = 0;
+    bool first_scan = true;
+    bool failed = false;
+    std::string failure;
+    while (reader.has_next()) {
+        const auto bag_msg = reader.read_next();
+        if (bag_msg->topic_name == bench.imu_topic) {
+            const auto imu = cio_lio::ros::imu_msg_to_imu_data(deserialize<sensor_msgs::msg::Imu>(*bag_msg));
+            if (first_scan) {
+                early_imu.push_back(imu);
+            }
+            lio.add_imu_measurement(imu);
+            continue;
+        }
+        if (bag_msg->topic_name != bench.lidar_topic) {
+            continue;
+        }
+        const auto cloud = std::make_shared<sensor_msgs::msg::PointCloud2>(
+            deserialize<sensor_msgs::msg::PointCloud2>(*bag_msg));
+        const auto header_stamp = cio_lio::ros::utils::to_ns(cloud->header.stamp);
+        const auto [points, raw_times] = cio_lio::ros::utils::point_cloud2_to_eigen_with_timestamps(cloud);
+        const auto timestamps = cio_lio::core::process_timestamps(raw_times, header_stamp, timestamp_config);
+
+        if (first_scan && bench.init_v_truth) {
+            const auto init = cio_lio::ros::utils::truthInitAt(gt, early_imu, toSeconds(timestamps.max));
+            if (init) {
+                lio.setInitialState(init->attitude, init->velocity_body);
+                std::cerr << "[bench] init_v_truth: body velocity " << init->velocity_body.transpose() << "\n";
+            } else {
+                std::cerr << "[bench] init_v_truth: not enough ground truth/IMU around the first scan\n";
+            }
+        }
+        first_scan = false;
+
+        const auto t0 = std::chrono::steady_clock::now();
+        try {
+            lio.register_scan(points, timestamps.times);
+        } catch (const std::exception& e) {
+            failed = true;
+            failure = e.what();
+            break;
+        }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        scan_ms.push_back(ms);
+        const auto& pose = lio.lidar_state.pose;
+        const Eigen::Quaterniond q = pose.unit_quaternion();
+        const double stamp = toSeconds(lio.lidar_state.time);
+        tum << stamp << ' ' << pose.translation().x() << ' ' << pose.translation().y() << ' '
+            << pose.translation().z() << ' ' << q.x() << ' ' << q.y() << ' ' << q.z() << ' ' << q.w() << '\n';
+        timing << scans << ',' << std::setprecision(9) << stamp << ',' << std::setprecision(4) << ms << '\n';
+        if (++scans == bench.max_scans) {
+            break;
+        }
+        // A position several km away means the estimate diverged; stop instead of growing the map.
+        if (pose.translation().norm() > 5000.0) {
+            failed = true;
+            failure = "diverged (|t| > 5 km)";
+            break;
+        }
+    }
+
+    const double total = std::accumulate(scan_ms.begin(), scan_ms.end(), 0.0);
+    const double mean = scan_ms.empty() ? 0.0 : total / static_cast<double>(scan_ms.size());
+    double variance = 0.0;
+    for (const double ms : scan_ms) {
+        variance += (ms - mean) * (ms - mean);
+    }
+    const double stddev = scan_ms.size() > 1 ? std::sqrt(variance / static_cast<double>(scan_ms.size() - 1)) : 0.0;
+    std::cout << "scans " << scans << " mean_ms " << mean << " std_ms " << stddev << " total_s " << total / 1000.0
+              << " status " << (failed ? "FAILED: " + failure : std::string("ok")) << '\n';
+    return failed ? 1 : 0;
+}

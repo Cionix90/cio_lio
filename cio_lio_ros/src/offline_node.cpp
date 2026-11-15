@@ -57,7 +57,10 @@ public:
     const tf2::Duration skip_to_time = tf2::durationFromSec(node->declare_parameter<double>("skip_to_time", 0.0));
     bag = std::make_unique<utils::BufferableBag>(node->declare_parameter<std::string>("bag_path"),
                                                  std::make_shared<utils::BufferableBag::TFBridge>(node),
-                                                 std::vector<std::string>{imu_topic, lidar_topic}, skip_to_time);
+                                                 init_truth_topic.empty()
+                                                     ? std::vector<std::string>{imu_topic, lidar_topic}
+                                                     : std::vector<std::string>{imu_topic, lidar_topic, init_truth_topic},
+                                                 skip_to_time);
     total_bag_msgs = bag->message_count();
     bag_progress_publisher = node->create_publisher<std_msgs::msg::Float32MultiArray>("cio_lio/bag_progress", 10);
   }
@@ -104,6 +107,8 @@ public:
       } else if (topic_name == lidar_topic) {
         const auto& lidar_msg = deserialize_next_msg<sensor_msgs::msg::PointCloud2>(serialized_msg);
         lidar_callback(lidar_msg);
+      } else if (topic_name == init_truth_topic) {
+        truth_callback(deserialize_next_msg<geometry_msgs::msg::PoseStamped>(serialized_msg));
       }
 
       processed_bag_msgs++;

@@ -75,7 +75,10 @@ BufferableBag::BufferableBag(const std::string& bag_path,
       topics_(topics) {
   publish_tf_static(bag_path);
   bag_reader_->open(bag_path);
-  bag_reader_->seek(seek.count());
+  // skip_to_time is an offset from the bag start, not an absolute stamp.
+  const auto bag_start = std::chrono::duration_cast<std::chrono::nanoseconds>(
+      bag_reader_->get_metadata().starting_time.time_since_epoch());
+  bag_reader_->seek(bag_start.count() + seek.count());
   bag_reader_->set_filter(rosbag2_storage::StorageFilter{topics_});
   message_count_ = [&]() {
     size_t message_count = 0;

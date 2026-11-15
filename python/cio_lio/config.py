@@ -170,6 +170,21 @@ class LIOConfig:
     use_decoupled_downsampling: bool = False
     preprocess_voxel_size: float = 1.0
     icp_voxel_multiplier: int = 1
+    residual: str = "p2d"
+    residual_sigma: float = 0.05
+    quad_n_floor: bool = True
+    quad_n_cls: float = 0.03
+    quad_n_cls_mode: int = 0
+    quad_n_cls_ratio: float = 0.05
+    quad_n_sel: float = 0.5
+    quad_n_fit: int = 2
+    map_all_points: bool = False
+    map_scan_weight: bool = False
+    map_min_scans: int = 5
+    icp_cycle_stop: bool = False
+    map_clip_every: int = 1
+    quad_n_mom_cap: int = 0
+    quad_n_foot_iters: int = 30
 
     def to_pybind(self) -> _LIOConfig:
         cfg = _LIOConfig()

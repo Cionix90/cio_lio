@@ -30,6 +30,7 @@ class OnlineNode : public ThreadedNode {
 public:
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr lidar_sub;
+  rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr truth_sub;
   cio_lio::core::Timer timer;
 
   OnlineNode(const OnlineNode&) = delete;
@@ -48,6 +49,11 @@ public:
     lidar_sub = node->create_subscription<sensor_msgs::msg::PointCloud2>(
         lidar_topic, qos_lidar,
         [this](const sensor_msgs::msg::PointCloud2::ConstSharedPtr& lidar_msg) { lidar_callback(lidar_msg); });
+    if (!init_truth_topic.empty()) {
+      truth_sub = node->create_subscription<geometry_msgs::msg::PoseStamped>(
+          init_truth_topic, rclcpp::QoS(100),
+          [this](const geometry_msgs::msg::PoseStamped::ConstSharedPtr& msg) { truth_callback(msg); });
+    }
   }
 
   rclcpp::node_interfaces::NodeBaseInterface::SharedPtr get_node_base_interface() {

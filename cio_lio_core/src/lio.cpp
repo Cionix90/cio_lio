@@ -338,6 +338,16 @@ namespace cio_lio::core {
 
     // ============================ imu ===============================
 
+    void LIO::setInitialState(const Sophus::SO3d& attitude, const Eigen::Vector3d& velocity_body) {
+    std::lock_guard<std::mutex> lock(_state_mutex);
+    if (lidar_state.time >= EPSILON_TIME) {
+        return;
+    }
+    lidar_state.pose.so3() = attitude;
+    lidar_state.velocity = velocity_body;
+    imu_state = lidar_state;
+    }
+
     void LIO::add_imu_measurement(const ImuControl& base_imu) {
     // Task 34: guards lidar_state (read)/imu_state/interval_stats (read+write) -- also touched by
     // align_and_update()'s commit, possibly concurrently on another thread. This function is already cheap

@@ -127,11 +127,12 @@ add_library(cio_lio_ros::ros ALIAS cio_lio_ros)
 
 compat_target_sources(
   cio_lio_ros
-  PRIVATE src/base_node.cpp src/threaded_node.cpp
+  PRIVATE src/base_node.cpp src/threaded_node.cpp src/utils/truth_init.cpp
   PUBLIC
   FILE_SET
   HEADERS
   FILES include/cio_lio_ros/base_node.hpp include/cio_lio_ros/threaded_node.hpp
+        include/cio_lio_ros/utils/truth_init.hpp
   BASE_DIRS include)
 
 # CIO_LIO_ENABLE_DEBUG_TOPICS is inherited transitively as a PUBLIC compile
@@ -166,6 +167,11 @@ set_target_properties(cio_lio_ros PROPERTIES POSITION_INDEPENDENT_CODE ON
 add_executable(cio_lio_offline_node src/offline_node.cpp)
 target_link_libraries(cio_lio_offline_node PRIVATE cio_lio_ros::ros)
 set_target_properties(cio_lio_offline_node PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# executable: synchronous benchmark runner (cio_lio_step.md §9)
+add_executable(cio_lio_bench src/bench.cpp)
+target_link_libraries(cio_lio_bench PRIVATE cio_lio_ros::ros)
+set_target_properties(cio_lio_bench PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # component: online_node_component
 add_library(cio_lio_online_node_component SHARED src/online_node.cpp)
@@ -222,7 +228,7 @@ if(NOT CIO_LIO_ROS_FETCH_CONTENT_DEPS AND CIO_LIO_ROS_CORE_IS_IMPORTED
 endif()
 
 install(TARGETS cio_lio_online_node_component cio_lio_online_imu_rate_node_component
-                cio_lio_offline_node
+                cio_lio_offline_node cio_lio_bench
         LIBRARY DESTINATION lib
         RUNTIME DESTINATION lib/${PROJECT_NAME})
 

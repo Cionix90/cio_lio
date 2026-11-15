@@ -23,6 +23,8 @@
  */
 
 #pragma once
+#include "cio_lio_ros/utils/truth_init.hpp"
+#include <geometry_msgs/msg/pose_stamped.hpp>
 #include "cio_lio_ros/base_node.hpp"
 // stl
 #include <atomic>
@@ -72,6 +74,11 @@ public:
 
   void imu_callback(const sensor_msgs::msg::Imu::ConstSharedPtr& imu_msg);
   void lidar_callback(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& lidar_msg);
+  void truth_callback(const geometry_msgs::msg::PoseStamped::ConstSharedPtr& pose_msg);
+  // init_truth_topic start-up: scans are dropped until ground truth brackets one of them.
+  bool truth_init_pending = false;
+  std::vector<utils::TruthSample> truth_samples;
+  std::vector<core::ImuControl> startup_imu;
   void preprocess_loop();
   void odometry_loop();
 

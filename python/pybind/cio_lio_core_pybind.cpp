@@ -67,7 +67,22 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readwrite("use_first_wins_reduce", &LIO::Config::use_first_wins_reduce)
       .def_readwrite("use_decoupled_downsampling", &LIO::Config::use_decoupled_downsampling)
       .def_readwrite("preprocess_voxel_size", &LIO::Config::preprocess_voxel_size)
-      .def_readwrite("icp_voxel_multiplier", &LIO::Config::icp_voxel_multiplier);
+      .def_readwrite("icp_voxel_multiplier", &LIO::Config::icp_voxel_multiplier)
+      .def_readwrite("residual", &LIO::Config::residual)
+      .def_readwrite("residual_sigma", &LIO::Config::residual_sigma)
+      .def_readwrite("quad_n_floor", &LIO::Config::quad_n_floor)
+      .def_readwrite("quad_n_cls", &LIO::Config::quad_n_cls)
+      .def_readwrite("quad_n_cls_mode", &LIO::Config::quad_n_cls_mode)
+      .def_readwrite("quad_n_cls_ratio", &LIO::Config::quad_n_cls_ratio)
+      .def_readwrite("quad_n_sel", &LIO::Config::quad_n_sel)
+      .def_readwrite("quad_n_fit", &LIO::Config::quad_n_fit)
+      .def_readwrite("map_all_points", &LIO::Config::map_all_points)
+      .def_readwrite("map_scan_weight", &LIO::Config::map_scan_weight)
+      .def_readwrite("map_min_scans", &LIO::Config::map_min_scans)
+      .def_readwrite("icp_cycle_stop", &LIO::Config::icp_cycle_stop)
+      .def_readwrite("map_clip_every", &LIO::Config::map_clip_every)
+      .def_readwrite("quad_n_mom_cap", &LIO::Config::quad_n_mom_cap)
+      .def_readwrite("quad_n_foot_iters", &LIO::Config::quad_n_foot_iters);
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
   py::class_<LIO::ICPDebugInfo>(m, "_ICPDebugInfo")
