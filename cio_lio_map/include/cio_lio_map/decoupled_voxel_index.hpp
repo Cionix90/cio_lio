@@ -42,6 +42,17 @@ struct DecoupledPreprocessResult {
    *  -- see LIO::Config::use_decoupled_downsampling, which feeds this directly into
    *  BonxaiLocalMap::update()'s existing per-point incremental path. */
   Vector3dVector fine_points;
+  /** Wall-clock cost of the last compute() by step (Task 58): base pass, deskew of the fine
+   *  representatives, ICP regroup, output copy; plus the occupied voxels at both resolutions. */
+  struct Timing {
+    double base_ms = 0.0;
+    double deskew_ms = 0.0;
+    double regroup_ms = 0.0;
+    double output_ms = 0.0;
+    std::size_t fine_voxels = 0;
+    std::size_t icp_voxels = 0;
+  };
+  Timing timing;
 };
 
 /**
@@ -131,6 +142,8 @@ private:
   std::unordered_map<Eigen::Vector3i, RepresentativeEntry, VoxelHash> _fine_map;
   /** Level 2 (ICP regroup, O(p)): one entry per occupied ICP-voxel, built from _fine_map's values. */
   std::unordered_map<Eigen::Vector3i, RepresentativeEntry, VoxelHash> _icp_map;
+  /** Deskew pose per distinct timestamp (ns) of the current scan (Task 58). */
+  std::unordered_map<Nsec::rep, Sophus::SE3d> m_pose_cache;
 };
 
 } // namespace cio_lio::map

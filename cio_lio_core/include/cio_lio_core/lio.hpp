@@ -249,6 +249,7 @@ namespace cio_lio::core  {
     double downsample_time_ms = 0.0;
     double decoupled_preprocess_time_ms = 0.0;
     double map_deskew_time_ms = 0.0;
+    cio_lio::map::DecoupledPreprocessResult::Timing decoupled_timing;
 #endif
   };
 
@@ -293,6 +294,8 @@ namespace cio_lio::core  {
     /** Task 58: phase timing of map.update() (BonxaiLocalMap::lastUpdateTiming()) and map size after it. */
     cio_lio::map::MapUpdateTiming map_timing;
     double map_cell_count = 0.0;
+    /** Task 58: steps of DecoupledScanIndexer::compute() (decoupled path only). */
+    cio_lio::map::DecoupledPreprocessResult::Timing decoupled_timing;
   };
 
   std::optional<ICPDebugInfo> last_debug_info;

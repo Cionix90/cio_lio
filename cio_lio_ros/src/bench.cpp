@@ -268,7 +268,8 @@ int main(int argc, char** argv) {
     // Task 58: per-phase wall-clock time of the scan (ms) and sizes, from LIO::last_debug_info.
     timing << ",clip_ms,decoupled_ms,map_deskew_ms,icp_ms,icp_iterations,keypoints,map_update_ms,map_points,"
               "map_transform_ms,map_grouping_ms,map_cells_ms,map_statistics_ms,map_model_ms,map_clip_ms,"
-              "map_release_ms,map_groups,map_cells,touched_inactive,touched_plane,touched_quadric,touched_gaussian";
+              "map_release_ms,map_groups,map_cells,touched_inactive,touched_plane,touched_quadric,touched_gaussian,"
+              "dec_base_ms,dec_deskew_ms,dec_regroup_ms,dec_output_ms,fine_voxels,icp_voxels";
 #endif
     timing << '\n';
     tum << std::fixed << std::setprecision(9);
@@ -346,8 +347,11 @@ int main(int argc, char** argv) {
                    << m.cells_ms << ',' << m.statistics_ms << ',' << m.model_ms << ',' << m.clip_ms << ','
                    << m.release_ms << ',' << m.groups << ',' << d.map_cell_count << ',' << m.models[0] << ','
                    << m.models[1] << ',' << m.models[2] << ',' << m.models[3];
+            const auto& t = d.decoupled_timing;
+            timing << ',' << t.base_ms << ',' << t.deskew_ms << ',' << t.regroup_ms << ',' << t.output_ms << ','
+                   << t.fine_voxels << ',' << t.icp_voxels;
         } else {
-            timing << ",,,,,,,,,,,,,,,,,,,,,";
+            timing << ",,,,,,,,,,,,,,,,,,,,,,,,,,,";
         }
 #endif
         timing << '\n';

@@ -24,6 +24,7 @@
 
 #include "cio_lio_map/decoupled_voxel_index.hpp"
 #include "cio_lio_map/voxel_multiplier_math.hpp"
+#include <chrono>
 
 namespace cio_lio::map {
 
@@ -56,6 +57,11 @@ DecoupledPreprocessResult DecoupledScanIndexer::compute_impl(
   }
   const double inv_preprocess_voxel_size = 1.0 / preprocess_voxel_size;
   const size_t n = frame.size();
+  using Clock = std::chrono::steady_clock;
+  const auto elapsed_ms = [](const Clock::time_point& start) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+  };
+  auto step_start = Clock::now();
 
   // Level 1 (base pass, O(n)): single serial pass, hash-map insertion -- same pattern as the plain
   // hash-map downsampler (voxel_down_sample()) and BonxaiLocalMap's own point insertion. No sort.
@@ -78,16 +84,31 @@ DecoupledPreprocessResult DecoupledScanIndexer::compute_impl(
     }
   }
 
+  result.timing.base_ms = elapsed_ms(step_start);
+  result.timing.fine_voxels = _fine_map.size();
+  step_start = Clock::now();
+
   // Deskew each fine voxel's now-final representative point. Must happen *after* the full pass
   // above: under ClosestToCenter, a later point can still displace the current winner right up
   // until the last point of the frame is processed, so deskewing during insertion could deskew a
   // point that a subsequent, closer point then discards.
   if (timestamps != nullptr) {
+    // Task 58: the pose is a function of the timestamp alone and a spinning LiDAR stamps whole columns alike
+    // (about 2048 distinct times per Ouster scan against tens of thousands of representatives), so each distinct
+    // timestamp is interpolated once. Same pose, same deskewed point as calling relative_pose for every entry.
+    m_pose_cache.clear();
     for (auto& [fine_voxel, entry] : _fine_map) {
-      const Sophus::SE3d pose = (*relative_pose)((*timestamps)[entry.representative_original_index]);
-      entry.representative_point = pose * entry.representative_point;
+      const Nsec stamp = (*timestamps)[entry.representative_original_index];
+      auto [cached, inserted] = m_pose_cache.try_emplace(stamp.count());
+      if (inserted) {
+        cached->second = (*relative_pose)(stamp);
+      }
+      entry.representative_point = cached->second * entry.representative_point;
     }
   }
+
+  result.timing.deskew_ms = elapsed_ms(step_start);
+  step_start = Clock::now();
 
   // Level 2 (ICP regroup, O(p)): same hash-map pattern, over _fine_map's values instead of raw
   // points. FirstWins ties broken by comparing representative_original_index explicitly -- never
@@ -111,6 +132,9 @@ DecoupledPreprocessResult DecoupledScanIndexer::compute_impl(
       it->second = fine_entry;
     }
   }
+  result.timing.regroup_ms = elapsed_ms(step_start);
+  result.timing.icp_voxels = _icp_map.size();
+  step_start = Clock::now();
   result.keypoints.reserve(_icp_map.size());
   for (const auto& [icp_voxel, icp_entry] : _icp_map) {
     result.keypoints.push_back(icp_entry.representative_point);
@@ -122,6 +146,7 @@ DecoupledPreprocessResult DecoupledScanIndexer::compute_impl(
   for (const auto& [fine_voxel, fine_entry] : _fine_map) {
     result.fine_points.push_back(fine_entry.representative_point);
   }
+  result.timing.output_ms = elapsed_ms(step_start);
 
   return result;
 }

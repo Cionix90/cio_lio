@@ -553,6 +553,7 @@ namespace cio_lio::core {
     double downsample_time_ms = 0.0;
     double decoupled_preprocess_time_ms = 0.0;
     double map_deskew_time_ms = 0.0;
+    cio_lio::map::DecoupledPreprocessResult::Timing decoupled_timing;
 #endif
     Vector3dVector filtered_frame;
     Vector3dVector keypoints;
@@ -589,6 +590,9 @@ namespace cio_lio::core {
                                                             config.icp_voxel_multiplier, strategy);
         }
         keypoints = std::move(decoupled_result.keypoints);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+        decoupled_timing = decoupled_result.timing;
+#endif
         if (config.map_all_points) {
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
             const auto map_deskew_start_time = std::chrono::steady_clock::now();
@@ -672,6 +676,7 @@ namespace cio_lio::core {
     pre.downsample_time_ms = downsample_time_ms;
     pre.decoupled_preprocess_time_ms = decoupled_preprocess_time_ms;
     pre.map_deskew_time_ms = map_deskew_time_ms;
+    pre.decoupled_timing = decoupled_timing;
 #endif
     return pre;
     };
@@ -705,6 +710,7 @@ namespace cio_lio::core {
     debug_info.downsample_time_ms = pre.downsample_time_ms;
     debug_info.decoupled_preprocess_time_ms = pre.decoupled_preprocess_time_ms;
     debug_info.map_deskew_time_ms = pre.map_deskew_time_ms;
+    debug_info.decoupled_timing = pre.decoupled_timing;
     debug_info.keypoints_count = static_cast<double>(pre.keypoints.size());
     debug_info.filtered_frame_count = static_cast<double>(pre.filtered_frame.size());
 #endif
