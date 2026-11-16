@@ -186,6 +186,45 @@ TEST_CASE("weighted covariance uses reliability weights", "[quad_n_cell]") {
     REQUIRE((cell.covariance() - expected).norm() < 1e-12);
 }
 
+TEST_CASE("per-scan group statistics stay accurate far from the origin over many scans", "[quad_n_cell]") {
+    // Task 58: a scan's group is merged as a whole (group mean and scatter, then a weighted Chan merge); compare
+    // with a two-pass reference on a thin cell 600 m from the origin fed by 400 scans.
+    ScopedCellConfig guard(quadConfig(ClassificationMode::PLANE_OR_GAUSSIAN_ABSOLUTE));
+    std::mt19937 rng(17);
+    std::uniform_int_distribution<int> group_size(1, 40);
+    const Eigen::Vector3d offset(612.25, -347.5, 21.0);
+    CovarianceInformedCell cell;
+    std::vector<std::pair<Eigen::Vector3d, double>> weighted;
+    for (int scan = 0; scan < 400; ++scan) {
+        auto points = thinPlane(rng, group_size(rng));
+        for (auto& p : points) {
+            p += offset;
+        }
+        cell.addScanGroup(points);
+        for (const auto& p : points) {
+            weighted.emplace_back(p, std::min(1.0, 1.0 / static_cast<double>(points.size())));
+        }
+    }
+    long double total = 0.0L;
+    long double total_sq = 0.0L;
+    Eigen::Matrix<long double, 3, 1> mean = Eigen::Matrix<long double, 3, 1>::Zero();
+    for (const auto& [p, w] : weighted) {
+        total += w;
+        total_sq += static_cast<long double>(w) * w;
+        mean += static_cast<long double>(w) * p.cast<long double>();
+    }
+    mean /= total;
+    Eigen::Matrix<long double, 3, 3> scatter = Eigen::Matrix<long double, 3, 3>::Zero();
+    for (const auto& [p, w] : weighted) {
+        const Eigen::Matrix<long double, 3, 1> d = p.cast<long double>() - mean;
+        scatter += static_cast<long double>(w) * d * d.transpose();
+    }
+    const Eigen::Matrix3d expected = (scatter / (total - total_sq / total)).cast<double>();
+    REQUIRE(cell.scanCount() == 400);
+    REQUIRE((cell.get_aggregate().mean - mean.cast<double>()).norm() < 1e-9);
+    REQUIRE((cell.covariance() - expected).norm() < 1e-10 * expected.norm());
+}
+
 TEST_CASE("p2d grouped insertion equals point by point insertion", "[quad_n_cell]") {
     std::mt19937 rng(11);
     const auto points = volume(rng, 50);
@@ -425,6 +464,69 @@ TEST_CASE("parallel grouped update equals the single-thread one", "[quad_n_map]"
     for (std::size_t i = 0; i < serial.size(); ++i) {
         REQUIRE(std::get<0>(serial[i]) == std::get<0>(parallel[i]));
         REQUIRE(std::get<1>(serial[i]) == std::get<1>(parallel[i]));
+    }
+}
+
+TEST_CASE("grouped update over a wide extent (64-bit keys) equals the point-by-point map", "[quad_n_map]") {
+    // About 3 km per axis at 0.5 m: 13 key bits per axis, beyond the 32-bit compact key.
+    localMapConfiguration legacy_config{.voxel_size = 0.5, .clipping_distance = 1e5};
+    localMapConfiguration grouped_config = legacy_config;
+    grouped_config.grouped_update = true;
+    BonxaiLocalMap<CovarianceInformedCell> legacy(legacy_config);
+    BonxaiLocalMap<CovarianceInformedCell> grouped(grouped_config);
+    std::mt19937 rng(5);
+    std::uniform_int_distribution<int> cluster(-1500, 1500);
+    std::uniform_real_distribution<double> jitter(0.0, 1.0);
+    std::vector<Eigen::Vector3d> scan;
+    for (int c = 0; c < 300; ++c) {
+        const Eigen::Vector3d center(cluster(rng), cluster(rng), cluster(rng));
+        for (int i = 0; i < 20; ++i) {
+            scan.push_back(center + Eigen::Vector3d(jitter(rng), jitter(rng), jitter(rng)));
+        }
+    }
+    legacy.update(scan, Sophus::SE3d());
+    grouped.update(scan, Sophus::SE3d());
+    const auto a = sortedCells(legacy);
+    const auto b = sortedCells(grouped);
+    REQUIRE(a.size() == b.size());
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        REQUIRE(std::get<0>(a[i]) == std::get<0>(b[i]));
+        REQUIRE(std::get<1>(a[i]) == std::get<1>(b[i]));
+        REQUIRE(std::get<2>(a[i]) == std::get<2>(b[i]));
+    }
+}
+
+TEST_CASE("far-cell removal skipping whole blocks keeps exactly the cells within the distance", "[quad_n_map]") {
+    // Cells around a clip origin away from 0, negative coordinates included; reference: the same map without
+    // removal, filtered cell by cell on the distance of the mean.
+    constexpr double CLIPPING = 37.0;
+    const Sophus::SE3d pose(Sophus::SO3d(), Eigen::Vector3d(-20.0, 13.0, 1.0));
+    std::mt19937 rng(11);
+    std::uniform_real_distribution<double> horizontal(-70.0, 70.0);
+    std::uniform_real_distribution<double> vertical(-6.0, 6.0);
+    std::vector<Eigen::Vector3d> scan;
+    for (int i = 0; i < 60000; ++i) {
+        scan.emplace_back(horizontal(rng), horizontal(rng), vertical(rng));
+    }
+    localMapConfiguration keep_all{.voxel_size = 0.5, .clipping_distance = 1e5, .grouped_update = true};
+    localMapConfiguration clipped_config = keep_all;
+    clipped_config.clipping_distance = CLIPPING;
+    BonxaiLocalMap<CovarianceInformedCell> reference(keep_all);
+    BonxaiLocalMap<CovarianceInformedCell> clipped(clipped_config);
+    reference.update(scan, pose);
+    clipped.update(scan, pose);
+    std::vector<visualizeInformation> expected;
+    for (const auto& cell : sortedCells(reference)) {
+        if ((std::get<0>(cell) - pose.translation()).norm() <= CLIPPING) {
+            expected.push_back(cell);
+        }
+    }
+    const auto kept = sortedCells(clipped);
+    REQUIRE(expected.size() < sortedCells(reference).size());
+    REQUIRE(kept.size() == expected.size());
+    for (std::size_t i = 0; i < kept.size(); ++i) {
+        REQUIRE(std::get<0>(kept[i]) == std::get<0>(expected[i]));
+        REQUIRE(std::get<2>(kept[i]) == std::get<2>(expected[i]));
     }
 }
 

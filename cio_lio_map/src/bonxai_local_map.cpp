@@ -3,7 +3,10 @@
 #include "bonxai/grid_coord.hpp"
 #include <Eigen/src/Core/Matrix.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
+#include <utility>
 #include <cstdint>
 #include <span>
 #include <stdexcept>
@@ -17,6 +20,7 @@ namespace {
 // overhead on the small batches a single scan often produces.
 constexpr size_t kTransformParallelThreshold = 1024;
 constexpr size_t kGroupGrainSize = 16;
+constexpr size_t kPointGrainSize = 4096;
 constexpr std::int64_t COORD_OFFSET = std::int64_t{1} << 20;
 constexpr std::uint64_t COORD_MASK = (std::uint64_t{1} << 21) - 1;
 constexpr std::size_t RADIX_BITS = 16;
@@ -40,32 +44,108 @@ std::uint64_t packCoord(const Bonxai::CoordT& coord) {
   return (packCoordComponent(coord.x) << 42) | (packCoordComponent(coord.y) << 21) | packCoordComponent(coord.z);
 }
 
-// Stable LSD radix sort (4 passes of 16 bits over the 63-bit key): equal keys keep acquisition order.
-std::vector<std::uint32_t> radixSortedOrder(const std::vector<std::uint64_t>& keys) {
-  const std::size_t count = keys.size();
-  std::vector<std::uint32_t> order(count);
-  std::vector<std::uint32_t> scratch(count);
-  for (std::size_t i = 0; i < count; ++i) {
-    order[i] = static_cast<std::uint32_t>(i);
+// Point indices grouped by voxel: groups in (x, y, z) key order, acquisition order inside each group.
+struct VoxelGroups {
+  std::vector<std::uint32_t> order;
+  std::vector<std::size_t> group_starts;  // into order, with a final end marker
+};
+
+int bitsFor(std::int64_t extent) {
+  int bits = 0;
+  while (bits < 63 && (std::int64_t{1} << bits) <= extent) {
+    ++bits;
   }
-  std::vector<std::size_t> histogram(RADIX_BUCKETS);
-  for (std::size_t shift = 0; shift < 64; shift += RADIX_BITS) {
-    std::fill(histogram.begin(), histogram.end(), 0);
-    for (const std::uint32_t index : order) {
-      ++histogram[(keys[index] >> shift) & (RADIX_BUCKETS - 1)];
+  return bits;
+}
+
+// Stable LSD radix sort of (key, index) pairs over the low key_bits bits, in passes of at most RADIX_BITS bits.
+// Moving the key with its index keeps every pass sequential (no indirect key reads).
+template <typename Key>
+void radixSortPairs(std::vector<Key>& keys, std::vector<std::uint32_t>& order, int key_bits) {
+  if (key_bits <= 0) {
+    return;
+  }
+  const int passes = (key_bits + static_cast<int>(RADIX_BITS) - 1) / static_cast<int>(RADIX_BITS);
+  const int digit_bits = (key_bits + passes - 1) / passes;
+  const Key digit_mask = (Key{1} << digit_bits) - 1;
+  const std::size_t count = keys.size();
+  std::vector<Key> keys_scratch(count);
+  std::vector<std::uint32_t> order_scratch(count);
+  std::vector<std::uint32_t> histogram(std::size_t{1} << digit_bits);
+  for (int pass = 0; pass < passes; ++pass) {
+    const int shift = pass * digit_bits;
+    std::fill(histogram.begin(), histogram.end(), 0U);
+    for (const Key key : keys) {
+      ++histogram[(key >> shift) & digit_mask];
     }
-    std::size_t running = 0;
-    for (std::size_t& bucket : histogram) {
-      const std::size_t bucket_count = bucket;
+    std::uint32_t running = 0;
+    for (std::uint32_t& bucket : histogram) {
+      const std::uint32_t bucket_count = bucket;
       bucket = running;
       running += bucket_count;
     }
-    for (const std::uint32_t index : order) {
-      scratch[histogram[(keys[index] >> shift) & (RADIX_BUCKETS - 1)]++] = index;
+    for (std::size_t i = 0; i < count; ++i) {
+      const std::uint32_t slot = histogram[(keys[i] >> shift) & digit_mask]++;
+      keys_scratch[slot] = keys[i];
+      order_scratch[slot] = order[i];
     }
-    order.swap(scratch);
+    keys.swap(keys_scratch);
+    order.swap(order_scratch);
   }
-  return order;
+}
+
+template <typename Key>
+VoxelGroups groupSortedKeys(std::vector<Key>& keys, int key_bits) {
+  VoxelGroups groups;
+  groups.order.resize(keys.size());
+  for (std::size_t i = 0; i < keys.size(); ++i) {
+    groups.order[i] = static_cast<std::uint32_t>(i);
+  }
+  radixSortPairs(keys, groups.order, key_bits);
+  for (std::size_t k = 0; k < keys.size(); ++k) {
+    if (k == 0 || keys[k] != keys[k - 1]) {
+      groups.group_starts.push_back(k);
+    }
+  }
+  groups.group_starts.push_back(keys.size());
+  return groups;
+}
+
+// Stable grouping by voxel (cio_lio_step.md §6.1 #1). Keys are coordinates relative to the per-axis minimum,
+// x most significant as in packCoord(), so the group order is the same as sorting the 63-bit packed key; a
+// scan whose extent fits in 32 key bits (about 9 bits per axis for 100 m at 0.5 m) sorts in 2 passes instead
+// of 4. Wider extents fall back to the packed 63-bit key.
+VoxelGroups groupByVoxel(const std::vector<Bonxai::CoordT>& coords) {
+  Bonxai::CoordT low = coords.front();
+  Bonxai::CoordT high = coords.front();
+  for (const Bonxai::CoordT& coord : coords) {
+    low.x = std::min(low.x, coord.x);
+    low.y = std::min(low.y, coord.y);
+    low.z = std::min(low.z, coord.z);
+    high.x = std::max(high.x, coord.x);
+    high.y = std::max(high.y, coord.y);
+    high.z = std::max(high.z, coord.z);
+  }
+  const int bits_x = bitsFor(static_cast<std::int64_t>(high.x) - low.x);
+  const int bits_y = bitsFor(static_cast<std::int64_t>(high.y) - low.y);
+  const int bits_z = bitsFor(static_cast<std::int64_t>(high.z) - low.z);
+  const int key_bits = bits_x + bits_y + bits_z;
+  if (key_bits <= 32) {
+    std::vector<std::uint32_t> keys(coords.size());
+    for (std::size_t i = 0; i < coords.size(); ++i) {
+      const Bonxai::CoordT& coord = coords[i];
+      // 64-bit arithmetic: a shift by 32 would be undefined on a 32-bit value when x has zero extent.
+      keys[i] = static_cast<std::uint32_t>((static_cast<std::uint64_t>(coord.x - low.x) << (bits_y + bits_z)) |
+                                           (static_cast<std::uint64_t>(coord.y - low.y) << bits_z) |
+                                           static_cast<std::uint64_t>(coord.z - low.z));
+    }
+    return groupSortedKeys(keys, key_bits);
+  }
+  std::vector<std::uint64_t> keys(coords.size());
+  for (std::size_t i = 0; i < coords.size(); ++i) {
+    keys[i] = packCoord(coords[i]);
+  }
+  return groupSortedKeys(keys, 63);
 }
 } // namespace
 
@@ -177,23 +257,23 @@ namespace cio_lio::map
         }
         auto phase_start = Clock::now();
         std::vector<Bonxai::CoordT> coords(count);
-        std::vector<std::uint64_t> keys(count);
-        for (std::size_t i = 0; i < count; ++i) {
-            coords[i] = voxelgrid_->posToCoord(points[i]);
-            keys[i] = packCoord(coords[i]);
-        }
-        const std::vector<std::uint32_t> order = radixSortedOrder(keys);
-
+        tbb::parallel_for(tbb::blocked_range<std::size_t>(0, count, kPointGrainSize),
+                          [&](const tbb::blocked_range<std::size_t>& range) {
+                              for (std::size_t i = range.begin(); i < range.end(); ++i) {
+                                  coords[i] = voxelgrid_->posToCoord(points[i]);
+                              }
+                          });
+        const VoxelGroups groups = groupByVoxel(coords);
+        const std::vector<std::uint32_t>& order = groups.order;
+        const std::vector<std::size_t>& group_starts = groups.group_starts;
         std::vector<Eigen::Vector3d> sorted_points(count);
-        std::vector<std::size_t> group_starts;
-        for (std::size_t k = 0; k < count; ++k) {
-            sorted_points[k] = points[order[k]];
-            if (k == 0 || keys[order[k]] != keys[order[k - 1]]) {
-                group_starts.push_back(k);
-            }
-        }
-        const std::size_t num_groups = group_starts.size();
-        group_starts.push_back(count);
+        tbb::parallel_for(tbb::blocked_range<std::size_t>(0, count, kPointGrainSize),
+                          [&](const tbb::blocked_range<std::size_t>& range) {
+                              for (std::size_t k = range.begin(); k < range.end(); ++k) {
+                                  sorted_points[k] = points[order[k]];
+                              }
+                          });
+        const std::size_t num_groups = group_starts.size() - 1;
         m_last_timing.grouping_ms = elapsedMs(phase_start);
         m_last_timing.groups = num_groups;
 
@@ -447,20 +527,63 @@ namespace cio_lio::map
     template <VoxelCellType CellType>
     void BonxaiLocalMap<CellType>::remove_points_far_from_location(const Eigen::Vector3d& origin)
     {
-        typename Bonxai::VoxelGrid<CellType>::Accessor accessor = voxelgrid_->createAccessor();
-        // Distance from the mean only, no covariance recomputation (cio_lio_step.md §6.1 #3).
-        voxelgrid_->forEachCell([&accessor, &origin, this](const CellType& cell, const Bonxai::CoordT& coord)
-        {
-            if(cell.get_distance(origin) > clipping_distance_)
-            {
-                // setCellOff keeps the content: reset it so any heap-held quadric data is freed now.
-                CellType* stored = accessor.value(coord);
-                if (stored != nullptr) {
-                    *stored = CellType();
-                }
-                accessor.setCellOff(coord);
+        // Distance from the mean only, no covariance recomputation (cio_lio_step.md §6.1 #3). A cell's mean lies in
+        // its voxel, so no cell of a block whose farthest corner is within the clipping distance can go: those blocks
+        // (16 m root blocks and 4 m leaf blocks at 0.5 m voxels) are skipped without visiting their cells (Task 58).
+        // The margin of one voxel diagonal keeps this exact even for a mean slightly outside its voxel.
+        const double resolution = voxelgrid_->voxelSize();
+        const double keep_radius = clipping_distance_ - std::sqrt(3.0) * resolution;
+        const double keep_radius_sq = keep_radius > 0.0 ? keep_radius * keep_radius : -1.0;
+        const auto block_within = [&](const Bonxai::CoordT& block_origin, int span) {
+            double farthest_sq = 0.0;
+            const std::array<int32_t, 3> low{block_origin.x, block_origin.y, block_origin.z};
+            for (int axis = 0; axis < 3; ++axis) {
+                const double near_edge = low[axis] * resolution - origin[axis];
+                const double far_edge = (low[axis] + span) * resolution - origin[axis];
+                const double farthest = std::max(std::abs(near_edge), std::abs(far_edge));
+                farthest_sq += farthest * farthest;
             }
-        });
+            return farthest_sq <= keep_radius_sq;
+        };
+        const int leaf_bits = static_cast<int>(voxelgrid_->leafBits());
+        const int inner_bits = static_cast<int>(voxelgrid_->innetBits());
+        const int32_t leaf_mask = (1 << leaf_bits) - 1;
+        const int32_t inner_mask = (1 << inner_bits) - 1;
+        std::vector<Bonxai::CoordT> far_cells;
+        const auto& root_map = std::as_const(*voxelgrid_).rootMap();
+        for (const auto& [root_origin, inner_grid] : root_map) {
+            if (block_within(root_origin, 1 << (leaf_bits + inner_bits))) {
+                continue;
+            }
+            for (auto inner_it = inner_grid.mask().beginOn(); inner_it; ++inner_it) {
+                const int32_t inner_index = *inner_it;
+                const Bonxai::CoordT leaf_origin{
+                    root_origin.x | ((inner_index & inner_mask) << leaf_bits),
+                    root_origin.y | (((inner_index >> inner_bits) & inner_mask) << leaf_bits),
+                    root_origin.z | (((inner_index >> (2 * inner_bits)) & inner_mask) << leaf_bits)};
+                if (block_within(leaf_origin, 1 << leaf_bits)) {
+                    continue;
+                }
+                const auto& leaf_grid = inner_grid.cell(inner_index);
+                for (auto leaf_it = leaf_grid->mask().beginOn(); leaf_it; ++leaf_it) {
+                    const int32_t leaf_index = *leaf_it;
+                    if (leaf_grid->cell(leaf_index).get_distance(origin) > clipping_distance_) {
+                        far_cells.push_back({leaf_origin.x | (leaf_index & leaf_mask),
+                                             leaf_origin.y | ((leaf_index >> leaf_bits) & leaf_mask),
+                                             leaf_origin.z | ((leaf_index >> (2 * leaf_bits)) & leaf_mask)});
+                    }
+                }
+            }
+        }
+        typename Bonxai::VoxelGrid<CellType>::Accessor accessor = voxelgrid_->createAccessor();
+        for (const Bonxai::CoordT& coord : far_cells) {
+            // setCellOff keeps the content: reset it so any heap-held quadric data is freed now.
+            CellType* stored = accessor.value(coord);
+            if (stored != nullptr) {
+                *stored = CellType();
+            }
+            accessor.setCellOff(coord);
+        }
     }
     template <VoxelCellType CellType>
     bool BonxaiLocalMap<CellType>::get_closest_neighbor(ConstAccessor& accessor, const Eigen::Vector3d& point_local,
