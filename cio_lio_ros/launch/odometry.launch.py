@@ -356,6 +356,30 @@ configurable_parameters = [
         "type": "float",
         "description": "Cauchy scale on the squared Mahalanobis residual (0 = off).",
     },
+    {
+        "name": "quad_n_robust_kernel",
+        "default": "0",
+        "type": "int",
+        "description": "Kernel of quad_n_robust: 0 Cauchy, 1 Geman-McClure.",
+    },
+    {
+        "name": "quad_n_range_sigma",
+        "default": "0.0",
+        "type": "float",
+        "description": "Noise growing with range, sigma_eff^2 = sigma^2 + (k * range)^2 (0 = off).",
+    },
+    {
+        "name": "quad_n_hysteresis",
+        "default": "0.0",
+        "type": "float",
+        "description": "Relative margin on the model-choice thresholds against switching (0 = off).",
+    },
+    {
+        "name": "quad_n_mature_scans",
+        "default": "0",
+        "type": "int",
+        "description": "Ramp an active cell's weight over its first K scans (0 = off).",
+    },
     # lidar per-point timestamp processing parameters
     {
         "name": "lidar_timestamps.multiplier_to_seconds",

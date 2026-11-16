@@ -270,15 +270,23 @@ namespace cio_lio::map  {
         m_smallest_variance = lambda0;
 
         const double tau_sq = s_config.quad_n_cls * s_config.quad_n_cls;
-        const bool is_volume = lambda0 > VOLUME_RATIO * lambda1;
+        const bool was_gaussian = m_model == CellModel::GAUSSIAN;
+        // With hysteresis 0, exceeds(v, t, any) is v > t: the original rules.
+        const bool is_volume = exceeds(lambda0, VOLUME_RATIO * lambda1, was_gaussian);
 
         CellModel model = CellModel::PLANE;
         switch (s_config.quad_n_cls_mode) {
             case ClassificationMode::PLANE_OR_GAUSSIAN_ABSOLUTE:
-                model = (lambda0 - THICKNESS_EPSILON <= tau_sq) ? CellModel::PLANE : CellModel::GAUSSIAN;
+                model = exceeds(lambda0 - THICKNESS_EPSILON, tau_sq, was_gaussian) ? CellModel::GAUSSIAN
+                                                                                    : CellModel::PLANE;
                 break;
             case ClassificationMode::PLANE_OR_GAUSSIAN_RELATIVE:
-                model = (lambda0 < s_config.quad_n_cls_ratio * lambda1) ? CellModel::PLANE : CellModel::GAUSSIAN;
+                // Original rule: plane if lambda0 < ratio * lambda1 (ties go to the gaussian).
+                model = (s_config.hysteresis > 0.0
+                             ? exceeds(lambda0, s_config.quad_n_cls_ratio * lambda1, was_gaussian)
+                             : !(lambda0 < s_config.quad_n_cls_ratio * lambda1))
+                            ? CellModel::GAUSSIAN
+                            : CellModel::PLANE;
                 break;
             case ClassificationMode::THICKNESS_WITH_QUADRIC: {
                 if (m_scan_count < THIN_PLANE_MAX_SCANS || lambda0 <= tau_sq) {
@@ -319,7 +327,8 @@ namespace cio_lio::map  {
                 if (!m_fit) {
                     model = is_volume ? CellModel::GAUSSIAN : CellModel::PLANE;
                 } else {
-                    model = (m_fit->error > tau_sq && is_volume) ? CellModel::GAUSSIAN : CellModel::QUADRIC;
+                    model = (exceeds(m_fit->error, tau_sq, was_gaussian) && is_volume) ? CellModel::GAUSSIAN
+                                                                                        : CellModel::QUADRIC;
                 }
                 break;
             }
@@ -400,20 +409,57 @@ namespace cio_lio::map  {
         J.block<3, 3>(0, 0) = R;
         J.block<3, 3>(0, 3) = -R * Sophus::SO3d::hat(point_local);
         const Eigen::Vector3d residual = pose * point_local - m_mean;
-        const Eigen::Matrix<double, 6, 3> JtI = J.transpose() * m_information_matrix;
+        const bool quad_n = s_config.residual == ResidualType::QUAD_N;
+        // Task 63: per-point information when the noise grows with range (plane_tangent is not applied then).
+        const Eigen::Matrix3d information =
+            quad_n && s_config.range_sigma > 0.0 ? rangeInformation(point_local) : m_information_matrix;
+        const Eigen::Matrix<double, 6, 3> JtI = J.transpose() * information;
         double robust = 1.0;
-        if (s_config.residual == ResidualType::QUAD_N && s_config.robust_scale > 0.0) {
-            robust = cauchyWeight(residual.dot(m_information_matrix * residual));
+        if (quad_n) {
+            robust = maturityWeight();
+            if (s_config.robust_scale > 0.0) {
+                robust *= robustWeight(residual.dot(information * residual));
+            }
         }
         ls = std::make_tuple(robust * (JtI * J),
                              robust * (JtI * residual),
                              residual.squaredNorm());
     }
 
-    double CovarianceInformedCell::cauchyWeight(double squared_mahalanobis)
+    double CovarianceInformedCell::robustWeight(double squared_mahalanobis)
     {
         const double scale_sq = s_config.robust_scale * s_config.robust_scale;
-        return 1.0 / (1.0 + squared_mahalanobis / scale_sq);
+        const double cauchy = 1.0 / (1.0 + squared_mahalanobis / scale_sq);
+        return s_config.robust_kernel == 1 ? cauchy * cauchy : cauchy;  // 1: Geman-McClure
+    }
+
+    bool CovarianceInformedCell::exceeds(double value, double threshold, bool currently_above)
+    {
+        // Leaving the current side of the threshold takes a margin of h on the threshold's scale.
+        const double margin = currently_above ? 1.0 - s_config.hysteresis : 1.0 + s_config.hysteresis;
+        return value > threshold * margin;
+    }
+
+    double CovarianceInformedCell::maturityWeight() const
+    {
+        if (s_config.mature_scans <= 0) {
+            return 1.0;
+        }
+        const double active_scans = static_cast<double>(m_scan_count - s_config.map_min_scans + 1);
+        return std::clamp(active_scans / static_cast<double>(s_config.mature_scans), 0.0, 1.0);
+    }
+
+    Eigen::Matrix3d CovarianceInformedCell::rangeInformation(const Eigen::Vector3d& point_local) const
+    {
+        const double range_term = s_config.range_sigma * point_local.norm();
+        const double sigma_sq = s_config.residual_sigma * s_config.residual_sigma + range_term * range_term;
+        const Eigen::Matrix3d floor = s_config.information_floor_delta * Eigen::Matrix3d::Identity();
+        if (m_model == CellModel::PLANE && m_scan_count >= s_config.map_min_scans) {
+            const double denominator =
+                s_config.quad_n_floor ? m_smallest_variance + sigma_sq : std::max(m_smallest_variance, 1e-6);
+            return m_normal * m_normal.transpose() / denominator + floor;
+        }
+        return (covariance() + sigma_sq * Eigen::Matrix3d::Identity()).inverse() + floor;
     }
 
     void CovarianceInformedCell::quadricContribution(const Eigen::Vector3d& point_local, const Sophus::SE3d& pose,
@@ -444,11 +490,16 @@ namespace cio_lio::map  {
             residual = alpha * quadric_distance + (1.0 - alpha) * plane_residual;
             direction = alpha * quadric_normal + (1.0 - alpha) * m_normal;
         }
-        const double sigma_sq = s_config.residual_sigma * s_config.residual_sigma;
+        double sigma_sq = s_config.residual_sigma * s_config.residual_sigma;
+        if (s_config.range_sigma > 0.0) {
+            const double range_term = s_config.range_sigma * point_local.norm();
+            sigma_sq += range_term * range_term;
+        }
         double weight = 1.0 / (sigma_sq + alpha * m_fit->error + (1.0 - alpha) * m_smallest_variance);
         if (s_config.robust_scale > 0.0) {
-            weight *= cauchyWeight(weight * residual * residual);
+            weight *= robustWeight(weight * residual * residual);
         }
+        weight *= maturityWeight();
 
         const Eigen::Matrix3d& R = pose.rotationMatrix();
         Vector6d jacobian;

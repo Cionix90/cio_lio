@@ -205,6 +205,14 @@ namespace cio_lio::core  {
         int quad_n_young_points = 0;
         /** Task 63: > 0 applies a Cauchy weight with this scale to the squared Mahalanobis residual. */
         double quad_n_robust = 0.0;
+        /** Task 63: kernel of quad_n_robust, 0 Cauchy, 1 Geman-McClure. */
+        int quad_n_robust_kernel = 0;
+        /** Task 63: > 0 makes the noise grow with range, sigma_eff^2 = sigma^2 + (k * range)^2 (k in rad). */
+        double quad_n_range_sigma = 0.0;
+        /** Task 63: > 0 moves the model-choice thresholds by (1 +- h) away from a cell's current model. */
+        double quad_n_hysteresis = 0.0;
+        /** Task 63: > 0 ramps an active cell's weight over its first K scans after map_min_scans. */
+        int quad_n_mature_scans = 0;
     };
     /** Configuration parameters. */
   Config config;

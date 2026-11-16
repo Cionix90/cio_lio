@@ -44,6 +44,16 @@ namespace cio_lio::map {
         // > 0: Cauchy weight 1 / (1 + m^2 / k^2) on each contribution, m^2 the residual's squared Mahalanobis
         // norm under the cell information, k this value.
         double robust_scale{0.0};
+        // Kernel of robust_scale: 0 Cauchy 1 / (1 + m^2/k^2), 1 Geman-McClure 1 / (1 + m^2/k^2)^2.
+        int robust_kernel{0};
+        // > 0: per-point noise sigma_eff^2 = sigma^2 + (k * range)^2 in place of sigma^2 (plane, gaussian and
+        // quadric weights), range the point's distance from the sensor, k this value (rad).
+        double range_sigma{0.0};
+        // > 0: classification thresholds move by a factor (1 +- h) away from the cell's current model, so a cell
+        // close to a threshold does not switch model at every scan (modes 3, 4, 5, 6).
+        double hysteresis{0.0};
+        // > 0: an active cell's contribution is scaled by min(1, (scans - map_min_scans + 1) / K).
+        int mature_scans{0};
     };
 
     // Moments are only accumulated where the classification rule can pick a quadric (§6.1 #4).

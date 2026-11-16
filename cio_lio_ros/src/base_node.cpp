@@ -76,7 +76,11 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    quad_n_foot_iters,
                                    quad_n_plane_tangent,
                                    quad_n_young_points,
-                                   quad_n_robust)
+                                   quad_n_robust,
+                                   quad_n_robust_kernel,
+                                   quad_n_range_sigma,
+                                   quad_n_hysteresis,
+                                   quad_n_mature_scans)
 } // namespace cio_lio::core
 
 namespace cio_lio::ros {
@@ -215,6 +219,14 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   lio_config.quad_n_young_points =
       node->declare_parameter<int>("quad_n_young_points", lio_config.quad_n_young_points);
   lio_config.quad_n_robust = node->declare_parameter<double>("quad_n_robust", lio_config.quad_n_robust);
+  lio_config.quad_n_robust_kernel =
+      node->declare_parameter<int>("quad_n_robust_kernel", lio_config.quad_n_robust_kernel);
+  lio_config.quad_n_range_sigma =
+      node->declare_parameter<double>("quad_n_range_sigma", lio_config.quad_n_range_sigma);
+  lio_config.quad_n_hysteresis =
+      node->declare_parameter<double>("quad_n_hysteresis", lio_config.quad_n_hysteresis);
+  lio_config.quad_n_mature_scans =
+      node->declare_parameter<int>("quad_n_mature_scans", lio_config.quad_n_mature_scans);
   init_truth_topic = node->declare_parameter<std::string>("init_truth_topic", init_truth_topic);
   if (!init_truth_topic.empty()) {
     // Attitude and velocity come from ground truth + IMU instead of a static interval.

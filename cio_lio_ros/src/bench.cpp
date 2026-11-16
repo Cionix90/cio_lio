@@ -137,6 +137,10 @@ namespace {
         real("quad_n_plane_tangent", &LIO::Config::quad_n_plane_tangent);
         integer("quad_n_young_points", &LIO::Config::quad_n_young_points);
         real("quad_n_robust", &LIO::Config::quad_n_robust);
+        integer("quad_n_robust_kernel", &LIO::Config::quad_n_robust_kernel);
+        real("quad_n_range_sigma", &LIO::Config::quad_n_range_sigma);
+        real("quad_n_hysteresis", &LIO::Config::quad_n_hysteresis);
+        integer("quad_n_mature_scans", &LIO::Config::quad_n_mature_scans);
         return setters;
     }
 
