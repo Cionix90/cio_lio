@@ -71,6 +71,7 @@ namespace cio_lio::map {
             };
 
             void addWeightedPoint(const Eigen::Vector3d& point, double weight);
+            void addGroupStatistics(std::span<const Eigen::Vector3d> points, double weight);
             void addMoments(std::span<const Eigen::Vector3d> points, double weight);
             void updateInformationModel();
             void refitQuadricIfNeeded(double min_weight, const Eigen::Vector3d& normal);

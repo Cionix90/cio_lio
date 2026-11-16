@@ -28,6 +28,25 @@ namespace cio_lio::map  {
             return source ? std::make_unique<T>(*source) : nullptr;
         }
 
+        // Whether the smallest eigenvalue of the symmetric matrix exceeds c, i.e. sigma - c I is positive definite
+        // (Sylvester: all leading principal minors positive). Lower triangle, as SelfAdjointEigenSolver reads it.
+        bool smallestEigenvalueExceeds(const Eigen::Matrix3d& sigma, double c) {
+            const double a = sigma(0, 0) - c;
+            const double d = sigma(1, 1) - c;
+            const double f = sigma(2, 2) - c;
+            const double b = sigma(1, 0);
+            const double g = sigma(2, 0);
+            const double e = sigma(2, 1);
+            if (!(a > 0.0)) {
+                return false;
+            }
+            if (!(a * d - b * b > 0.0)) {
+                return false;
+            }
+            const double determinant = a * (d * f - e * e) - b * (b * f - e * g) + g * (b * e - d * g);
+            return determinant > 0.0;
+        }
+
         double supportBlend(double mahalanobis) {
             if (mahalanobis <= SUPPORT_INNER) {
                 return 1.0;
@@ -118,6 +137,41 @@ namespace cio_lio::map  {
         }
     }
 
+    void CovarianceInformedCell::addGroupStatistics(std::span<const Eigen::Vector3d> points, double weight)
+    {
+        // Task 58: every point of a scan's group has the same weight w, so the group is reduced on its own (mean,
+        // then the 6 distinct entries of the scatter about it) and merged once with the weighted Chan formula:
+        //   W' = W + n w,  mean' = mean + (n w / W') d,  S' = S + w S_g + (W n w / W') d d^T,  d = mean_g - mean.
+        // Same result as n weighted Welford steps up to rounding, without a division and a dependency chain per point.
+        const auto count = static_cast<double>(points.size());
+        Eigen::Vector3d sum = Eigen::Vector3d::Zero();
+        for (const Eigen::Vector3d& point : points) {
+            sum += point;
+        }
+        const Eigen::Vector3d group_mean = sum / count;
+        double xx = 0.0, xy = 0.0, xz = 0.0, yy = 0.0, yz = 0.0, zz = 0.0;
+        for (const Eigen::Vector3d& point : points) {
+            const Eigen::Vector3d d = point - group_mean;
+            xx += d.x() * d.x();
+            xy += d.x() * d.y();
+            xz += d.x() * d.z();
+            yy += d.y() * d.y();
+            yz += d.y() * d.z();
+            zz += d.z() * d.z();
+        }
+        Eigen::Matrix3d group_scatter;
+        group_scatter << xx, xy, xz, xy, yy, yz, xz, yz, zz;
+
+        const double group_weight = weight * count;
+        const double total_weight = m_weight_sum + group_weight;
+        const Eigen::Vector3d delta = group_mean - m_mean;
+        m_mean += (group_weight / total_weight) * delta;
+        m_covariance_sum += weight * group_scatter + (m_weight_sum * group_weight / total_weight) * delta * delta.transpose();
+        m_weight_sum = total_weight;
+        m_weight_sq_sum += count * weight * weight;
+        m_accumulated_points += static_cast<int>(points.size());
+    }
+
     void CovarianceInformedCell::add_point(const Eigen::Vector3d& point)
     {
         if (m_moments) {
@@ -165,8 +219,13 @@ namespace cio_lio::map  {
             m_moments = std::make_unique<quadric::QuadricMoments>();
             m_moments->origin = m_accumulated_points == 0 ? points.front() : m_mean;
         }
-        for (const Eigen::Vector3d& point : points) {
-            addWeightedPoint(point, weight);
+        if (s_config.residual == ResidualType::QUAD_N) {
+            addGroupStatistics(points, weight);
+        } else {
+            // p2d keeps the point-by-point Welford, bit-identical to add_point().
+            for (const Eigen::Vector3d& point : points) {
+                addWeightedPoint(point, weight);
+            }
         }
         addMoments(points, weight);
         ++m_scan_count;
@@ -265,6 +324,21 @@ namespace cio_lio::map  {
             return;
         }
         const Eigen::Matrix3d sigma = covariance();
+        if (s_config.quad_n_cls_mode == ClassificationMode::PLANE_OR_GAUSSIAN_ABSOLUTE && !(s_config.range_sigma > 0.0)) {
+            // Task 58: mode 3 makes a cell gaussian when lambda0 - eps > tau^2 (times the hysteresis margin); that
+            // is a positive-definiteness test of sigma - c I, decided here without the eigendecomposition, which only
+            // planes need (for their normal). Undecided cells take the full path below. The normal and smallest
+            // variance of a gaussian cell are only read with range_sigma > 0 or by quadrics, hence the guard.
+            const double margin = m_model == CellModel::GAUSSIAN ? 1.0 - s_config.hysteresis : 1.0 + s_config.hysteresis;
+            const double threshold = s_config.quad_n_cls * s_config.quad_n_cls * margin + THICKNESS_EPSILON;
+            if (smallestEigenvalueExceeds(sigma, threshold)) {
+                const double sigma_sq = s_config.residual_sigma * s_config.residual_sigma;
+                m_model = CellModel::GAUSSIAN;
+                m_information_matrix = (sigma + sigma_sq * Eigen::Matrix3d::Identity()).inverse() +
+                                       s_config.information_floor_delta * Eigen::Matrix3d::Identity();
+                return;
+            }
+        }
         Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver;
         solver.computeDirect(sigma);
         const Eigen::Vector3d eigenvalues = solver.eigenvalues().cwiseMax(0.0);

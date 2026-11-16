@@ -52,6 +52,9 @@ namespace cio_lio::map
         double release_ms = 0.0;     // periodic Bonxai memory release
         std::size_t points = 0;
         std::size_t groups = 0;      // cells touched by this update
+        // Touched cells by model after the update: [0] inactive, [1] plane, [2] quadric, [3] gaussian
+        // (CellModel order; grouped path only).
+        std::array<std::size_t, 4> models{};
     };
     class covarianceInformation
     {

@@ -298,6 +298,44 @@ TEST_CASE("version C rules: quadric from weight 5 (mode 5) or 20 (mode 6)", "[qu
     }
 }
 
+TEST_CASE("mode 3 picks the gaussian without eigendecomposition exactly when lambda0 exceeds the threshold",
+          "[quad_n_cell]") {
+    // Task 58: anisotropic blobs whose smallest standard deviation straddles sqrt(tau^2 + 1e-4) ~ 3.16 cm, so the
+    // shortcut (sigma - c I positive definite) is exercised on both sides of the threshold.
+    ScopedCellConfig guard(quadConfig(ClassificationMode::PLANE_OR_GAUSSIAN_ABSOLUTE));
+    const double threshold = 0.03 * 0.03 + 1e-4;
+    std::mt19937 rng(23);
+    std::uniform_real_distribution<double> thin_std(0.02, 0.045);
+    std::uniform_real_distribution<double> angle(-3.0, 3.0);
+    std::normal_distribution<double> unit(0.0, 1.0);
+    int gaussians = 0;
+    int planes = 0;
+    for (int trial = 0; trial < 500; ++trial) {
+        const Eigen::Vector3d stds(0.2, 0.15, thin_std(rng));
+        const Eigen::Matrix3d rotation = Sophus::SO3d::exp(Eigen::Vector3d(angle(rng), angle(rng), angle(rng))).matrix();
+        CovarianceInformedCell cell;
+        for (int scan = 0; scan < 6; ++scan) {
+            std::vector<Eigen::Vector3d> points;
+            for (int i = 0; i < 40; ++i) {
+                points.push_back(Eigen::Vector3d(0.5, 0.5, 0.5) +
+                                 rotation * Eigen::Vector3d(stds[0] * unit(rng), stds[1] * unit(rng), stds[2] * unit(rng)));
+            }
+            cell.addScanGroup(points);
+        }
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver;
+        solver.computeDirect(cell.covariance());
+        const double lambda0 = solver.eigenvalues()[0];
+        if (std::abs(lambda0 - threshold) < 1e-12) {
+            continue;
+        }
+        const CellModel expected = lambda0 > threshold ? CellModel::GAUSSIAN : CellModel::PLANE;
+        REQUIRE(cell.model() == expected);
+        (expected == CellModel::GAUSSIAN ? gaussians : planes) += 1;
+    }
+    REQUIRE(gaussians > 50);
+    REQUIRE(planes > 50);
+}
+
 TEST_CASE("plane and gaussian information matrices follow §2.1", "[quad_n_cell]") {
     ScopedCellConfig guard(quadConfig(ClassificationMode::PLANE_OR_GAUSSIAN_ABSOLUTE));
     const double sigma_sq = 0.05 * 0.05;

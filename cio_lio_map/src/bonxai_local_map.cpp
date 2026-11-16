@@ -311,6 +311,14 @@ namespace cio_lio::map
                               }
                           });
         m_last_timing.model_ms = elapsedMs(phase_start);
+        if constexpr (requires(const CellType& cell) { cell.model(); }) {
+            for (const CellType* cell : cells) {
+                const auto model = static_cast<std::size_t>(cell->model());
+                if (model < m_last_timing.models.size()) {
+                    ++m_last_timing.models[model];
+                }
+            }
+        }
     }
     template <VoxelCellType CellType>
     void BonxaiLocalMap<CellType>::clear()
