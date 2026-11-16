@@ -483,26 +483,41 @@ namespace cio_lio::map  {
                 return;
             }
         }
-        const Eigen::Matrix3d& R = pose.rotationMatrix();
-        Matrix3_6d J;
-        J.block<3, 3>(0, 0) = R;
-        J.block<3, 3>(0, 3) = -R * Sophus::SO3d::hat(point_local);
-        const Eigen::Vector3d residual = pose * point_local - m_mean;
+        const Eigen::Matrix3d rotation = pose.rotationMatrix();
+        const Eigen::Vector3d residual = rotation * point_local + pose.translation() - m_mean;
         const bool quad_n = s_config.residual == ResidualType::QUAD_N;
         // Task 63: per-point information when the noise grows with range (plane_tangent is not applied then).
         const Eigen::Matrix3d information =
             quad_n && s_config.range_sigma > 0.0 ? rangeInformation(point_local) : m_information_matrix;
-        const Eigen::Matrix<double, 6, 3> JtI = J.transpose() * information;
+        const Eigen::Vector3d information_residual = information * residual;
         double robust = 1.0;
         if (quad_n) {
             robust = maturityWeight();
             if (s_config.robust_scale > 0.0) {
-                robust *= robustWeight(residual.dot(information * residual));
+                robust *= robustWeight(residual.dot(information_residual));
             }
         }
-        ls = std::make_tuple(robust * (JtI * J),
-                             robust * (JtI * residual),
-                             residual.squaredNorm());
+        // Task 58: J = R [I, -P] with P = hat(point_local), so with W = R^T Omega R and g = R^T Omega r
+        //   J^T Omega J = [[W, -W P], [P W, -P W P]],   J^T Omega r = [g; point_local x g]
+        // (P^T = -P). The P products are cross products: row i of W P is W_i x p, column j of P M is p x M_j.
+        // Same system as the dense 6x3 products up to rounding, with about 40% fewer operations.
+        const Eigen::Matrix3d weighted = rotation.transpose() * information * rotation;
+        const Eigen::Vector3d gradient = rotation.transpose() * information_residual;
+        Eigen::Matrix3d weighted_hat;  // W P
+        for (int row = 0; row < 3; ++row) {
+            weighted_hat.row(row) = weighted.row(row).transpose().cross(point_local).transpose();
+        }
+        Matrix6d hessian;
+        hessian.topLeftCorner<3, 3>() = weighted;
+        hessian.topRightCorner<3, 3>() = -weighted_hat;
+        hessian.bottomLeftCorner<3, 3>() = -weighted_hat.transpose();
+        for (int col = 0; col < 3; ++col) {
+            hessian.block<3, 1>(3, 3 + col) = -point_local.cross(weighted_hat.col(col));
+        }
+        Vector6d gradient_6d;
+        gradient_6d.head<3>() = gradient;
+        gradient_6d.tail<3>() = point_local.cross(gradient);
+        ls = std::make_tuple(robust * hessian, robust * gradient_6d, residual.squaredNorm());
     }
 
     double CovarianceInformedCell::robustWeight(double squared_mahalanobis)
