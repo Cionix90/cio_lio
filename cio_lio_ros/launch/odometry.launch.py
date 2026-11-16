@@ -249,52 +249,22 @@ configurable_parameters = [
         "description": "Ground-truth PoseStamped topic used once at start-up for attitude and body velocity (sequences that do not start at rest). Empty = static initialization_phase.",
     },
     {
-        "name": "residual",
-        "default": "p2d",
-        "type": "string",
-        "description": "cio_lio_step.md: 'p2d' (original point-to-distribution) or 'quad_n' (each cell picks plane/quadric/gaussian).",
-    },
-    {
         "name": "residual_sigma",
-        "default": "0.05",
+        "default": "0.01",
         "type": "float",
-        "description": "quad_n noise sigma [m] added to every cell model.",
+        "description": "Map A cells: point noise sigma [m] added to the plane's smallest variance or to the gaussian's covariance.",
     },
     {
         "name": "quad_n_floor",
         "default": "true",
         "type": "bool",
-        "description": "quad_n: plane information n n'/(lambda0 + sigma^2) (noise floor).",
+        "description": "Map A cells: plane information n n'/(lambda0 + sigma^2) (noise floor).",
     },
     {
         "name": "quad_n_cls",
         "default": "0.03",
         "type": "float",
-        "description": "quad_n thickness threshold tau [m].",
-    },
-    {
-        "name": "quad_n_cls_mode",
-        "default": "0",
-        "type": "int",
-        "description": "quad_n rule: 0 = planes+quadrics+gaussians (B), 3/4 = planes+gaussians abs/rel (A), 5/6 = quadrics+gaussians early/mature (C).",
-    },
-    {
-        "name": "quad_n_cls_ratio",
-        "default": "0.05",
-        "type": "float",
-        "description": "Mode 4: plane if lambda0 < ratio * lambda1.",
-    },
-    {
-        "name": "quad_n_sel",
-        "default": "0.5",
-        "type": "float",
-        "description": "Mode 0: the quadric must beat the plane by this factor (eta).",
-    },
-    {
-        "name": "quad_n_fit",
-        "default": "2",
-        "type": "int",
-        "description": "Quadric fit; only the constrained fit (2) is implemented.",
+        "description": "Map A cells: thickness threshold tau [m]; a cell is a gaussian when lambda0 - 1e-4 > tau^2, else a plane.",
     },
     {
         "name": "map_all_points",
@@ -304,7 +274,7 @@ configurable_parameters = [
     },
     {
         "name": "map_scan_weight",
-        "default": "false",
+        "default": "true",
         "type": "bool",
         "description": "The n points of a scan in one cell weigh min(1, 1/n) each.",
     },
@@ -312,7 +282,7 @@ configurable_parameters = [
         "name": "map_min_scans",
         "default": "5",
         "type": "int",
-        "description": "quad_n: a cell joins ICP only after this many scans.",
+        "description": "A cell joins ICP only after this many scans.",
     },
     {
         "name": "icp_cycle_stop",
@@ -325,18 +295,6 @@ configurable_parameters = [
         "default": "1",
         "type": "int",
         "description": "Remove far cells every k map updates (approximate when > 1).",
-    },
-    {
-        "name": "quad_n_mom_cap",
-        "default": "0",
-        "type": "int",
-        "description": "At most m points per scan and cell in the quadric moments, 0 = no cap (approximate).",
-    },
-    {
-        "name": "quad_n_foot_iters",
-        "default": "30",
-        "type": "int",
-        "description": "Newton iterations for the foot on the quadric; 1 = Sampson (approximate).",
     },
     {
         "name": "debug_watchdog_s",
@@ -354,46 +312,10 @@ configurable_parameters = [
         "can stop receiving any, TASK.md Task 61), but only reliable publishers such as ros2 bag play match.",
     },
     {
-        "name": "quad_n_plane_tangent",
-        "default": "0.0",
-        "type": "float",
-        "description": "In-plane information of plane cells, from plane (0) towards gaussian (1).",
-    },
-    {
-        "name": "quad_n_young_points",
-        "default": "0",
-        "type": "int",
-        "description": "Cells below map_min_scans with at least this many points contribute (0 = inactive).",
-    },
-    {
         "name": "quad_n_robust",
-        "default": "0.0",
+        "default": "3.0",
         "type": "float",
-        "description": "Cauchy scale on the squared Mahalanobis residual (0 = off).",
-    },
-    {
-        "name": "quad_n_robust_kernel",
-        "default": "0",
-        "type": "int",
-        "description": "Kernel of quad_n_robust: 0 Cauchy, 1 Geman-McClure.",
-    },
-    {
-        "name": "quad_n_range_sigma",
-        "default": "0.0",
-        "type": "float",
-        "description": "Noise growing with range, sigma_eff^2 = sigma^2 + (k * range)^2 (0 = off).",
-    },
-    {
-        "name": "quad_n_hysteresis",
-        "default": "0.0",
-        "type": "float",
-        "description": "Relative margin on the model-choice thresholds against switching (0 = off).",
-    },
-    {
-        "name": "quad_n_mature_scans",
-        "default": "0",
-        "type": "int",
-        "description": "Ramp an active cell's weight over its first K scans (0 = off).",
+        "description": "Geman-McClure scale k on the squared Mahalanobis residual, weight 1 / (1 + m^2/k^2)^2 (0 = off).",
     },
     # lidar per-point timestamp processing parameters
     {

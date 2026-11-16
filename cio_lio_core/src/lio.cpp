@@ -63,65 +63,21 @@ inline void transform_points(const Sophus::SE3d& T, Vector3dVector& points) {
 using LinearSystem = std::tuple<Eigen::Matrix6d, Eigen::Vector6d, double>;
 using CountedLinearSystem = std::tuple<Eigen::Matrix6d, Eigen::Vector6d, double, int>;
 
-cio_lio::map::ResidualType parse_residual(const std::string& residual) {
-  if (residual == "p2d") {
-    return cio_lio::map::ResidualType::P2D;
-  }
-  if (residual == "quad_n") {
-    return cio_lio::map::ResidualType::QUAD_N;
-  }
-  throw std::invalid_argument("LIO::Config::residual must be 'p2d' or 'quad_n', got '" + residual + "'.");
-}
-
-cio_lio::map::ClassificationMode parse_classification_mode(int mode) {
-  using cio_lio::map::ClassificationMode;
-  switch (mode) {
-    case 0: return ClassificationMode::THICKNESS_WITH_QUADRIC;
-    case 3: return ClassificationMode::PLANE_OR_GAUSSIAN_ABSOLUTE;
-    case 4: return ClassificationMode::PLANE_OR_GAUSSIAN_RELATIVE;
-    case 5: return ClassificationMode::QUADRIC_OR_GAUSSIAN;
-    case 6: return ClassificationMode::QUADRIC_OR_GAUSSIAN_MATURE;
-    default:
-      throw std::invalid_argument("LIO::Config::quad_n_cls_mode must be 0, 3, 4, 5 or 6, got " +
-                                  std::to_string(mode) + ".");
-  }
-}
-
 // Configures the process-wide cell model (CovarianceInformedCell::setModelConfig) and returns the map
-// configuration; quad_n always uses the grouped per-scan update, since its scan counter lives there.
+// configuration.
 cio_lio::map::localMapConfiguration configure_map(const LIO::Config& config) {
-  if (config.quad_n_fit != 2) {
-    throw std::invalid_argument("LIO::Config::quad_n_fit: only the constrained fit (2) is implemented.");
-  }
   cio_lio::map::CellModelConfig cell;
-  cell.residual = parse_residual(config.residual);
   cell.residual_sigma = config.residual_sigma;
   cell.quad_n_floor = config.quad_n_floor;
   cell.quad_n_cls = config.quad_n_cls;
-  cell.quad_n_cls_mode = parse_classification_mode(config.quad_n_cls_mode);
-  cell.quad_n_cls_ratio = config.quad_n_cls_ratio;
-  cell.quad_n_sel = config.quad_n_sel;
-  cell.quad_n_fit = config.quad_n_fit;
   cell.map_min_scans = config.map_min_scans;
   cell.map_scan_weight = config.map_scan_weight;
-  cell.quad_n_mom_cap = config.quad_n_mom_cap;
-  cell.quad_n_foot_iters = config.quad_n_foot_iters;
-  cell.plane_tangent_weight = config.quad_n_plane_tangent;
-  cell.young_min_points = config.quad_n_young_points;
   cell.robust_scale = config.quad_n_robust;
-  cell.robust_kernel = config.quad_n_robust_kernel;
-  cell.range_sigma = config.quad_n_range_sigma;
-  cell.hysteresis = config.quad_n_hysteresis;
-  cell.mature_scans = config.quad_n_mature_scans;
-  cell.voxel_size = effective_voxel_size(config);
   CovarianceInformedCell::setModelConfig(cell);
 
-  const bool grouped = cell.residual == cio_lio::map::ResidualType::QUAD_N || config.map_scan_weight ||
-                       config.map_all_points;
   return cio_lio::map::localMapConfiguration{.voxel_size = effective_voxel_size(config),
                                              .clipping_distance = config.max_range,
                                              .single_cell_search = config.single_cell_search,
-                                             .grouped_update = grouped,
                                              .clip_every = config.map_clip_every};
 }
 
@@ -212,12 +168,9 @@ Sophus::SE3d icp(const Vector3dVector& frame,
     const auto& [H, b, chi, num_correspondences] =
         build_icp_linear_system(current_pose, frame, voxel_map, max_correspondence_distance);
     if (num_correspondences == 0) {
-      // quad_n: cells stay inactive for their first map_min_scans scans, so right after start-up the
-      // map can legitimately offer no correspondence -- keep the IMU prediction.
-      if (config.residual == "quad_n") {
-        break;
-      }
-      throw std::runtime_error("Number of correspondences are 0.");
+      // Cells stay inactive for their first map_min_scans scans, so right after start-up the map can
+      // legitimately offer no correspondence -- keep the IMU prediction.
+      break;
     }
 
     // Follow-up investigation (2026-08-23, user-requested): fixed LM damping on H's diagonal -- see

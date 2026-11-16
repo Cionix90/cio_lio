@@ -59,28 +59,15 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    preprocess_voxel_size,
                                    icp_voxel_multiplier,
                                    use_decoupled_downsampling,
-                                   residual,
                                    residual_sigma,
                                    quad_n_floor,
                                    quad_n_cls,
-                                   quad_n_cls_mode,
-                                   quad_n_cls_ratio,
-                                   quad_n_sel,
-                                   quad_n_fit,
                                    map_all_points,
                                    map_scan_weight,
                                    map_min_scans,
                                    icp_cycle_stop,
                                    map_clip_every,
-                                   quad_n_mom_cap,
-                                   quad_n_foot_iters,
-                                   quad_n_plane_tangent,
-                                   quad_n_young_points,
-                                   quad_n_robust,
-                                   quad_n_robust_kernel,
-                                   quad_n_range_sigma,
-                                   quad_n_hysteresis,
-                                   quad_n_mature_scans)
+                                   quad_n_robust)
 } // namespace cio_lio::core
 
 namespace cio_lio::ros {
@@ -184,22 +171,12 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
       node->declare_parameter<int>("icp_voxel_multiplier", lio_config.icp_voxel_multiplier);
   lio_config.use_decoupled_downsampling =
       node->declare_parameter<bool>("use_decoupled_downsampling", lio_config.use_decoupled_downsampling);
-  lio_config.residual =
-      node->declare_parameter<std::string>("residual", lio_config.residual);
   lio_config.residual_sigma =
       node->declare_parameter<double>("residual_sigma", lio_config.residual_sigma);
   lio_config.quad_n_floor =
       node->declare_parameter<bool>("quad_n_floor", lio_config.quad_n_floor);
   lio_config.quad_n_cls =
       node->declare_parameter<double>("quad_n_cls", lio_config.quad_n_cls);
-  lio_config.quad_n_cls_mode =
-      node->declare_parameter<int>("quad_n_cls_mode", lio_config.quad_n_cls_mode);
-  lio_config.quad_n_cls_ratio =
-      node->declare_parameter<double>("quad_n_cls_ratio", lio_config.quad_n_cls_ratio);
-  lio_config.quad_n_sel =
-      node->declare_parameter<double>("quad_n_sel", lio_config.quad_n_sel);
-  lio_config.quad_n_fit =
-      node->declare_parameter<int>("quad_n_fit", lio_config.quad_n_fit);
   lio_config.map_all_points =
       node->declare_parameter<bool>("map_all_points", lio_config.map_all_points);
   lio_config.map_scan_weight =
@@ -210,23 +187,7 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
       node->declare_parameter<bool>("icp_cycle_stop", lio_config.icp_cycle_stop);
   lio_config.map_clip_every =
       node->declare_parameter<int>("map_clip_every", lio_config.map_clip_every);
-  lio_config.quad_n_mom_cap =
-      node->declare_parameter<int>("quad_n_mom_cap", lio_config.quad_n_mom_cap);
-  lio_config.quad_n_foot_iters =
-      node->declare_parameter<int>("quad_n_foot_iters", lio_config.quad_n_foot_iters);
-  lio_config.quad_n_plane_tangent =
-      node->declare_parameter<double>("quad_n_plane_tangent", lio_config.quad_n_plane_tangent);
-  lio_config.quad_n_young_points =
-      node->declare_parameter<int>("quad_n_young_points", lio_config.quad_n_young_points);
   lio_config.quad_n_robust = node->declare_parameter<double>("quad_n_robust", lio_config.quad_n_robust);
-  lio_config.quad_n_robust_kernel =
-      node->declare_parameter<int>("quad_n_robust_kernel", lio_config.quad_n_robust_kernel);
-  lio_config.quad_n_range_sigma =
-      node->declare_parameter<double>("quad_n_range_sigma", lio_config.quad_n_range_sigma);
-  lio_config.quad_n_hysteresis =
-      node->declare_parameter<double>("quad_n_hysteresis", lio_config.quad_n_hysteresis);
-  lio_config.quad_n_mature_scans =
-      node->declare_parameter<int>("quad_n_mature_scans", lio_config.quad_n_mature_scans);
   m_lidar_reliable_qos = node->declare_parameter<bool>("lidar_reliable_qos", m_lidar_reliable_qos);
   init_truth_topic = node->declare_parameter<std::string>("init_truth_topic", init_truth_topic);
   if (!init_truth_topic.empty()) {

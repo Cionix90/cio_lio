@@ -120,28 +120,15 @@ namespace {
         real("preprocess_voxel_size", &LIO::Config::preprocess_voxel_size);
         integer("icp_voxel_multiplier", &LIO::Config::icp_voxel_multiplier);
         flag("use_decoupled_downsampling", &LIO::Config::use_decoupled_downsampling);
-        setters["residual"] = [](LIO::Config& c, const std::string& v) { c.residual = v; };
         real("residual_sigma", &LIO::Config::residual_sigma);
         flag("quad_n_floor", &LIO::Config::quad_n_floor);
         real("quad_n_cls", &LIO::Config::quad_n_cls);
-        integer("quad_n_cls_mode", &LIO::Config::quad_n_cls_mode);
-        real("quad_n_cls_ratio", &LIO::Config::quad_n_cls_ratio);
-        real("quad_n_sel", &LIO::Config::quad_n_sel);
-        integer("quad_n_fit", &LIO::Config::quad_n_fit);
         flag("map_all_points", &LIO::Config::map_all_points);
         flag("map_scan_weight", &LIO::Config::map_scan_weight);
         integer("map_min_scans", &LIO::Config::map_min_scans);
         flag("icp_cycle_stop", &LIO::Config::icp_cycle_stop);
         integer("map_clip_every", &LIO::Config::map_clip_every);
-        integer("quad_n_mom_cap", &LIO::Config::quad_n_mom_cap);
-        integer("quad_n_foot_iters", &LIO::Config::quad_n_foot_iters);
-        real("quad_n_plane_tangent", &LIO::Config::quad_n_plane_tangent);
-        integer("quad_n_young_points", &LIO::Config::quad_n_young_points);
         real("quad_n_robust", &LIO::Config::quad_n_robust);
-        integer("quad_n_robust_kernel", &LIO::Config::quad_n_robust_kernel);
-        real("quad_n_range_sigma", &LIO::Config::quad_n_range_sigma);
-        real("quad_n_hysteresis", &LIO::Config::quad_n_hysteresis);
-        integer("quad_n_mature_scans", &LIO::Config::quad_n_mature_scans);
         return setters;
     }
 
@@ -268,7 +255,7 @@ int main(int argc, char** argv) {
     // Task 58: per-phase wall-clock time of the scan (ms) and sizes, from LIO::last_debug_info.
     timing << ",clip_ms,decoupled_ms,map_deskew_ms,icp_ms,icp_iterations,keypoints,map_update_ms,map_points,"
               "map_transform_ms,map_grouping_ms,map_cells_ms,map_statistics_ms,map_model_ms,map_clip_ms,"
-              "map_release_ms,map_groups,map_cells,touched_inactive,touched_plane,touched_quadric,touched_gaussian,"
+              "map_release_ms,map_groups,map_cells,touched_inactive,touched_plane,touched_gaussian,"
               "dec_base_ms,dec_deskew_ms,dec_regroup_ms,dec_output_ms,fine_voxels,icp_voxels";
 #endif
     timing << '\n';
@@ -346,7 +333,7 @@ int main(int argc, char** argv) {
                    << d.map_update_time_ms << ',' << m.points << ',' << m.transform_ms << ',' << m.grouping_ms << ','
                    << m.cells_ms << ',' << m.statistics_ms << ',' << m.model_ms << ',' << m.clip_ms << ','
                    << m.release_ms << ',' << m.groups << ',' << d.map_cell_count << ',' << m.models[0] << ','
-                   << m.models[1] << ',' << m.models[2] << ',' << m.models[3];
+                   << m.models[1] << ',' << m.models[2];
             const auto& t = d.decoupled_timing;
             timing << ',' << t.base_ms << ',' << t.deskew_ms << ',' << t.regroup_ms << ',' << t.output_ms << ','
                    << t.fine_voxels << ',' << t.icp_voxels;

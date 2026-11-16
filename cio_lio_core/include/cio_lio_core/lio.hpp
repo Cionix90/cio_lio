@@ -174,45 +174,26 @@ namespace cio_lio::core  {
          *  not tuning for this trade-off. */
         bool use_decoupled_downsampling = false;
 
-        // --- Cell models of cio_lio_step.md (§2-6). Defaults reproduce the original algorithm. ---
-        /** "p2d" (point-to-distribution, original) or "quad_n" (per-cell model: plane/quadric/gaussian). */
-        std::string residual = "p2d";
-        double residual_sigma = 0.05;
+        // --- Map A cell model (TASK.md, Tasks 57-59 and 64): planes and gaussians. Defaults are map_A_final.yaml's. ---
+        /** Point noise sigma [m], added to the plane's smallest variance or to the gaussian's covariance. */
+        double residual_sigma = 0.01;
+        /** Plane information 1 / (lambda0 + sigma^2) (true) or 1 / max(lambda0, 1e-6) (false). */
         bool quad_n_floor = true;
-        /** Thickness threshold tau [m]. */
+        /** Thickness threshold tau [m]: a cell is a gaussian when lambda0 - 1e-4 > tau^2, else a plane. */
         double quad_n_cls = 0.03;
-        /** 0 = B (planes+quadrics+gaussians), 3/4 = A (absolute/relative), 5/6 = C (early/mature quadrics). */
-        int quad_n_cls_mode = 0;
-        double quad_n_cls_ratio = 0.05;
-        double quad_n_sel = 0.5;
-        int quad_n_fit = 2;
         /** After ICP the map receives every deskewed point in [min_range, max_range], not only keypoints. */
         bool map_all_points = false;
         /** The n points a scan puts in one cell weigh min(1, 1/n) each. */
-        bool map_scan_weight = false;
+        bool map_scan_weight = true;
+        /** Scans a cell must have seen before it is an ICP correspondence. */
         int map_min_scans = 5;
         /** Stop ICP half way through a 2-cycle (two consecutive, nearly opposite steps below 1e-3). */
         bool icp_cycle_stop = false;
         /** Remove far cells every k map updates (approximate, §6.2 #9). */
         int map_clip_every = 1;
-        /** At most m points per scan and cell in the 4th-order moments, 0 = no cap (approximate, §6.2 #10). */
-        int quad_n_mom_cap = 0;
-        /** Newton iterations for the foot on the quadric; 1 = Sampson distance (approximate, §6.2 #11). */
-        int quad_n_foot_iters = 30;
-        /** Task 63: in-plane information of plane cells, c in [0, 1] from plane (0) towards gaussian (1). */
-        double quad_n_plane_tangent = 0.0;
-        /** Task 63: > 0 lets cells below map_min_scans with at least this many points contribute (gaussian). */
-        int quad_n_young_points = 0;
-        /** Task 63: > 0 applies a Cauchy weight with this scale to the squared Mahalanobis residual. */
-        double quad_n_robust = 0.0;
-        /** Task 63: kernel of quad_n_robust, 0 Cauchy, 1 Geman-McClure. */
-        int quad_n_robust_kernel = 0;
-        /** Task 63: > 0 makes the noise grow with range, sigma_eff^2 = sigma^2 + (k * range)^2 (k in rad). */
-        double quad_n_range_sigma = 0.0;
-        /** Task 63: > 0 moves the model-choice thresholds by (1 +- h) away from a cell's current model. */
-        double quad_n_hysteresis = 0.0;
-        /** Task 63: > 0 ramps an active cell's weight over its first K scans after map_min_scans. */
-        int quad_n_mature_scans = 0;
+        /** > 0: Geman-McClure weight 1 / (1 + m^2 / k^2)^2 with this scale k on the squared Mahalanobis residual
+         *  m^2 of each correspondence; 0 disables it. */
+        double quad_n_robust = 3.0;
     };
     /** Configuration parameters. */
   Config config;

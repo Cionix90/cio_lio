@@ -1,6 +1,7 @@
-# Final map A (Tasks 57-59): map_A_rpe.yaml (old cio_lio map parameters, cell model A, Task 63 RPE refinement)
-# plus the two approximations accepted in Task 59: map input from the decoupled pass only and a looser ICP
+# Final map A (Tasks 57-59), the benchmark preset: old cio_lio map parameters, cell model A with the Task 63 RPE
+# refinement, plus the two approximations accepted in Task 59: map input from the decoupled pass only and a looser ICP
 # convergence threshold (-31% CPU per scan on the bench, +0.25% paired meter RPE over 20 runs, no lost run).
+# Since Task 64 map A is the only cell model; the other presets (p2d, A variants, B, C, C6) were removed.
 base_frame: imu_link
 imu_topic: /imu/data
 imu_frame: imu_link
@@ -34,23 +35,18 @@ use_decoupled_downsampling: true
 preprocess_voxel_size: 0.25
 icp_voxel_multiplier: 4
 
-# cell model: common row (cio_lio_step.md 2.5) + version rule
-residual: quad_n
+# cell model A (cio_lio_step.md 2.5)
 quad_n_floor: true
 quad_n_cls: 0.03
-quad_n_fit: 2
-quad_n_sel: 0.5
 map_all_points: false  # Task 59 (map_A_rpe: true)
 map_scan_weight: true
 map_min_scans: 5
 use_first_wins_reduce: false
 icp_cycle_stop: true
-quad_n_cls_mode: 3
 
 # Task 63 RPE refinement (best of 4 rounds, 20 bench runs each version): Geman-McClure robust weight with
 # scale 3 on the squared Mahalanobis residual, residual sigma 1 cm (cio_lio_step.md uses 5 cm).
 quad_n_robust: 3.0
-quad_n_robust_kernel: 1
 residual_sigma: 0.01
 
 # Task 61: ros2 bag play publishes reliable; a best-effort LiDAR reader loses clouds and can stop receiving any.

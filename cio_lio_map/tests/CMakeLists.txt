@@ -24,7 +24,7 @@ add_executable(cio_lio_map_tests)
 
 target_sources(cio_lio_map_tests PRIVATE test_voxel_down_sample.cpp test_interval_stats.cpp
                                          test_bonxai_local_map.cpp
-                                         test_covariance_informed_cell.cpp test_voxel_gaussian.cpp
+                                         test_voxel_gaussian.cpp
                                          test_voxel_multiplier_math.cpp test_decoupled_voxel_index.cpp
                                          test_quad_n_cell.cpp)
 

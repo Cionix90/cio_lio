@@ -56,7 +56,6 @@ compat_target_sources(
   cio_lio_map
   PRIVATE src/bonxai_local_map.cpp
     src/covariance_informed_cell.cpp
-    src/quadric_model.cpp
     src/voxel_down_sample.cpp
     src/voxel_gaussian.cpp
     src/decoupled_voxel_index.cpp
@@ -66,7 +65,6 @@ compat_target_sources(
   HEADERS
   FILES include/cio_lio_map/bonxai_local_map.hpp
     include/cio_lio_map/cell_model_config.hpp
-    include/cio_lio_map/quadric_model.hpp
     include/cio_lio_map/covariance_informed_cell.hpp
     include/cio_lio_map/decoupled_voxel_index.hpp
     include/cio_lio_map/util.hpp

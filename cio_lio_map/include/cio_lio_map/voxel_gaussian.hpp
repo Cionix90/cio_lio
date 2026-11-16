@@ -44,8 +44,7 @@ struct VoxelGaussian {
  *  parallel/batched combination formula (matrix generalization of Chan et al. 1979). Associative
  *  and commutative regardless of grouping order -- combining (a,b) then c gives the same result as
  *  a then (b,c), so repeated pairwise/hierarchical merging of many aggregates is always exact, not
- *  an approximation. A no-op returning the non-empty side when the other has count <= 0.
- *  CovarianceInformedCell::merge_aggregate() delegates to this rather than duplicating the formula. */
+ *  an approximation. A no-op returning the non-empty side when the other has count <= 0. */
 VoxelGaussian merge_gaussians(const VoxelGaussian& a, const VoxelGaussian& b);
 
 } // namespace cio_lio::map

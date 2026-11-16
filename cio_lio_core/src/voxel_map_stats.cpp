@@ -23,10 +23,15 @@
  */
 
 #include "cio_lio_core/voxel_map_stats.hpp"
-#include "cio_lio_map/covariance_informed_cell.hpp"
+#include "cio_lio_map/voxel_gaussian.hpp"
+#include <Eigen/Dense>
 #include <cmath>
 
 namespace cio_lio::core {
+
+namespace {
+constexpr int kMinPointsForCovariance = 5;
+} // namespace
 
 cio_lio::map::VoxelGaussian leave_one_out(const cio_lio::map::VoxelGaussian& fused_all,
                                           const cio_lio::map::VoxelGaussian& excluded) {
@@ -51,7 +56,7 @@ cio_lio::map::VoxelGaussian leave_one_out(const cio_lio::map::VoxelGaussian& fus
 }
 
 Eigen::Matrix3d information_from_gaussian(const cio_lio::map::VoxelGaussian& gaussian) {
-  if (gaussian.count < cio_lio::map::kMinPointsForCovariance) {
+  if (gaussian.count < kMinPointsForCovariance) {
     return Eigen::Matrix3d::Identity();
   }
   constexpr double kMinVariance = 1e-4; // matches CovarianceInformedCell::compute_covariance()
