@@ -248,6 +248,7 @@ namespace cio_lio::core  {
     double deskew_time_ms = 0.0;
     double downsample_time_ms = 0.0;
     double decoupled_preprocess_time_ms = 0.0;
+    double map_deskew_time_ms = 0.0;
 #endif
   };
 
@@ -284,6 +285,14 @@ namespace cio_lio::core  {
      *  Published as plain counts (via Float64, like every other debug topic), not a rate. */
     double keypoints_count = 0.0;
     double filtered_frame_count = 0.0;
+    /** Task 58: deskew of every clipped point for the map (map_all_points), part of
+     *  decoupled_preprocess_time_ms on the decoupled path. */
+    double map_deskew_time_ms = 0.0;
+    /** Task 58: ICP iterations this scan. */
+    int icp_iterations = 0;
+    /** Task 58: phase timing of map.update() (BonxaiLocalMap::lastUpdateTiming()) and map size after it. */
+    cio_lio::map::MapUpdateTiming map_timing;
+    double map_cell_count = 0.0;
   };
 
   std::optional<ICPDebugInfo> last_debug_info;

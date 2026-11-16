@@ -3,6 +3,7 @@
 #include "bonxai/grid_coord.hpp"
 #include <Eigen/src/Core/Matrix.h>
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <span>
 #include <stdexcept>
@@ -27,6 +28,12 @@ std::uint64_t packCoordComponent(std::int32_t value) {
     throw std::out_of_range("BonxaiLocalMap: voxel coordinate out of the 21-bit grouping key range.");
   }
   return static_cast<std::uint64_t>(shifted);
+}
+
+using Clock = std::chrono::steady_clock;
+
+double elapsedMs(const Clock::time_point& start) {
+  return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
 
 std::uint64_t packCoord(const Bonxai::CoordT& coord) {
@@ -168,6 +175,7 @@ namespace cio_lio::map
         if (count == 0) {
             return;
         }
+        auto phase_start = Clock::now();
         std::vector<Bonxai::CoordT> coords(count);
         std::vector<std::uint64_t> keys(count);
         for (std::size_t i = 0; i < count; ++i) {
@@ -186,9 +194,12 @@ namespace cio_lio::map
         }
         const std::size_t num_groups = group_starts.size();
         group_starts.push_back(count);
+        m_last_timing.grouping_ms = elapsedMs(phase_start);
+        m_last_timing.groups = num_groups;
 
         // Cell creation mutates the tree, so it stays serial; leaf storage never moves afterwards,
         // which keeps the collected pointers valid for the parallel per-cell updates below.
+        phase_start = Clock::now();
         std::vector<CellType*> cells(num_groups, nullptr);
         typename Bonxai::VoxelGrid<CellType>::Accessor accessor = voxelgrid_->createAccessor();
         for (std::size_t g = 0; g < num_groups; ++g) {
@@ -200,13 +211,26 @@ namespace cio_lio::map
             }
             cells[g] = cell;
         }
+        m_last_timing.cells_ms = elapsedMs(phase_start);
+        // Statistics of every cell, then every model: per cell the same operations in the same order as
+        // addScanGroup(), split so that the two costs can be timed apart (Task 58).
+        phase_start = Clock::now();
         tbb::parallel_for(tbb::blocked_range<std::size_t>(0, num_groups, kGroupGrainSize),
                           [&](const tbb::blocked_range<std::size_t>& range) {
                               for (std::size_t g = range.begin(); g < range.end(); ++g) {
-                                  cells[g]->addScanGroup(std::span<const Eigen::Vector3d>(
+                                  cells[g]->addScanGroupStatistics(std::span<const Eigen::Vector3d>(
                                       sorted_points.data() + group_starts[g], group_starts[g + 1] - group_starts[g]));
                               }
                           });
+        m_last_timing.statistics_ms = elapsedMs(phase_start);
+        phase_start = Clock::now();
+        tbb::parallel_for(tbb::blocked_range<std::size_t>(0, num_groups, kGroupGrainSize),
+                          [&](const tbb::blocked_range<std::size_t>& range) {
+                              for (std::size_t g = range.begin(); g < range.end(); ++g) {
+                                  cells[g]->update_information();
+                              }
+                          });
+        m_last_timing.model_ms = elapsedMs(phase_start);
     }
     template <VoxelCellType CellType>
     void BonxaiLocalMap<CellType>::clear()
@@ -339,6 +363,9 @@ namespace cio_lio::map
     template <VoxelCellType CellType>
     void BonxaiLocalMap<CellType>::update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose)
     {
+        m_last_timing = MapUpdateTiming{};
+        m_last_timing.points = points.size();
+        auto phase_start = Clock::now();
         // Task 33: pure per-point transform, no shared state -- embarrassingly parallel.
         std::vector<Eigen::Vector3d> transformed_points(points.size());
         if (points.size() >= kTransformParallelThreshold) {
@@ -352,17 +379,24 @@ namespace cio_lio::map
                 transformed_points[i] = pose * points[i];
             }
         }
+        m_last_timing.transform_ms = elapsedMs(phase_start);
         if (m_grouped_update) {
             addPointsGrouped(transformed_points);
         } else {
+            phase_start = Clock::now();
             add_points(transformed_points);
+            m_last_timing.statistics_ms = elapsedMs(phase_start);
         }
         if (++m_updates_since_clip >= m_clip_every) {
+            phase_start = Clock::now();
             remove_points_far_from_location(pose.translation());
+            m_last_timing.clip_ms = elapsedMs(phase_start);
             m_updates_since_clip = 0;
         }
         if (++updates_since_last_release_ >= kReleaseMemoryEveryNUpdates) {
+            phase_start = Clock::now();
             release_unused_memory();
+            m_last_timing.release_ms = elapsedMs(phase_start);
             updates_since_last_release_ = 0;
         }
     }

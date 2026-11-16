@@ -43,6 +43,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <ctime>
 #include <deque>
 #include <fstream>
 #include <functional>
@@ -196,6 +197,13 @@ namespace {
     double toSeconds(const cio_lio::core::Nsec& time) {
         return std::chrono::duration<double>(time).count();
     }
+
+    // CPU time of the whole process (every thread), in ms (Task 58).
+    double processCpuMs() {
+        timespec now{};
+        clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &now);
+        return static_cast<double>(now.tv_sec) * 1e3 + static_cast<double>(now.tv_nsec) * 1e-6;
+    }
 } // namespace
 
 int main(int argc, char** argv) {
@@ -255,7 +263,14 @@ int main(int argc, char** argv) {
     LIO lio(config);
     std::ofstream tum(out_prefix + "_tum.txt");
     std::ofstream timing(out_prefix + "_time.csv");
-    timing << "scan,stamp,ms\n";
+    timing << "scan,stamp,ms,cpu_ms";
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+    // Task 58: per-phase wall-clock time of the scan (ms) and sizes, from LIO::last_debug_info.
+    timing << ",clip_ms,decoupled_ms,map_deskew_ms,icp_ms,icp_iterations,keypoints,map_update_ms,map_points,"
+              "map_transform_ms,map_grouping_ms,map_cells_ms,map_statistics_ms,map_model_ms,map_clip_ms,"
+              "map_release_ms,map_groups,map_cells";
+#endif
+    timing << '\n';
     tum << std::fixed << std::setprecision(9);
 
     // A scan is processed only once an IMU sample newer than its last point has been read, with every IMU sample
@@ -300,6 +315,10 @@ int main(int argc, char** argv) {
         }
 
         const auto t0 = std::chrono::steady_clock::now();
+        const double cpu0 = processCpuMs();
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+        lio.last_debug_info.reset();
+#endif
         try {
             lio.register_scan(scan.points, scan.times);
         } catch (const std::exception& e) {
@@ -309,13 +328,28 @@ int main(int argc, char** argv) {
             return;
         }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        const double cpu_ms = processCpuMs() - cpu0;
         scan_ms.push_back(ms);
         const auto& pose = lio.lidar_state.pose;
         const Eigen::Quaterniond q = pose.unit_quaternion();
         const double stamp = toSeconds(lio.lidar_state.time);
         tum << stamp << ' ' << pose.translation().x() << ' ' << pose.translation().y() << ' '
             << pose.translation().z() << ' ' << q.x() << ' ' << q.y() << ' ' << q.z() << ' ' << q.w() << '\n';
-        timing << scans << ',' << std::setprecision(9) << stamp << ',' << std::setprecision(4) << ms << '\n';
+        timing << scans << ',' << std::setprecision(9) << stamp << ',' << std::setprecision(4) << ms << ',' << cpu_ms;
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+        if (lio.last_debug_info) {
+            const auto& d = *lio.last_debug_info;
+            const auto& m = d.map_timing;
+            timing << ',' << d.clip_time_ms << ',' << d.decoupled_preprocess_time_ms << ',' << d.map_deskew_time_ms
+                   << ',' << d.icp_time_ms << ',' << d.icp_iterations << ',' << d.keypoints_count << ','
+                   << d.map_update_time_ms << ',' << m.points << ',' << m.transform_ms << ',' << m.grouping_ms << ','
+                   << m.cells_ms << ',' << m.statistics_ms << ',' << m.model_ms << ',' << m.clip_ms << ','
+                   << m.release_ms << ',' << m.groups << ',' << d.map_cell_count;
+        } else {
+            timing << ",,,,,,,,,,,,,,,,,";
+        }
+#endif
+        timing << '\n';
         if (++scans == bench.max_scans) {
             stop = true;
             return;

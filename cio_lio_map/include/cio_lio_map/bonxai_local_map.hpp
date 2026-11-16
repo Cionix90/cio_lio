@@ -38,6 +38,21 @@ namespace cio_lio::map
         // Far-cell removal every k updates (§6.2 #9); 1 = every scan.
         int clip_every = 1;
     };
+    // Wall-clock cost of the last BonxaiLocalMap::update(), by phase (TASK.md, Task 58). A handful of clock reads
+    // per scan, so it is always collected. On the per-point path (grouped_update off) statistics_ms holds the
+    // whole insertion, model updates included, and grouping_ms/cells_ms/model_ms stay 0.
+    struct MapUpdateTiming
+    {
+        double transform_ms = 0.0;   // points to world frame
+        double grouping_ms = 0.0;    // voxel keys, radix sort, gather into per-cell runs
+        double cells_ms = 0.0;       // lookup or creation of one cell per group
+        double statistics_ms = 0.0;  // per-cell mean/covariance (and moments) accumulation
+        double model_ms = 0.0;       // per-cell model selection and information matrix
+        double clip_ms = 0.0;        // far-cell removal
+        double release_ms = 0.0;     // periodic Bonxai memory release
+        std::size_t points = 0;
+        std::size_t groups = 0;      // cells touched by this update
+    };
     class covarianceInformation
     {
         public:
@@ -150,6 +165,11 @@ namespace cio_lio::map
              *  independently-passed value that could silently drift out of sync with this map's
              *  actual grid. */
             double voxel_size() const { return voxelgrid_->voxelSize(); }
+
+            /** Phase timing of the last update() (Task 58). */
+            const MapUpdateTiming& lastUpdateTiming() const { return m_last_timing; }
+            /** Cells currently in the map. */
+            std::size_t cellCount() const { return voxelgrid_->activeCellsCount(); }
         private:
             void add_points( const std::vector<Eigen::Vector3d>& points);
             void addPointsGrouped(const std::vector<Eigen::Vector3d>& points);
@@ -159,6 +179,7 @@ namespace cio_lio::map
             bool m_grouped_update;
             int m_clip_every;
             int m_updates_since_clip{0};
+            MapUpdateTiming m_last_timing;
             std::unique_ptr<Bonxai::VoxelGrid<CellType>> voxelgrid_;
             static constexpr int kUpdateEveryNPoints = 8;
             /** Task 38: fixed-size buffer instead of a std::list -- avoids one heap alloc/dealloc per

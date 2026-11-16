@@ -195,7 +195,9 @@ constexpr double CYCLE_OPPOSITE_COSINE = -0.9;
 Sophus::SE3d icp(const Vector3dVector& frame,
                  const BonxaiLocalMap<CovarianceInformedCell>& voxel_map,
                  const Sophus::SE3d& initial_guess,
-                 const LIO::Config& config) {
+                 const LIO::Config& config,
+                 int& iterations) {
+  iterations = 0;
   // Scaled off the *effective* ICP resolution rather than a fixed value -- see
   // max_correspondence_distance_multiplier's doc comment for why a static distance starves ICP of
   // correspondences once icp_voxel_multiplier/preprocess_voxel_size coarsen the actual point spacing.
@@ -206,6 +208,7 @@ Sophus::SE3d icp(const Vector3dVector& frame,
   Eigen::Vector6d previous_dx = Eigen::Vector6d::Zero();
 
   for (size_t i = 0; i < config.max_iterations; ++i) {
+    ++iterations;
     const auto& [H, b, chi, num_correspondences] =
         build_icp_linear_system(current_pose, frame, voxel_map, max_correspondence_distance);
     if (num_correspondences == 0) {
@@ -549,6 +552,7 @@ namespace cio_lio::core {
     double deskew_time_ms = 0.0;
     double downsample_time_ms = 0.0;
     double decoupled_preprocess_time_ms = 0.0;
+    double map_deskew_time_ms = 0.0;
 #endif
     Vector3dVector filtered_frame;
     Vector3dVector keypoints;
@@ -586,9 +590,17 @@ namespace cio_lio::core {
         }
         keypoints = std::move(decoupled_result.keypoints);
         if (config.map_all_points) {
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+            const auto map_deskew_start_time = std::chrono::steady_clock::now();
+#endif
             map_points = config.deskew ? deskew_scan(clipped_points, clipped_timestamps, current_lidar_time,
                                                      relative_pose_at_time, config.deskew_time_bucket_eps)
                                        : clipped_points;
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+            map_deskew_time_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                                           map_deskew_start_time)
+                                     .count();
+#endif
         }
         // The map input is DecoupledScanIndexer's own (denser) base-pass output -- this is what
         // reaches map.update()'s plain per-point path (see align_and_update()'s dispatch).
@@ -659,6 +671,7 @@ namespace cio_lio::core {
     pre.deskew_time_ms = deskew_time_ms;
     pre.downsample_time_ms = downsample_time_ms;
     pre.decoupled_preprocess_time_ms = decoupled_preprocess_time_ms;
+    pre.map_deskew_time_ms = map_deskew_time_ms;
 #endif
     return pre;
     };
@@ -691,6 +704,7 @@ namespace cio_lio::core {
     debug_info.deskew_time_ms = pre.deskew_time_ms;
     debug_info.downsample_time_ms = pre.downsample_time_ms;
     debug_info.decoupled_preprocess_time_ms = pre.decoupled_preprocess_time_ms;
+    debug_info.map_deskew_time_ms = pre.map_deskew_time_ms;
     debug_info.keypoints_count = static_cast<double>(pre.keypoints.size());
     debug_info.filtered_frame_count = static_cast<double>(pre.filtered_frame.size());
 #endif
@@ -700,10 +714,12 @@ namespace cio_lio::core {
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         const auto icp_start_time = std::chrono::steady_clock::now();
 #endif
-        const Sophus::SE3d optimized_pose = icp(pre.keypoints, map, pre.initial_guess, config);
+        int icp_iterations = 0;
+        const Sophus::SE3d optimized_pose = icp(pre.keypoints, map, pre.initial_guess, config, icp_iterations);
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         debug_info.icp_time_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - icp_start_time).count();
+        debug_info.icp_iterations = icp_iterations;
 #endif
 
         const Sophus::SE3d motion = pre.initial_guess.inverse() * optimized_pose;
@@ -774,6 +790,8 @@ namespace cio_lio::core {
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         debug_info.map_update_time_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - map_update_start_time).count();
+        debug_info.map_timing = map.lastUpdateTiming();
+        debug_info.map_cell_count = static_cast<double>(map.cellCount());
 #endif
     }
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS

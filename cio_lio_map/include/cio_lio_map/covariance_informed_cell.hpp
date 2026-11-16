@@ -40,6 +40,9 @@ namespace cio_lio::map {
             // One scan's worth of points falling in this cell (§2.2): each weighs min(1, 1/n) when
             // map_scan_weight is on, and the model is re-selected once at the end.
             void addScanGroup(std::span<const Eigen::Vector3d> points);
+            // addScanGroup() without the model re-selection: the map runs the statistics of every cell first
+            // and update_information() afterwards, so the two costs can be measured apart.
+            void addScanGroupStatistics(std::span<const Eigen::Vector3d> points);
             void merge_aggregate(const Eigen::Vector3d& other_mean, const Eigen::Matrix3d& other_covariance_sum,
                                   int other_count);
             VoxelGaussian get_aggregate() const;

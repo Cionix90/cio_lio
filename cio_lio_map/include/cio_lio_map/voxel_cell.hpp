@@ -45,6 +45,8 @@ namespace cio_lio::map {
         { a.get_information(info)} -> std::same_as<void>;
         { b.get_information(info)} -> std::same_as<void>;
         { a.addScanGroup(std::span<const Eigen::Vector3d>{}) } -> std::same_as<void>;
+        // addScanGroup() split in two: statistics only; update_information() then re-selects the model.
+        { a.addScanGroupStatistics(std::span<const Eigen::Vector3d>{}) } -> std::same_as<void>;
         // Inactive cells (e.g. younger than map_min_scans) are not ICP correspondences.
         { b.isActive() } -> std::same_as<bool>;
     };

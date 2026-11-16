@@ -149,6 +149,12 @@ namespace cio_lio::map  {
 
     void CovarianceInformedCell::addScanGroup(std::span<const Eigen::Vector3d> points)
     {
+        addScanGroupStatistics(points);
+        update_information();
+    }
+
+    void CovarianceInformedCell::addScanGroupStatistics(std::span<const Eigen::Vector3d> points)
+    {
         if (points.empty()) {
             return;
         }
@@ -165,7 +171,6 @@ namespace cio_lio::map  {
         addMoments(points, weight);
         ++m_scan_count;
         m_dirty = true;
-        update_information();
     }
 
     void CovarianceInformedCell::merge_aggregate(const Eigen::Vector3d& other_mean,
