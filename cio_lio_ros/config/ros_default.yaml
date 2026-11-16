@@ -29,7 +29,8 @@ max_points_per_voxel: 20
 max_range: 100.0
 min_range: 1.0
 max_correspondence_distance_multiplier: 1.0
-convergence_criterion: 0.00001
+# Task 59: 1e-4 instead of 1e-5 cuts ICP iterations by about 38% at +0.2% paired meter RPE (20 bench runs).
+convergence_criterion: 0.0001
 # Task 36: matches glim_cpu's actual thread provisioning -- validated (3-bag
 # A/B) at -63% average cpu_usage_mean, +7.4% average total latency, no
 # accuracy regression vs. the previous default of 12.
@@ -41,7 +42,7 @@ initialization_phase: true
 single_cell_search: true
 max_pose_delta: 1.0
 deskew_time_bucket_eps: 0.001
-use_first_wins_reduce: true
+use_first_wins_reduce: false
 # Recommended flat-pipeline configuration (see LIO::Config::use_decoupled_downsampling's
 # doc comment): decouples ICP keypoint resolution (preprocess_voxel_size *
 # icp_voxel_multiplier = 1.0 m here) from the map's own voxel_size (0.5 m above).
@@ -50,6 +51,23 @@ use_first_wins_reduce: true
 use_decoupled_downsampling: true
 preprocess_voxel_size: 0.25
 icp_voxel_multiplier: 4
+# Map cell model A (Tasks 57-59, cio_lio_step.md §3): planes and ellipsoids from 5 scans per cell, Geman-McClure
+# robust weight (scale 3) on the squared Mahalanobis residual, residual sigma 1 cm. Against the previous p2d default,
+# meter RPE -6..-10% in the official runs (Task 63). The map takes the decoupled pass's fine points
+# (map_all_points false, Task 59). Same as map_A_final.yaml apart from the live-use keys of this file.
+residual: quad_n
+quad_n_floor: true
+quad_n_cls: 0.03
+quad_n_cls_mode: 3
+quad_n_fit: 2
+quad_n_sel: 0.5
+map_all_points: false
+map_scan_weight: true
+map_min_scans: 5
+icp_cycle_stop: true
+quad_n_robust: 3.0
+quad_n_robust_kernel: 1
+residual_sigma: 0.01
 rviz: true
 rviz_config_file: config/default.rviz
 # Lidar per-point timestamp processing - set when the heuristic fails.
