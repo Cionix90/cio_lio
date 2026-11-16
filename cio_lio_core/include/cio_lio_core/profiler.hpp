@@ -37,6 +37,7 @@
 #include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -63,6 +64,9 @@ public:
   /// Explicitly finish timing and update aggregated statistics.
   void finish() {
     if (!finished) {
+      // Several threads (ThreadedNode's preprocess and odometry loops, ICP) finish scopes concurrently, and
+      // operator[] may insert into the shared map: serialize the update.
+      const std::lock_guard<std::mutex> lock(profile_data.mutex);
       auto& entry = profile_data.map[name];
       const MilliSeconds elapsed = Clock::now() - start;
 
@@ -113,12 +117,14 @@ private:
   class ProfilingInfoMap {
   public:
     std::unordered_map<std::string, ProfilingInfo> map;
+    std::mutex mutex;
     ProfilingInfoMap() = default;
     ProfilingInfoMap(const ProfilingInfoMap&) = delete;
     ProfilingInfoMap(ProfilingInfoMap&&) = delete;
     ProfilingInfoMap& operator=(const ProfilingInfoMap&) = delete;
     ProfilingInfoMap& operator=(ProfilingInfoMap&&) = delete;
     void print_results() {
+      const std::lock_guard<std::mutex> lock(mutex);
       if (!map.empty()) {
         std::cout << "Profiling results\n";
       }

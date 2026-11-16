@@ -46,3 +46,6 @@ icp_cycle_stop: true
 
 # version rule (§5)
 quad_n_cls_mode: 5
+
+# Task 61: ros2 bag play publishes reliable; a best-effort LiDAR reader loses clouds and can stop receiving any.
+lidar_reliable_qos: true

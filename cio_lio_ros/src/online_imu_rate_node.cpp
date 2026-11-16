@@ -68,7 +68,7 @@ public:
                            << odom_at_imu_rate_topic << ", TF rate: " << (tf_at_imu_rate ? "imu" : "lidar"));
 
     const auto qos_imu = rclcpp::SensorDataQoS().keep_last(100);
-    const auto qos_lidar = rclcpp::SensorDataQoS().keep_last(10);
+    const auto qos_lidar = lidarQos();
 
     imu_sub = node->create_subscription<sensor_msgs::msg::Imu>(
         imu_topic, qos_imu, [this](const sensor_msgs::msg::Imu::ConstSharedPtr& imu_msg) { imu_callback(imu_msg); });

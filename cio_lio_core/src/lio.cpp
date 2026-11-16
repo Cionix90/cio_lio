@@ -345,6 +345,11 @@ namespace cio_lio::core {
 
     // ============================ imu ===============================
 
+    bool LIO::stateMutexFree() {
+    std::unique_lock lock(_state_mutex, std::try_to_lock);
+    return lock.owns_lock();
+    }
+
     void LIO::setInitialState(const Sophus::SO3d& attitude, const Eigen::Vector3d& velocity_body) {
     std::lock_guard<std::mutex> lock(_state_mutex);
     if (lidar_state.time >= EPSILON_TIME) {

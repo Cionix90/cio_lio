@@ -36,3 +36,6 @@ preprocess_voxel_size: 0.25
 icp_voxel_multiplier: 4
 
 residual: p2d
+
+# Task 61: ros2 bag play publishes reliable; a best-effort LiDAR reader loses clouds and can stop receiving any.
+lidar_reliable_qos: true

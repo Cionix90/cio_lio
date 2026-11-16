@@ -339,6 +339,21 @@ configurable_parameters = [
         "description": "Newton iterations for the foot on the quadric; 1 = Sampson (approximate).",
     },
     {
+        "name": "debug_watchdog_s",
+        "default": "0.0",
+        "type": "float",
+        "description": "Online node: report thread phases and held locks after this many seconds without a "
+        "finished scan (0 = off).",
+    },
+    {
+        "name": "lidar_reliable_qos",
+        "default": "false",
+        "type": "bool",
+        "description": "Online nodes: subscribe to the LiDAR with reliable instead of best-effort QoS. Lost "
+        "fragments of large clouds are then sent again (with best effort, bag replays lose a few clouds and "
+        "can stop receiving any, TASK.md Task 61), but only reliable publishers such as ros2 bag play match.",
+    },
+    {
         "name": "quad_n_plane_tangent",
         "default": "0.0",
         "type": "float",

@@ -303,6 +303,12 @@ namespace cio_lio::core  {
    *  effective before the first LiDAR scan. */
   void setInitialState(const Sophus::SO3d& attitude, const Eigen::Vector3d& velocity_body);
 
+  /** Diagnostics only (ThreadedNode's stall watchdog): whether the internal state mutex could be taken right
+   *  now. Uses try_lock, so it never blocks; the answer may be stale by the time it is read. */
+  bool stateMutexFree();
+  /** Diagnostics only: the state mutex's address, to match it against the futex a blocked thread waits on. */
+  const void* stateMutexAddress() const { return &_state_mutex; }
+
   /**
    * Add an IMU measurement expressed in the IMU frame and transform it
    * to the base frame using the given extrinsic calibration.

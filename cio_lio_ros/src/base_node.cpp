@@ -227,6 +227,7 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
       node->declare_parameter<double>("quad_n_hysteresis", lio_config.quad_n_hysteresis);
   lio_config.quad_n_mature_scans =
       node->declare_parameter<int>("quad_n_mature_scans", lio_config.quad_n_mature_scans);
+  m_lidar_reliable_qos = node->declare_parameter<bool>("lidar_reliable_qos", m_lidar_reliable_qos);
   init_truth_topic = node->declare_parameter<std::string>("init_truth_topic", init_truth_topic);
   if (!init_truth_topic.empty()) {
     // Attitude and velocity come from ground truth + IMU instead of a static interval.
@@ -354,6 +355,14 @@ core::Vector3dVector BaseNode::register_scan_locked(const core::Vector3dVector& 
     return lio->register_scan(extrinsic_lidar2base, scan, time_vector);
   }
   return lio->register_scan(extrinsic_lidar2base, scan, time_vector);
+}
+
+rclcpp::QoS BaseNode::lidarQos() const {
+  rclcpp::QoS qos = rclcpp::SensorDataQoS().keep_last(10);
+  if (m_lidar_reliable_qos) {
+    qos.reliable();
+  }
+  return qos;
 }
 
 core::Vector3dVector BaseNode::align_and_update_locked(const core::LIO::PreprocessedFrame& pre) {

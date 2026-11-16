@@ -74,6 +74,11 @@ public:
   bool dump_results = false;
   // Ground-truth PoseStamped topic used once at start-up (init_v_truth); empty = static start-up.
   std::string init_truth_topic;
+  // LiDAR subscription reliability (TASK.md, Task 61). Best effort (default) matches any publisher, including
+  // live drivers that publish best effort, but never asks for a lost UDP fragment of a large cloud again;
+  // reliable recovers them, and only matches reliable publishers (e.g. ros2 bag play).
+  bool m_lidar_reliable_qos = false;
+  rclcpp::QoS lidarQos() const;
   std::string results_dir = "results";
   std::string run_name = "cio_lio_run";
 

@@ -29,6 +29,7 @@
 // stl
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <mutex>
 #include <queue>
 #include <thread>
@@ -68,6 +69,35 @@ public:
   std::queue<core::LIO::PreprocessedFrame> odometry_queue;
   std::atomic<bool> odometry_busy{false};
   static constexpr size_t max_odometry_queue_size = 1;
+
+  // Stall diagnosis (TASK.md, Task 61): each thread records where it is; when no scan completes for
+  // m_debug_watchdog_s seconds (0 = off, the default), m_watchdog_thread prints every phase and which locks are
+  // held. Phases are plain codes so recording them costs one relaxed atomic store.
+  enum Phase : int {
+    PHASE_IDLE = 0,
+    PRE_WAIT_DATA = 1,
+    PRE_ADD_IMU = 2,      // holds buffer_mutex, takes LIO's state mutex per sample
+    PRE_PREPROCESS = 3,   // LIO::preprocess (takes LIO's state mutex for its snapshot)
+    PRE_WAIT_QUEUE = 4,   // waiting for odometry_queue space
+    ODO_WAIT_FRAME = 10,
+    ODO_ALIGN = 11,       // LIO::align_and_update
+    ODO_PUBLISH = 12,
+    CB_IMU_LOCK = 20,     // imu_callback waiting for buffer_mutex
+    CB_LIDAR_PARSE = 21,
+    CB_TRUTH_INIT = 22,   // truthInitAt / LIO::setInitialState
+    CB_LIDAR_LOCK = 23,   // lidar_callback waiting for buffer_mutex
+    CB_DONE = 24
+  };
+  std::atomic<int> m_preprocess_phase{PHASE_IDLE};
+  std::atomic<int> m_odometry_phase{PHASE_IDLE};
+  std::atomic<int> m_callback_phase{PHASE_IDLE};
+  std::atomic<std::uint64_t> m_scans_done{0};
+  std::atomic<long> m_preprocess_tid{0};
+  std::atomic<long> m_odometry_tid{0};
+  std::atomic<long> m_callback_tid{0};
+  double m_debug_watchdog_s = 0.0;
+  std::jthread m_watchdog_thread;
+  void watchdogLoop(const std::stop_token& stop);
 
   ThreadedNode() = delete;
   ThreadedNode(const std::string& node_name, const rclcpp::NodeOptions& options);

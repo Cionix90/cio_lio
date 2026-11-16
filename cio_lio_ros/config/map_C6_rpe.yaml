@@ -51,3 +51,6 @@ quad_n_cls_mode: 6
 quad_n_robust: 3.0
 quad_n_robust_kernel: 1
 residual_sigma: 0.01
+
+# Task 61: ros2 bag play publishes reliable; a best-effort LiDAR reader loses clouds and can stop receiving any.
+lidar_reliable_qos: true
