@@ -23,6 +23,7 @@
  */
 
 #include "cio_lio_map/decoupled_voxel_index.hpp"
+#include "cio_lio_map/voxel_grouping.hpp"
 #include "cio_lio_map/voxel_multiplier_math.hpp"
 #include <chrono>
 
@@ -63,29 +64,42 @@ DecoupledPreprocessResult DecoupledScanIndexer::compute_impl(
   };
   auto step_start = Clock::now();
 
-  // Level 1 (base pass, O(n)): single serial pass, hash-map insertion -- same pattern as the plain
-  // hash-map downsampler (voxel_down_sample()) and BonxaiLocalMap's own point insertion. No sort.
-  _fine_map.clear();
-  _fine_map.reserve(n); // worst case: every point is its own preprocess-voxel
+  // Level 1 (base pass, O(n)): fine voxel of every point, grouped with a stable radix sort (Task 58; the hash-map
+  // insertion it replaces cost 23-37 ns per point). One representative per group: the first point in scan order
+  // (FirstWins), or the one closest to the voxel center with ties to the earlier point (ClosestToCenter) -- the
+  // same choice as inserting the points one by one in scan order.
+  m_fine_coords.resize(n);
   for (size_t i = 0; i < n; ++i) {
-    const Eigen::Vector3i fine_voxel = point_to_voxel(frame[i], inv_preprocess_voxel_size);
-    if (strategy == ReduceStrategy::FirstWins) {
-      // try_emplace only constructs/inserts on a genuinely new key -- an existing entry (an
-      // earlier, hence lower-original-index point) is left untouched, giving FirstWins semantics
-      // for free from processing points in their original order.
-      _fine_map.try_emplace(fine_voxel, RepresentativeEntry{frame[i], static_cast<uint32_t>(i), 0.0});
-    } else {
-      const Eigen::Vector3d center = voxel_center(fine_voxel, preprocess_voxel_size);
-      const double sq_dist = (frame[i] - center).squaredNorm();
-      auto [it, inserted] = _fine_map.try_emplace(fine_voxel, RepresentativeEntry{frame[i], static_cast<uint32_t>(i), sq_dist});
-      if (!inserted && sq_dist < it->second.sq_dist_to_center) {
-        it->second = RepresentativeEntry{frame[i], static_cast<uint32_t>(i), sq_dist};
+    m_fine_coords[i] = point_to_voxel(frame[i], inv_preprocess_voxel_size);
+  }
+  const VoxelGroups fine_groups = groupByVoxel(m_fine_coords);
+  const size_t fine_count = fine_groups.groupCount();
+  m_fine_entries.resize(fine_count);
+  m_fine_voxels.resize(fine_count);
+  for (size_t g = 0; g < fine_count; ++g) {
+    const size_t begin = fine_groups.group_starts[g];
+    const size_t end = fine_groups.group_starts[g + 1];
+    uint32_t best = fine_groups.order[begin];
+    const Eigen::Vector3i voxel = m_fine_coords[best];
+    double best_sq_dist = 0.0;
+    if (strategy == ReduceStrategy::ClosestToCenter) {
+      const Eigen::Vector3d center = voxel_center(voxel, preprocess_voxel_size);
+      best_sq_dist = (frame[best] - center).squaredNorm();
+      for (size_t k = begin + 1; k < end; ++k) {
+        const uint32_t index = fine_groups.order[k];
+        const double sq_dist = (frame[index] - center).squaredNorm();
+        if (sq_dist < best_sq_dist) {
+          best = index;
+          best_sq_dist = sq_dist;
+        }
       }
     }
+    m_fine_entries[g] = RepresentativeEntry{frame[best], best, best_sq_dist};
+    m_fine_voxels[g] = voxel;
   }
 
   result.timing.base_ms = elapsed_ms(step_start);
-  result.timing.fine_voxels = _fine_map.size();
+  result.timing.fine_voxels = fine_count;
   step_start = Clock::now();
 
   // Deskew each fine voxel's now-final representative point. Must happen *after* the full pass
@@ -97,7 +111,7 @@ DecoupledPreprocessResult DecoupledScanIndexer::compute_impl(
     // (about 2048 distinct times per Ouster scan against tens of thousands of representatives), so each distinct
     // timestamp is interpolated once. Same pose, same deskewed point as calling relative_pose for every entry.
     m_pose_cache.clear();
-    for (auto& [fine_voxel, entry] : _fine_map) {
+    for (RepresentativeEntry& entry : m_fine_entries) {
       const Nsec stamp = (*timestamps)[entry.representative_original_index];
       auto [cached, inserted] = m_pose_cache.try_emplace(stamp.count());
       if (inserted) {
@@ -110,41 +124,53 @@ DecoupledPreprocessResult DecoupledScanIndexer::compute_impl(
   result.timing.deskew_ms = elapsed_ms(step_start);
   step_start = Clock::now();
 
-  // Level 2 (ICP regroup, O(p)): same hash-map pattern, over _fine_map's values instead of raw
-  // points. FirstWins ties broken by comparing representative_original_index explicitly -- never
-  // by hash-map iteration order, which is unspecified and unrelated to scan order.
-  _icp_map.clear();
-  _icp_map.reserve(_fine_map.size());
+  // Level 2 (ICP regroup, O(p)): the fine representatives grouped by ICP voxel the same way. FirstWins keeps the
+  // earliest point in scan order (explicit index comparison). ClosestToCenter keeps the representative closest to
+  // the ICP voxel's center, ties to the earlier fine voxel in key order; the hash-map version compared later
+  // candidates against the first one's distance to its *fine* center, so its pick depended on iteration order.
   const double icp_voxel_size = preprocess_voxel_size * static_cast<double>(icp_voxel_multiplier);
-  for (const auto& [fine_voxel, fine_entry] : _fine_map) {
-    const Eigen::Vector3i icp_voxel = floor_div(fine_voxel, icp_voxel_multiplier);
-    auto [it, inserted] = _icp_map.try_emplace(icp_voxel, fine_entry);
-    if (inserted) {
-      continue;
-    }
+  m_icp_coords.resize(fine_count);
+  for (size_t g = 0; g < fine_count; ++g) {
+    m_icp_coords[g] = floor_div(m_fine_voxels[g], icp_voxel_multiplier);
+  }
+  const VoxelGroups icp_groups = groupByVoxel(m_icp_coords);
+  const size_t icp_count = icp_groups.groupCount();
+  result.keypoints.reserve(icp_count);
+  for (size_t g = 0; g < icp_count; ++g) {
+    const size_t begin = icp_groups.group_starts[g];
+    const size_t end = icp_groups.group_starts[g + 1];
+    uint32_t best = icp_groups.order[begin];
     if (strategy == ReduceStrategy::ClosestToCenter) {
-      const Eigen::Vector3d center = voxel_center(icp_voxel, icp_voxel_size);
-      const double sq_dist = (fine_entry.representative_point - center).squaredNorm();
-      if (sq_dist < it->second.sq_dist_to_center) {
-        it->second = RepresentativeEntry{fine_entry.representative_point, fine_entry.representative_original_index, sq_dist};
+      const Eigen::Vector3d center = voxel_center(m_icp_coords[best], icp_voxel_size);
+      double best_sq_dist = (m_fine_entries[best].representative_point - center).squaredNorm();
+      for (size_t k = begin + 1; k < end; ++k) {
+        const uint32_t candidate = icp_groups.order[k];
+        const double sq_dist = (m_fine_entries[candidate].representative_point - center).squaredNorm();
+        if (sq_dist < best_sq_dist) {
+          best = candidate;
+          best_sq_dist = sq_dist;
+        }
       }
-    } else if (fine_entry.representative_original_index < it->second.representative_original_index) {
-      it->second = fine_entry;
+    } else {
+      for (size_t k = begin + 1; k < end; ++k) {
+        const uint32_t candidate = icp_groups.order[k];
+        if (m_fine_entries[candidate].representative_original_index <
+            m_fine_entries[best].representative_original_index) {
+          best = candidate;
+        }
+      }
     }
+    result.keypoints.push_back(m_fine_entries[best].representative_point);
   }
   result.timing.regroup_ms = elapsed_ms(step_start);
-  result.timing.icp_voxels = _icp_map.size();
+  result.timing.icp_voxels = icp_count;
   step_start = Clock::now();
-  result.keypoints.reserve(_icp_map.size());
-  for (const auto& [icp_voxel, icp_entry] : _icp_map) {
-    result.keypoints.push_back(icp_entry.representative_point);
-  }
 
   // Level 1's own output is the map input directly -- LIO::Config::use_decoupled_downsampling
   // feeds this into BonxaiLocalMap's existing per-point path, no further regroup needed.
-  result.fine_points.reserve(_fine_map.size());
-  for (const auto& [fine_voxel, fine_entry] : _fine_map) {
-    result.fine_points.push_back(fine_entry.representative_point);
+  result.fine_points.reserve(fine_count);
+  for (const RepresentativeEntry& entry : m_fine_entries) {
+    result.fine_points.push_back(entry.representative_point);
   }
   result.timing.output_ms = elapsed_ms(step_start);
 

@@ -62,13 +62,10 @@ struct DecoupledPreprocessResult {
  * keypoints from that single base pass -- the map input is the base pass's own output
  * (fine_points), used as-is.
  *
- * Implemented with a plain std::unordered_map, single serial pass -- the same hash-map,
- * single-pass pattern BonxaiLocalMap already uses for the map's own voxel insertion, and the one
- * the plain hash-map downsampler (voxel_down_sample()) already uses -- both demonstrably
- * competitive-to-faster than any sort-based scheme tried in this codebase at real per-scan data
- * sizes, because it does genuinely less total work (O(n)/O(p) hash inserts, zero sort
- * comparisons, zero TBB task-dispatch overhead) rather than trading serial work for (at this
- * scale, often not-recouped) parallelism. This class is therefore intentionally serial.
+ * Implemented serially with a stable LSD radix grouping by voxel (groupByVoxel(), Task 58) at both
+ * levels, not a hash map: on a 200k-point Ouster scan the std::unordered_map insertion cost 23-37 ns
+ * per point (one node allocation per new voxel) and the iteration that followed chased those nodes.
+ * Outputs come out in voxel key order. Deskew poses are computed once per distinct timestamp.
  *
  * Why the fine (preprocess-resolution) level still exists, even though ICP only consumes a
  * coarser regroup of it: deskewing needs a per-point pose, but computing one for every raw point
@@ -86,8 +83,8 @@ struct DecoupledPreprocessResult {
  * related by integer floor-division (see voxel_multiplier_math.hpp), regardless of frame.
  *
  * ReduceStrategy composition asymmetry: FirstWins composes *exactly*: ties are broken by
- * comparing representative_original_index explicitly (never by hash-map iteration/bucket order,
- * which is unspecified and unrelated to scan order) -- the keypoint this produces is bit-identical
+ * comparing representative_original_index explicitly (never by container order, which is unrelated
+ * to scan order) -- the keypoint this produces is bit-identical
  * to what a single flat FirstWins pass at ICP resolution would produce. ClosestToCenter does *not*
  * compose exactly: the point closest to its preprocess-voxel's center is not necessarily the point
  * closest to the coarser ICP-voxel's center -- still always a real observed point, but an
@@ -137,11 +134,14 @@ private:
     double sq_dist_to_center = 0.0;
   };
 
-  /** Level 1 (base pass, O(n)): one entry per occupied preprocess-voxel. Reused across compute()
-   *  calls (cleared, never shrunk) to avoid a fresh bucket-array allocation every scan. */
-  std::unordered_map<Eigen::Vector3i, RepresentativeEntry, VoxelHash> _fine_map;
-  /** Level 2 (ICP regroup, O(p)): one entry per occupied ICP-voxel, built from _fine_map's values. */
-  std::unordered_map<Eigen::Vector3i, RepresentativeEntry, VoxelHash> _icp_map;
+  // Scratch buffers reused across compute() calls (resized, never shrunk).
+  /** Preprocess-voxel of every input point. */
+  std::vector<Eigen::Vector3i> m_fine_coords;
+  /** Level 1 (base pass): one representative and its voxel per occupied preprocess-voxel, in voxel key order. */
+  std::vector<RepresentativeEntry> m_fine_entries;
+  std::vector<Eigen::Vector3i> m_fine_voxels;
+  /** Level 2 (ICP regroup): ICP voxel of every fine representative. */
+  std::vector<Eigen::Vector3i> m_icp_coords;
   /** Deskew pose per distinct timestamp (ns) of the current scan (Task 58). */
   std::unordered_map<Nsec::rep, Sophus::SE3d> m_pose_cache;
 };

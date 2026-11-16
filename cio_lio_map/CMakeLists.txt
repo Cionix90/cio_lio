@@ -60,6 +60,7 @@ compat_target_sources(
     src/voxel_down_sample.cpp
     src/voxel_gaussian.cpp
     src/decoupled_voxel_index.cpp
+    src/voxel_grouping.cpp
   PUBLIC
   FILE_SET
   HEADERS
@@ -72,6 +73,7 @@ compat_target_sources(
     include/cio_lio_map/voxel_cell.hpp
     include/cio_lio_map/voxel_down_sample.hpp
     include/cio_lio_map/voxel_gaussian.hpp
+    include/cio_lio_map/voxel_grouping.hpp
     include/cio_lio_map/voxel_multiplier_math.hpp
   BASE_DIRS include)
 
