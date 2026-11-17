@@ -190,6 +190,7 @@ class LIOConfig:
     imu_gyro_noise_density: float = 3.5e-5
     imu_acc_noise_density: float = 2.0e-3
     imu_gyro_bias_sigma: float = 1.3e-3
+    pose_cov_real: bool = False
 
     def to_pybind(self) -> _LIOConfig:
         cfg = _LIOConfig()

@@ -144,6 +144,7 @@ namespace {
         real("imu_gyro_noise_density", &LIO::Config::imu_gyro_noise_density);
         real("imu_acc_noise_density", &LIO::Config::imu_acc_noise_density);
         real("imu_gyro_bias_sigma", &LIO::Config::imu_gyro_bias_sigma);
+        flag("pose_cov_real", &LIO::Config::pose_cov_real);
         return setters;
     }
 
@@ -317,6 +318,10 @@ int main(int argc, char** argv) {
             }
         }
         covariance_dump << ",alpha_0,alpha_1,alpha_2,acc_0,acc_1,acc_2,scan_T";
+        // Task 67 (L2a): Sigma_real; cells with statistics the keypoints fell in, those giving V0, those with a
+        // non-zero V_c; V0 [m^2]; time of the coherence terms [ms].
+        writeUpperTriangleHeader(covariance_dump, "real");
+        covariance_dump << ",coh_cells,coh_mature,coh_excess,coh_v0,ms_real";
         covariance_dump << '\n';
     }
 
@@ -422,7 +427,11 @@ int main(int argc, char** argv) {
             for (const auto* vector : {&c.angular_rate_slope, &c.acceleration}) {
                 covariance_dump << ',' << vector->x() << ',' << vector->y() << ',' << vector->z();
             }
-            covariance_dump << ',' << c.scan_duration << '\n';
+            covariance_dump << ',' << c.scan_duration;
+            writeUpperTriangle(covariance_dump, c.coherence_real);
+            covariance_dump << ',' << c.coherence_cells << ',' << c.coherence_mature << ',' << c.coherence_excess
+                            << ',' << c.coherence_prior << ',' << std::fixed << std::setprecision(4)
+                            << c.coherence_time_ms << '\n';
         }
         if (++scans == bench.max_scans) {
             stop = true;
@@ -481,5 +490,9 @@ int main(int argc, char** argv) {
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     std::cout << "peak_rss_mib " << static_cast<double>(usage.ru_maxrss) / 1024.0 << '\n';
+    // Task 67: memory of the map's cells; each cell with CoherenceStats (pose_cov_real) also holds one heap block of
+    // coherence_bytes.
+    std::cout << "map_cells " << lio.map.cellCount() << " cell_bytes " << sizeof(cio_lio::map::CovarianceInformedCell)
+              << " coherence_bytes " << sizeof(cio_lio::map::CoherenceStats) << '\n';
     return failed ? 1 : 0;
 }

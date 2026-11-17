@@ -83,6 +83,14 @@ namespace cio_lio::core {
         /** Level L1: covariance of the pose caused by the IMU errors the deskew propagates ([doc] §2.5). */
         bool deskew_imu{false};
         DeskewNoise deskew_noise;
+        /** Level L2a (TASK.md Task 67): the "real" coherence term of [doc] §2.4, the excess of each cell's current
+         *  offset d over its expected scatter. Reads the cells' CoherenceStats (CellModelConfig::track_coherence);
+         *  cells without them are skipped. */
+        bool coherence_real{false};
+        /** nu: weight of the prior V0 in V_hat_c = (B_c + nu V0 I) / (K - 1 + nu). */
+        double coherence_prior_weight{2.0};
+        /** Cells that have seen at least this many scans give V0, the median of their dispersion. */
+        int coherence_mature_scans{10};
     };
 
     /** Each term is kept apart so that the levels of [doc] §3 can be rebuilt and compared offline. */
@@ -112,6 +120,20 @@ namespace cio_lio::core {
         Eigen::Vector3d angular_rate_slope{Eigen::Vector3d::Zero()};
         Eigen::Vector3d acceleration{Eigen::Vector3d::Zero()};
         double scan_duration{0.0};
+        /** L2a: Sigma_real = H^-1 (sum_c G_c V_c G_c^T) H^-1, with G_c = sum_{i in c} w_i J_i^T Omega_c
+         *  (cellPoseSensitivity) and V_c = [d d^T - (Sigma_c + sigma^2 I) / m - V_hat_c / K]_+: d is the mean of the
+         *  m keypoints the cell receives minus the cell's mean, K its scans, V_hat_c = (B_c + nu V0 I) / (K - 1 + nu)
+         *  and V0 the median over the scan's mature cells of n^T B_c n / (K - 1) (planes) or tr B_c / (3 (K - 1))
+         *  (gaussians) ([doc] §2.4). */
+        Eigen::Matrix6d coherence_real{Eigen::Matrix6d::Zero()};
+        /** V0 of the scan [m^2] (0 without mature cells). */
+        double coherence_prior{0.0};
+        /** Cells with statistics the keypoints fell in; those giving V0; those with a non-zero V_c. */
+        int coherence_cells{0};
+        int coherence_mature{0};
+        int coherence_excess{0};
+        /** Wall-clock time of the coherence terms after the pass over the keypoints [ms], part of time_ms. */
+        double coherence_time_ms{0.0};
         /** The scan's covariance: the sum of the enabled terms. */
         Eigen::Matrix6d total{Eigen::Matrix6d::Zero()};
         int correspondences{0};
@@ -136,9 +158,20 @@ namespace cio_lio::core {
     Eigen::Matrix3d angularVelocityNoise(const DeskewNoise& noise, const Eigen::Vector3d& angular_rate_slope,
                                          double duration);
 
+    /** [A]_+ = sum_j max(lambda_j, 0) u_j u_j^T for the symmetric A = U diag(lambda_j) U^T. */
+    Eigen::Matrix3d positivePart(const Eigen::Matrix3d& symmetric);
+
+    /** G_c = sum_{i in c} w_i J_i^T Omega_c for the keypoints p_i (body frame) associated with a cell of information
+     *  Omega_c (world frame), at a pose of rotation R: [s W; hat(q) W] R^T, with W = R^T Omega_c R, s = sum_i w_i
+     *  and q = sum_i w_i p_i. H^-1 G_c is the shift of the registered pose per world-frame shift of the cell's
+     *  mean ([doc] §2.4). */
+    Eigen::Matrix<double, 6, 3> cellPoseSensitivity(const Eigen::Matrix3d& rotation, const Eigen::Matrix3d& information,
+                                                    double weight_sum, const Eigen::Vector3d& weighted_point_sum);
+
     /** One pass over the keypoints (body frame, deskewed) at the converged pose, with the ICP's correspondence
      *  search, against the map before it receives the scan. keypoint_times (t_i - t_end <= 0, seconds, one per
-     *  keypoint) and imu are only read for the L1 term (config.deskew_imu). */
+     *  keypoint) and imu are only read for the L1 term (config.deskew_imu). The L2 terms group the keypoints by
+     *  the cell the same search associates them with. */
     PoseCovarianceTerms computePoseCovariance(
         const cio_lio::map::Vector3dVector& keypoints,
         const std::vector<double>& keypoint_times,

@@ -215,6 +215,10 @@ namespace cio_lio::core  {
         double imu_gyro_noise_density = 3.5e-5;
         double imu_acc_noise_density = 2.0e-3;
         double imu_gyro_bias_sigma = 1.3e-3;
+        /** Level L2a (Task 67): add the "real" coherence term between the scan and each cell (the excess of the
+         *  cell's current offset over its expected scatter). The map's cells then keep statistics of the scan
+         *  means they receive. */
+        bool pose_cov_real = false;
     };
     /** Configuration parameters. */
   Config config;

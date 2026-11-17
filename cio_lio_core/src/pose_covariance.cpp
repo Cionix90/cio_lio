@@ -29,13 +29,105 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <functional>
+#include <utility>
+#include <vector>
 
 namespace cio_lio::core {
 
     namespace {
         using cio_lio::map::CellModel;
         using cio_lio::map::CellNormal;
+        using cio_lio::map::CoherenceStats;
         using cio_lio::map::CovarianceInformedCell;
+        using Clock = std::chrono::steady_clock;
+
+        double elapsedMs(const Clock::time_point& start)
+        {
+            return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        }
+
+        // The cell a keypoint was associated with and its ICP robust weight (L2 terms).
+        struct Association
+        {
+            const CovarianceInformedCell* cell{nullptr};
+            double weight{0.0};
+        };
+
+        // The keypoints of one scan that fell in one cell with statistics.
+        struct CellGroup
+        {
+            const CovarianceInformedCell* cell{nullptr};
+            const CoherenceStats* stats{nullptr};
+            int points{0};
+            Eigen::Vector3d point_sum{Eigen::Vector3d::Zero()};           // sum p_i, body frame
+            double weight_sum{0.0};                                        // sum w_i
+            Eigen::Vector3d weighted_point_sum{Eigen::Vector3d::Zero()};  // sum w_i p_i, body frame
+            Eigen::Matrix3d dispersion{Eigen::Matrix3d::Zero()};          // B_c about the cell's mean
+        };
+
+        // Groups the associated keypoints by cell: one CellGroup per cell with CoherenceStats.
+        std::vector<CellGroup> groupByCell(const cio_lio::map::Vector3dVector& keypoints,
+                                           const std::vector<Association>& associations)
+        {
+            std::vector<std::pair<const CovarianceInformedCell*, std::uint32_t>> order;
+            order.reserve(associations.size());
+            for (std::size_t i = 0; i < associations.size(); ++i) {
+                const CovarianceInformedCell* cell = associations[i].cell;
+                if (cell != nullptr && cell->coherence() != nullptr) {
+                    order.emplace_back(cell, static_cast<std::uint32_t>(i));
+                }
+            }
+            // std::less gives the total order over pointers that the built-in < does not guarantee.
+            std::sort(order.begin(), order.end(), [](const auto& lhs, const auto& rhs) {
+                return std::less<const CovarianceInformedCell*>{}(lhs.first, rhs.first) ||
+                       (lhs.first == rhs.first && lhs.second < rhs.second);
+            });
+            std::vector<CellGroup> groups;
+            for (const auto& [cell, index] : order) {
+                if (groups.empty() || groups.back().cell != cell) {
+                    groups.push_back(CellGroup{.cell = cell, .stats = cell->coherence()});
+                }
+                CellGroup& group = groups.back();
+                const Eigen::Vector3d& point = keypoints[index];
+                const double weight = associations[index].weight;
+                ++group.points;
+                group.point_sum += point;
+                group.weight_sum += weight;
+                group.weighted_point_sum += weight * point;
+            }
+            return groups;
+        }
+
+        // V0 of [doc] §2.4: median over the mature cells of n^T B_c n / (K - 1) (planes) or tr B_c / (3 (K - 1))
+        // (gaussians); fills each group's B_c on the way. 0 without mature cells.
+        double coherencePrior(std::vector<CellGroup>& groups, int mature_scans, int& mature)
+        {
+            std::vector<double> candidates;
+            for (CellGroup& group : groups) {
+                group.dispersion = group.stats->scatterAbout(group.cell->mean());
+                const int scans = group.stats->scans;
+                if (scans < std::max(mature_scans, 2)) {
+                    continue;
+                }
+                const double dof = static_cast<double>(scans - 1);
+                if (group.cell->model() == CellModel::PLANE) {
+                    const Eigen::Vector3d normal = group.cell->thinnestDirection().normal;
+                    candidates.push_back(normal.dot(group.dispersion * normal) / dof);
+                } else {
+                    candidates.push_back(group.dispersion.trace() / (3.0 * dof));
+                }
+            }
+            mature = static_cast<int>(candidates.size());
+            if (candidates.empty()) {
+                return 0.0;
+            }
+            // Upper median for an even count.
+            const auto middle = candidates.begin() + static_cast<std::ptrdiff_t>(candidates.size() / 2);
+            std::nth_element(candidates.begin(), middle, candidates.end());
+            return *middle;
+        }
 
         // Sums of one TBB range, merged by parallel_reduce.
         struct Accumulators
@@ -141,6 +233,25 @@ namespace cio_lio::core {
                noise.time_offset_sigma * noise.time_offset_sigma * angular_rate_slope * angular_rate_slope.transpose();
     }
 
+    Eigen::Matrix3d positivePart(const Eigen::Matrix3d& symmetric)
+    {
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver;
+        solver.computeDirect(symmetric);
+        const Eigen::Vector3d clamped = solver.eigenvalues().cwiseMax(0.0);
+        return solver.eigenvectors() * clamped.asDiagonal() * solver.eigenvectors().transpose();
+    }
+
+    Eigen::Matrix<double, 6, 3> cellPoseSensitivity(const Eigen::Matrix3d& rotation, const Eigen::Matrix3d& information,
+                                                    double weight_sum, const Eigen::Vector3d& weighted_point_sum)
+    {
+        // J_i^T Omega = [R^T Omega; hat(p_i) R^T Omega] = [W; hat(p_i) W] R^T, linear in p_i.
+        const Eigen::Matrix3d weighted = rotation.transpose() * information * rotation;
+        Eigen::Matrix<double, 6, 3> sensitivity;
+        sensitivity.topRows<3>() = weight_sum * weighted;
+        sensitivity.bottomRows<3>() = Sophus::SO3d::hat(weighted_point_sum) * weighted;
+        return sensitivity * rotation.transpose();
+    }
+
     PoseCovarianceTerms computePoseCovariance(
         const cio_lio::map::Vector3dVector& keypoints,
         const std::vector<double>& keypoint_times,
@@ -149,10 +260,13 @@ namespace cio_lio::core {
         const Sophus::SE3d& pose,
         const PoseCovarianceConfig& config)
     {
-        const auto start = std::chrono::steady_clock::now();
+        const auto start = Clock::now();
         const Eigen::Matrix3d rotation = pose.rotationMatrix();
         const double sigma_sq = config.sigma * config.sigma;
         const bool deskew_imu = config.deskew_imu && keypoint_times.size() == keypoints.size();
+        const bool coherence = config.coherence_real;
+        // Written by index from the parallel pass, so no two ranges touch the same entry.
+        std::vector<Association> associations(coherence ? keypoints.size() : 0);
 
         const Accumulators sums = tbb::parallel_reduce(
             tbb::blocked_range<std::size_t>{0, keypoints.size()},
@@ -196,6 +310,9 @@ namespace cio_lio::core {
                         local.velocity.noalias() += scale * sensitivity;
                         local.angular_velocity.noalias() -= scale * (sensitivity * hat);
                     }
+                    if (coherence) {
+                        associations[i] = Association{.cell = cell, .weight = weight};
+                    }
                     ++local.correspondences;
                     if (cell->model() == CellModel::PLANE) {
                         ++local.planes;
@@ -220,9 +337,14 @@ namespace cio_lio::core {
         terms.registration = invertCapped(sums.information, config.variance_cap);
         terms.registration_unweighted = invertCapped(sums.information_unweighted, config.variance_cap);
         terms.total = terms.registration;
-        if (deskew_imu && terms.valid) {
+        if (!terms.valid || !(deskew_imu || coherence)) {
+            terms.time_ms = elapsedMs(start);
+            return terms;
+        }
+        // H, which propagates the L1 and L2 terms to the pose.
+        const Eigen::LDLT<Eigen::Matrix6d> rigidity(sums.rigidity);
+        if (deskew_imu) {
             // M = H^-1 B: how much the registered pose moves per unit error of the deskew's velocity / rate.
-            const Eigen::LDLT<Eigen::Matrix6d> rigidity(sums.rigidity);
             terms.velocity_sensitivity = rigidity.solve(sums.velocity);
             terms.angular_velocity_sensitivity = rigidity.solve(sums.angular_velocity);
             terms.scan_duration = std::max(imu.duration, 1e-3);
@@ -240,7 +362,43 @@ namespace cio_lio::core {
             terms.deskew_imu = 0.5 * (terms.deskew_imu + terms.deskew_imu.transpose());
             terms.total += terms.deskew_imu;
         }
-        terms.time_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        if (coherence) {
+            const auto coherence_start = Clock::now();
+            std::vector<CellGroup> groups = groupByCell(keypoints, associations);
+            terms.coherence_cells = static_cast<int>(groups.size());
+            terms.coherence_prior = coherencePrior(groups, config.coherence_mature_scans, terms.coherence_mature);
+            const double nu = config.coherence_prior_weight;
+            const Eigen::Matrix3d prior = nu * terms.coherence_prior * Eigen::Matrix3d::Identity();
+            Eigen::Matrix6d spread = Eigen::Matrix6d::Zero();  // sum_c G_c V_c G_c^T
+            for (const CellGroup& group : groups) {
+                const double scans = static_cast<double>(group.stats->scans);
+                const double points = static_cast<double>(group.points);
+                const Eigen::Matrix3d dispersion_hat = (group.dispersion + prior) / (scans - 1.0 + nu);
+                // Expected scatter of d: the mean of m points of the cell plus the uncertainty of the cell's mean.
+                const Eigen::Matrix3d expected =
+                    (group.cell->covariance() + sigma_sq * Eigen::Matrix3d::Identity()) / points +
+                    dispersion_hat / scans;
+                const Eigen::Vector3d offset =
+                    rotation * (group.point_sum / points) + pose.translation() - group.cell->mean();
+                // d d^T - C, C positive definite, has a positive eigenvalue only if d^T C^-1 d > 1: most cells
+                // stop here without a decomposition.
+                if (!(offset.dot(expected.llt().solve(offset)) > 1.0)) {
+                    continue;
+                }
+                const Eigen::Matrix3d variance = positivePart(offset * offset.transpose() - expected);
+                const Eigen::Matrix<double, 6, 3> sensitivity = cellPoseSensitivity(
+                    rotation, group.cell->information(), group.weight_sum, group.weighted_point_sum);
+                spread.noalias() += sensitivity * variance * sensitivity.transpose();
+                ++terms.coherence_excess;
+            }
+            // H^-1 S H^-1.
+            const Eigen::Matrix6d half = rigidity.solve(spread);
+            terms.coherence_real = rigidity.solve(half.transpose());
+            terms.coherence_real = 0.5 * (terms.coherence_real + terms.coherence_real.transpose());
+            terms.total += terms.coherence_real;
+            terms.coherence_time_ms = elapsedMs(coherence_start);
+        }
+        terms.time_ms = elapsedMs(start);
         return terms;
     }
 

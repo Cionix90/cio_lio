@@ -76,7 +76,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    pose_cov_vel_sigma,
                                    imu_gyro_noise_density,
                                    imu_acc_noise_density,
-                                   imu_gyro_bias_sigma)
+                                   imu_gyro_bias_sigma,
+                                   pose_cov_real)
 } // namespace cio_lio::core
 
 namespace cio_lio::ros {
@@ -206,6 +207,7 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   lio_config.imu_gyro_noise_density = node->declare_parameter<double>("imu_gyro_noise_density", lio_config.imu_gyro_noise_density);
   lio_config.imu_acc_noise_density = node->declare_parameter<double>("imu_acc_noise_density", lio_config.imu_acc_noise_density);
   lio_config.imu_gyro_bias_sigma = node->declare_parameter<double>("imu_gyro_bias_sigma", lio_config.imu_gyro_bias_sigma);
+  lio_config.pose_cov_real = node->declare_parameter<bool>("pose_cov_real", lio_config.pose_cov_real);
   m_lidar_reliable_qos = node->declare_parameter<bool>("lidar_reliable_qos", m_lidar_reliable_qos);
   init_truth_topic = node->declare_parameter<std::string>("init_truth_topic", init_truth_topic);
   if (!init_truth_topic.empty()) {

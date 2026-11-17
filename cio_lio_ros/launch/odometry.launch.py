@@ -371,6 +371,12 @@ configurable_parameters = [
         "type": "float",
         "description": "L1: gyroscope bias sigma [rad/s].",
     },
+    {
+        "name": "pose_cov_real",
+        "default": "false",
+        "type": "bool",
+        "description": "Pose covariance L2a: add the 'real' coherence term between scan and cells (Task 67).",
+    },
     # lidar per-point timestamp processing parameters
     {
         "name": "lidar_timestamps.multiplier_to_seconds",
