@@ -317,6 +317,24 @@ configurable_parameters = [
         "type": "float",
         "description": "Geman-McClure scale k on the squared Mahalanobis residual, weight 1 / (1 + m^2/k^2)^2 (0 = off).",
     },
+    {
+        "name": "pose_cov",
+        "default": "false",
+        "type": "bool",
+        "description": "Per-scan pose covariance in the odometry message (TASK.md Task 65; never changes the trajectory).",
+    },
+    {
+        "name": "pose_cov_sigma",
+        "default": "0.05",
+        "type": "float",
+        "description": "Point noise sigma [m] of the pose covariance's registration information.",
+    },
+    {
+        "name": "pose_cov_cap",
+        "default": "100.0",
+        "type": "float",
+        "description": "Variance of the pose directions the scan does not observe.",
+    },
     # lidar per-point timestamp processing parameters
     {
         "name": "lidar_timestamps.multiplier_to_seconds",

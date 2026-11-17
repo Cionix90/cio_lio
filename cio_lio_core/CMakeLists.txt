@@ -80,6 +80,7 @@ compat_target_sources(
   PRIVATE src/cloud_deskewing.cpp
     src/imu_preintegration.cpp
     src/lio.cpp
+    src/pose_covariance.cpp
     src/preprocess_scan.cpp
     src/process_timestamps.cpp
     src/voxel_map_stats.cpp
@@ -89,6 +90,7 @@ compat_target_sources(
   FILES include/cio_lio_core/cloud_deskewing.hpp
     include/cio_lio_core/imu_preintegration.hpp
     include/cio_lio_core/lio.hpp
+    include/cio_lio_core/pose_covariance.hpp
     include/cio_lio_core/preprocess_scan.hpp
     include/cio_lio_core/process_timestamps.hpp
     include/cio_lio_core/profiler.hpp

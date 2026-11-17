@@ -86,6 +86,13 @@ namespace cio_lio::map
             bool get_closest_neighbor(ConstAccessor& accessor, const Eigen::Vector3d& point_local,
                                        const Sophus::SE3d& pose, LinearSystem& ls, double& closest_distance) const;
 
+            /** The cell the ICP associates with a world-frame point: the active cell of its voxel, or the active
+             *  cell with the nearest mean among the 27 neighbours without single_cell_search; nullptr if none.
+             *  closest_distance is the distance from that mean (max double if none). get_closest_neighbor()
+             *  is this plus the cell's contribution; the pose covariance (TASK.md Task 65) uses the cell itself. */
+            const CellType* get_closest_cell(ConstAccessor& accessor, const Eigen::Vector3d& query,
+                                             double& closest_distance) const;
+
             /** Single-query convenience overload: creates one throwaway accessor internally. Fine for
              *  occasional/isolated queries (tests, one-off lookups); prefer the accessor-taking overload
              *  above for any loop over multiple queries. See the accessor-taking overload's doc comment

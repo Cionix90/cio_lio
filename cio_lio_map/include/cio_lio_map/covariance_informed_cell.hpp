@@ -18,6 +18,14 @@ namespace cio_lio::map {
     using visualizeInformation = std::tuple<Eigen::Vector3d, Eigen::Matrix3d, int>;
     using PointList = std::vector<Eigen::Vector3d>;
 
+    // Thinnest direction of a cell's points: smallest eigenvalue of covariance() (clamped at 0) and its
+    // eigenvector, the normal of a plane (pose covariance, TASK.md Task 65).
+    struct CellNormal
+    {
+        double lambda0{0.0};
+        Eigen::Vector3d normal{Eigen::Vector3d::UnitZ()};
+    };
+
     // Map A cell: weighted mean and scatter of the points it received, and a plane or gaussian model of them
     // (CellModelConfig). Points arrive one scan's group at a time.
     class CovarianceInformedCell
@@ -48,6 +56,13 @@ namespace cio_lio::map {
             double weightSum() const { return m_weight_sum; }
             const Eigen::Vector3d& mean() const { return m_mean; }
             Eigen::Matrix3d covariance() const;
+            // ICP information Omega of the cell (world frame), floor included.
+            const Eigen::Matrix3d& information() const { return m_information_matrix; }
+            // ICP robust weight of a world-frame residual pose * point - mean (1 without the robust kernel).
+            double icpWeight(const Eigen::Vector3d& residual) const;
+            // Eigen-decomposition of covariance(), computed on every call: the cell keeps no normal, and the
+            // Sylvester shortcut of the model selection skips the decomposition for gaussians.
+            CellNormal thinnestDirection() const;
 
             static constexpr std::size_t maxPointsPerVoxel = cio_lio::map::kMaxPointsPerVoxel;
         private:

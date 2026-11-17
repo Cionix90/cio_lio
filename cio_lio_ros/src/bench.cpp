@@ -25,7 +25,8 @@
 // it has been read, as the online node does), and writes the trajectory (TUM) and the per-scan wall time.
 //
 // cio_lio_bench <bag_dir> <preset.yaml> <out_prefix> [start:=s] [scans:=n] [init_v_truth:=1]
-//               [<LIO option>:=<value> ...]
+//               [imu_time_offset:=s] [scan_stride:=n] [lidar_topic:=t] [<LIO option>:=<value> ...]
+// With pose_cov:=true it also writes <out_prefix>_cov.csv (TASK.md Task 65).
 
 #include "cio_lio_core/lio.hpp"
 #include "cio_lio_core/process_timestamps.hpp"
@@ -44,6 +45,7 @@
 #include <chrono>
 #include <cmath>
 #include <ctime>
+#include <sys/resource.h>
 #include <deque>
 #include <fstream>
 #include <functional>
@@ -67,6 +69,10 @@ namespace {
         double start_offset_s{0.0};
         long max_scans{-1};
         bool init_v_truth{false};
+        // Stress tests of the pose covariance (TASK.md Task 65): seconds added to every IMU stamp (the IMU looks
+        // late by this much), and one LiDAR scan kept every scan_stride (2 = 5 Hz from a 10 Hz bag).
+        double imu_time_offset_s{0.0};
+        long scan_stride{1};
     };
 
     std::string trim(const std::string& text) {
@@ -129,6 +135,9 @@ namespace {
         flag("icp_cycle_stop", &LIO::Config::icp_cycle_stop);
         integer("map_clip_every", &LIO::Config::map_clip_every);
         real("quad_n_robust", &LIO::Config::quad_n_robust);
+        flag("pose_cov", &LIO::Config::pose_cov);
+        real("pose_cov_sigma", &LIO::Config::pose_cov_sigma);
+        real("pose_cov_cap", &LIO::Config::pose_cov_cap);
         return setters;
     }
 
@@ -144,6 +153,10 @@ namespace {
             bench.imu_topic = value;
         } else if (key == "lidar_topic") {
             bench.lidar_topic = value;
+        } else if (key == "imu_time_offset") {
+            bench.imu_time_offset_s = std::stod(value);
+        } else if (key == "scan_stride") {
+            bench.scan_stride = std::max(1L, std::stol(value));
         } else if (auto it = setters.find(key); it != setters.end()) {
             it->second(config, value);
         }
@@ -186,6 +199,23 @@ namespace {
     }
 
     // CPU time of the whole process (every thread), in ms (Task 58).
+    // Upper triangle (i <= j) of a symmetric 6x6, row by row: 21 values.
+    void writeUpperTriangle(std::ostream& out, const Eigen::Matrix6d& matrix) {
+        for (int i = 0; i < 6; ++i) {
+            for (int j = i; j < 6; ++j) {
+                out << ',' << matrix(i, j);
+            }
+        }
+    }
+
+    void writeUpperTriangleHeader(std::ostream& out, const std::string& term) {
+        for (int i = 0; i < 6; ++i) {
+            for (int j = i; j < 6; ++j) {
+                out << ',' << term << '_' << i << j;
+            }
+        }
+    }
+
     double processCpuMs() {
         timespec now{};
         clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &now);
@@ -261,6 +291,18 @@ int main(int argc, char** argv) {
     timing << '\n';
     tum << std::fixed << std::setprecision(9);
 
+    // Task 65: per-scan pose covariance terms (body-frame right perturbation, [rho; phi] order), 21 upper-triangle
+    // values each: reg = inv_cap(H0), regu = the same without the robust weight, tot = the scan's covariance.
+    std::ofstream covariance_dump;
+    if (config.pose_cov) {
+        covariance_dump.open(out_prefix + "_cov.csv");
+        covariance_dump << "scan,stamp,valid,correspondences,planes,gaussians,ms_cov";
+        for (const char* term : {"reg", "regu", "tot"}) {
+            writeUpperTriangleHeader(covariance_dump, term);
+        }
+        covariance_dump << '\n';
+    }
+
     // A scan is processed only once an IMU sample newer than its last point has been read, with every IMU sample
     // up to that point fed first - as ThreadedNode does online. In the bag, the IMU samples covering the last
     // ~0.1 s of a scan come after the scan's message; feeding in bag order would leave each scan without them
@@ -275,6 +317,7 @@ int main(int argc, char** argv) {
     std::vector<cio_lio::core::ImuControl> early_imu;
     std::vector<double> scan_ms;
     long scans = 0;
+    long lidar_messages = 0;
     bool first_scan = true;
     bool failed = false;
     bool stop = false;
@@ -338,10 +381,21 @@ int main(int argc, char** argv) {
             timing << ',' << t.base_ms << ',' << t.deskew_ms << ',' << t.regroup_ms << ',' << t.output_ms << ','
                    << t.fine_voxels << ',' << t.icp_voxels;
         } else {
-            timing << ",,,,,,,,,,,,,,,,,,,,,,,,,,,";
+            // One empty field per debug column (26; Task 64 removed touched_quadric but left 27 here).
+            timing << std::string(26, ',');
         }
 #endif
         timing << '\n';
+        if (config.pose_cov) {
+            const auto& c = lio.last_pose_cov;
+            covariance_dump << scans << ',' << std::fixed << std::setprecision(9) << stamp << ',' << (c.valid ? 1 : 0)
+                            << ',' << c.correspondences << ',' << c.planes << ',' << c.gaussians << ','
+                            << std::setprecision(4) << c.time_ms << std::scientific << std::setprecision(12);
+            writeUpperTriangle(covariance_dump, c.registration);
+            writeUpperTriangle(covariance_dump, c.registration_unweighted);
+            writeUpperTriangle(covariance_dump, lio.lidar_state.pose_covariance);
+            covariance_dump << '\n';
+        }
         if (++scans == bench.max_scans) {
             stop = true;
             return;
@@ -357,7 +411,8 @@ int main(int argc, char** argv) {
     while (reader.has_next() && !stop) {
         const auto bag_msg = reader.read_next();
         if (bag_msg->topic_name == bench.imu_topic) {
-            const auto imu = cio_lio::ros::imu_msg_to_imu_data(deserialize<sensor_msgs::msg::Imu>(*bag_msg));
+            auto imu = cio_lio::ros::imu_msg_to_imu_data(deserialize<sensor_msgs::msg::Imu>(*bag_msg));
+            imu.time += std::chrono::nanoseconds(std::llround(bench.imu_time_offset_s * 1e9));
             if (first_scan) {
                 early_imu.push_back(imu);
             }
@@ -368,6 +423,9 @@ int main(int argc, char** argv) {
             continue;
         }
         if (bag_msg->topic_name != bench.lidar_topic) {
+            continue;
+        }
+        if (lidar_messages++ % bench.scan_stride != 0) {
             continue;
         }
         const auto cloud = std::make_shared<sensor_msgs::msg::PointCloud2>(
@@ -390,5 +448,10 @@ int main(int argc, char** argv) {
     const double stddev = scan_ms.size() > 1 ? std::sqrt(variance / static_cast<double>(scan_ms.size() - 1)) : 0.0;
     std::cout << "scans " << scans << " mean_ms " << mean << " std_ms " << stddev << " total_s " << total / 1000.0
               << " status " << (failed ? "FAILED: " + failure : std::string("ok")) << '\n';
+    // Task 65: peak resident memory of the process (Linux reports ru_maxrss in KiB), on its own line so that the
+    // scripts reading the line above are unaffected.
+    rusage usage{};
+    getrusage(RUSAGE_SELF, &usage);
+    std::cout << "peak_rss_mib " << static_cast<double>(usage.ru_maxrss) / 1024.0 << '\n';
     return failed ? 1 : 0;
 }

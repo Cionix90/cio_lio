@@ -286,48 +286,41 @@ namespace cio_lio::map
         // search, distance-to-mean comparisons) is unchanged and still operates in WORLD frame -- only
         // the final get_contribution() call now takes point_local/pose instead of a pre-transformed
         // world point, see this method's doc comment in bonxai_local_map.hpp.
-        const Eigen::Vector3d query = pose * point_local;
-        bool found = false;
-        closest_distance = std::numeric_limits<double>::max();
-        Bonxai::CoordT coord = voxelgrid_->posToCoord(query);
-        Bonxai::CoordT closest_coord = coord;
-        if(single_cell_search_)
-        {
-            const CellType* cell = accessor.value(coord);
-            if(cell != nullptr && cell->isActive())
-            {
-                closest_distance = cell->get_distance(query);
-                closest_coord = coord;
-            }
+        const CellType* closest_cell = get_closest_cell(accessor, pose * point_local, closest_distance);
+        if (closest_cell == nullptr) {
+            return false;
         }
-        else
-        {
-            for(const auto& shift : voxel_shifts())
-            {
-                Bonxai::CoordT neighbor_coord = coord + shift;
+        closest_cell->get_contribution(point_local, pose, ls);
+        return true;
+    }
 
-                const CellType* cell = accessor.value(neighbor_coord);
-                if(cell != nullptr && cell->isActive())
-                {
-                    double distance = cell->get_distance(query);
-                    if(distance < closest_distance)
-                    {
-                        closest_distance = distance;
-                        closest_coord = neighbor_coord;
-                    }
+    template <VoxelCellType CellType>
+    const CellType* BonxaiLocalMap<CellType>::get_closest_cell(ConstAccessor& accessor,
+                                                               const Eigen::Vector3d& query,
+                                                               double& closest_distance) const
+    {
+        closest_distance = std::numeric_limits<double>::max();
+        const CellType* closest_cell = nullptr;
+        const Bonxai::CoordT coord = voxelgrid_->posToCoord(query);
+        if (single_cell_search_) {
+            const CellType* cell = accessor.value(coord);
+            if (cell != nullptr && cell->isActive()) {
+                closest_distance = cell->get_distance(query);
+                closest_cell = cell;
+            }
+            return closest_cell;
+        }
+        for (const auto& shift : voxel_shifts()) {
+            const CellType* cell = accessor.value(coord + shift);
+            if (cell != nullptr && cell->isActive()) {
+                const double distance = cell->get_distance(query);
+                if (distance < closest_distance) {
+                    closest_distance = distance;
+                    closest_cell = cell;
                 }
             }
         }
-        if(closest_distance < std::numeric_limits<double>::max())
-        {
-            const CellType* closest_cell = accessor.value(closest_coord);
-            if(closest_cell != nullptr)
-            {
-                closest_cell->get_contribution(point_local, pose, ls);
-                found = true;
-            }
-        }
-        return found;
+        return closest_cell;
     }
 
     template <VoxelCellType CellType>

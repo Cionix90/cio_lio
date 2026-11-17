@@ -67,7 +67,10 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    map_min_scans,
                                    icp_cycle_stop,
                                    map_clip_every,
-                                   quad_n_robust)
+                                   quad_n_robust,
+                                   pose_cov,
+                                   pose_cov_sigma,
+                                   pose_cov_cap)
 } // namespace cio_lio::core
 
 namespace cio_lio::ros {
@@ -188,6 +191,9 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   lio_config.map_clip_every =
       node->declare_parameter<int>("map_clip_every", lio_config.map_clip_every);
   lio_config.quad_n_robust = node->declare_parameter<double>("quad_n_robust", lio_config.quad_n_robust);
+  lio_config.pose_cov = node->declare_parameter<bool>("pose_cov", lio_config.pose_cov);
+  lio_config.pose_cov_sigma = node->declare_parameter<double>("pose_cov_sigma", lio_config.pose_cov_sigma);
+  lio_config.pose_cov_cap = node->declare_parameter<double>("pose_cov_cap", lio_config.pose_cov_cap);
   m_lidar_reliable_qos = node->declare_parameter<bool>("lidar_reliable_qos", m_lidar_reliable_qos);
   init_truth_topic = node->declare_parameter<std::string>("init_truth_topic", init_truth_topic);
   if (!init_truth_topic.empty()) {
@@ -417,6 +423,13 @@ void BaseNode::publish_odometry(const core::State& state,
   odom_msg.pose.pose = utils::sophus_to_pose(state.pose);
   utils::eigen_vector3d_to_ros_xyz(state.velocity, odom_msg.twist.twist.linear);
   utils::eigen_vector3d_to_ros_xyz(state.angular_velocity, odom_msg.twist.twist.angular);
+  // Task 65: the pose covariance (zero unless pose_cov is on) is a body-frame right perturbation [rho; phi];
+  // ROS expects x y z and rotations about the fixed axes of header.frame_id: rotate both blocks by R.
+  Eigen::Matrix6d rotation = Eigen::Matrix6d::Zero();
+  rotation.topLeftCorner<3, 3>() = state.pose.rotationMatrix();
+  rotation.bottomRightCorner<3, 3>() = state.pose.rotationMatrix();
+  Eigen::Map<Eigen::Matrix<double, 6, 6, Eigen::RowMajor>>(odom_msg.pose.covariance.data()) =
+      rotation * state.pose_covariance * rotation.transpose();
   publisher->publish(odom_msg);
 }
 

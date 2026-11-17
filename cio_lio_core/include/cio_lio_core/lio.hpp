@@ -6,6 +6,7 @@
 #include "cio_lio_map/util.hpp"
 #include "cio_lio_core/cloud_deskewing.hpp"
 #include "cio_lio_core/imu_preintegration.hpp"
+#include "cio_lio_core/pose_covariance.hpp"
 #include <mutex>
 #include <optional>
 #include <string>
@@ -194,6 +195,15 @@ namespace cio_lio::core  {
         /** > 0: Geman-McClure weight 1 / (1 + m^2 / k^2)^2 with this scale k on the squared Mahalanobis residual
          *  m^2 of each correspondence; 0 disables it. */
         double quad_n_robust = 3.0;
+
+        // --- Pose covariance (TASK.md, Tasks 65-73; benchmark/covariance/Covarianza_livelli_e_piano.md). Off by
+        // default; computing it never changes the trajectory. ---
+        /** Per-scan pose covariance into lidar_state.pose_covariance and last_pose_cov (level L0: registration). */
+        bool pose_cov = false;
+        /** Point noise sigma [m] of the registration information H0 (not the ICP's residual_sigma). */
+        double pose_cov_sigma = 0.05;
+        /** Variance given to the pose directions the scan does not observe. */
+        double pose_cov_cap = 100.0;
     };
     /** Configuration parameters. */
   Config config;
@@ -281,6 +291,10 @@ namespace cio_lio::core  {
 
   std::optional<ICPDebugInfo> last_debug_info;
 #endif
+
+  /** Pose covariance terms of the last scan (config.pose_cov). valid is false when the scan was not registered;
+   *  lidar_state.pose_covariance then holds pose_cov_cap * I. */
+  PoseCovarianceTerms last_pose_cov;
 
   /** IMU bias estimates when initialization is enabled. */
   ImuBias imu_bias;

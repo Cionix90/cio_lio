@@ -180,6 +180,10 @@ class LIOConfig:
     icp_cycle_stop: bool = False
     map_clip_every: int = 1
     quad_n_robust: float = 3.0
+    # Pose covariance (TASK.md Task 65), off by default; see LIO::Config.
+    pose_cov: bool = False
+    pose_cov_sigma: float = 0.05
+    pose_cov_cap: float = 100.0
 
     def to_pybind(self) -> _LIOConfig:
         cfg = _LIOConfig()

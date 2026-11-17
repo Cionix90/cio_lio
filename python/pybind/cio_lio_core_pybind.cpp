@@ -76,7 +76,10 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readwrite("map_min_scans", &LIO::Config::map_min_scans)
       .def_readwrite("icp_cycle_stop", &LIO::Config::icp_cycle_stop)
       .def_readwrite("map_clip_every", &LIO::Config::map_clip_every)
-      .def_readwrite("quad_n_robust", &LIO::Config::quad_n_robust);
+      .def_readwrite("quad_n_robust", &LIO::Config::quad_n_robust)
+      .def_readwrite("pose_cov", &LIO::Config::pose_cov)
+      .def_readwrite("pose_cov_sigma", &LIO::Config::pose_cov_sigma)
+      .def_readwrite("pose_cov_cap", &LIO::Config::pose_cov_cap);
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
   py::class_<LIO::ICPDebugInfo>(m, "_ICPDebugInfo")

@@ -29,6 +29,7 @@ compat_target_sources(
           test_imu_integration.cpp
           test_imu_preintegration.cpp
           test_register_scan.cpp
+          test_pose_covariance.cpp
           test_voxel_fusion.cpp
   PUBLIC
   FILE_SET

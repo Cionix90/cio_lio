@@ -208,6 +208,21 @@ namespace cio_lio::map  {
         ls = std::make_tuple(robust * hessian, robust * gradient_6d, residual.squaredNorm());
     }
 
+    double CovarianceInformedCell::icpWeight(const Eigen::Vector3d& residual) const
+    {
+        if (!(s_config.robust_scale > 0.0)) {
+            return 1.0;
+        }
+        return robustWeight(residual.dot(m_information_matrix * residual));
+    }
+
+    CellNormal CovarianceInformedCell::thinnestDirection() const
+    {
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver;
+        solver.computeDirect(covariance());
+        return CellNormal{std::max(solver.eigenvalues()[0], 0.0), solver.eigenvectors().col(0)};
+    }
+
     double CovarianceInformedCell::robustWeight(double squared_mahalanobis)
     {
         // Geman-McClure: the square of the Cauchy weight 1 / (1 + m^2 / k^2).

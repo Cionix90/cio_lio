@@ -700,6 +700,17 @@ namespace cio_lio::core {
         accept_icp_update = false;
     }
 
+    // Task 65: pose covariance at the accepted pose, against the map before it receives this scan.
+    PoseCovarianceTerms pose_cov_terms;
+    if (config.pose_cov && !map_is_empty && accept_icp_update) {
+        const PoseCovarianceConfig pose_cov_config{
+            .sigma = config.pose_cov_sigma,
+            .variance_cap = config.pose_cov_cap,
+            .max_correspondence_distance =
+                effective_scan_voxel_size(config) * config.max_correspondence_distance_multiplier};
+        pose_cov_terms = computePoseCovariance(pre.keypoints, map, candidate_pose, pose_cov_config);
+    }
+
     {
         // Task 34: guards the lidar_state/imu_state/poses_with_timestamps commit -- the same state
         // preprocess() reads (under this same mutex) for a later scan, possibly concurrently on another
@@ -725,6 +736,12 @@ namespace cio_lio::core {
         lidar_state.velocity = local_velocity.head<3>();
         lidar_state.angular_velocity = local_velocity.tail<3>();
         lidar_state.linear_acceleration = local_linear_acceleration;
+        if (config.pose_cov) {
+            lidar_state.pose_covariance = pose_cov_terms.valid
+                                              ? pose_cov_terms.total
+                                              : Eigen::Matrix6d(config.pose_cov_cap * Eigen::Matrix6d::Identity());
+            last_pose_cov = pose_cov_terms;
+        }
 
         // even if map is empty, time should still update
         lidar_state.time = pre.current_lidar_time;
