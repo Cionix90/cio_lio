@@ -60,8 +60,9 @@ namespace cio_lio::map {
             const Eigen::Matrix3d& information() const { return m_information_matrix; }
             // ICP robust weight of a world-frame residual pose * point - mean (1 without the robust kernel).
             double icpWeight(const Eigen::Vector3d& residual) const;
-            // Eigen-decomposition of covariance(), computed on every call: the cell keeps no normal, and the
-            // Sylvester shortcut of the model selection skips the decomposition for gaussians.
+            // Smallest eigenvalue and eigenvector of covariance(). Planes read them from their information matrix;
+            // gaussians decompose covariance() on every call (the Sylvester shortcut of the model selection skips
+            // the decomposition for them, and the cell keeps no normal).
             CellNormal thinnestDirection() const;
 
             static constexpr std::size_t maxPointsPerVoxel = cio_lio::map::kMaxPointsPerVoxel;

@@ -57,15 +57,6 @@ namespace cio_lio::core {
                 gaussians += other.gaussians;
             }
         };
-
-        // J = [R, -R hat(p)]: derivative of the world-frame residual R p + t - mean w.r.t. xi in T Exp(xi).
-        Eigen::Matrix3_6d residualJacobian(const Eigen::Matrix3d& rotation, const Eigen::Vector3d& point)
-        {
-            Eigen::Matrix3_6d jacobian;
-            jacobian.leftCols<3>() = rotation;
-            jacobian.rightCols<3>() = -rotation * Sophus::SO3d::hat(point);
-            return jacobian;
-        }
     } // namespace
 
     Eigen::Matrix6d invertCapped(const Eigen::Matrix6d& information, double variance_cap)
@@ -103,15 +94,19 @@ namespace cio_lio::core {
                     if (cell == nullptr || !(distance < config.max_correspondence_distance)) {
                         continue;
                     }
-                    const Eigen::Vector3d residual = world - cell->mean();
-                    const double weight = cell->icpWeight(residual);
-                    const Eigen::Matrix3_6d jacobian = residualJacobian(rotation, point);
-                    local.rigidity.noalias() += weight * (jacobian.transpose() * cell->information() * jacobian);
+                    // The ICP's own contribution: w J^T Omega J, in the block form of get_contribution().
+                    cio_lio::map::LinearSystem system;
+                    cell->get_contribution(point, pose, system);
+                    local.rigidity += std::get<0>(system);
+                    const double weight = cell->icpWeight(world - cell->mean());
 
                     // Planes: O_full = n n^T / (lambda0 + sigma^2). Gaussians: O_min, the same expression along
-                    // their thinnest direction ([doc] §2.1). J^T n n^T J is the outer product of J^T n.
+                    // their thinnest direction ([doc] §2.1). J^T n n^T J is the outer product of
+                    // J^T n = [R^T n; p x R^T n].
                     const CellNormal thinnest = cell->thinnestDirection();
-                    const Eigen::Vector6d projected = jacobian.transpose() * thinnest.normal;
+                    const Eigen::Vector3d body_normal = rotation.transpose() * thinnest.normal;
+                    Eigen::Vector6d projected;
+                    projected << body_normal, point.cross(body_normal);
                     const Eigen::Matrix6d outer = projected * projected.transpose() / (thinnest.lambda0 + sigma_sq);
                     local.information.noalias() += weight * outer;
                     local.information_unweighted += outer;

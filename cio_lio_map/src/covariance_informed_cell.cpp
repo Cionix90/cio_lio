@@ -218,6 +218,19 @@ namespace cio_lio::map  {
 
     CellNormal CovarianceInformedCell::thinnestDirection() const
     {
+        if (m_model == CellModel::PLANE) {
+            // Task 66: a plane's information already holds its decomposition, Omega - delta I = n n^T / d with
+            // d = lambda0 + sigma^2 (quad_n_floor) or max(lambda0, 1e-6): the trace of the rank-one part is 1 / d
+            // and its largest column is n scaled. Same values as the eigen-decomposition up to rounding.
+            const Eigen::Matrix3d rank_one =
+                m_information_matrix - s_config.information_floor_delta * Eigen::Matrix3d::Identity();
+            Eigen::Index column = 0;
+            rank_one.diagonal().maxCoeff(&column);
+            const double denominator = 1.0 / rank_one.trace();
+            const double sigma_sq = s_config.residual_sigma * s_config.residual_sigma;
+            const double lambda0 = s_config.quad_n_floor ? denominator - sigma_sq : denominator;
+            return CellNormal{std::max(lambda0, 0.0), rank_one.col(column).normalized()};
+        }
         Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver;
         solver.computeDirect(covariance());
         return CellNormal{std::max(solver.eigenvalues()[0], 0.0), solver.eigenvectors().col(0)};
