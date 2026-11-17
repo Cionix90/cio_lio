@@ -377,6 +377,12 @@ configurable_parameters = [
         "type": "bool",
         "description": "Pose covariance L2a: add the 'real' coherence term between scan and cells (Task 67).",
     },
+    {
+        "name": "pose_cov_real_sigma",
+        "default": "0.05",
+        "type": "float",
+        "description": "L2a: point noise sigma [m] in the expected scatter of a cell's current offset.",
+    },
     # lidar per-point timestamp processing parameters
     {
         "name": "lidar_timestamps.multiplier_to_seconds",

@@ -737,7 +737,8 @@ namespace cio_lio::core {
                                         .gyro_bias_sigma = config.imu_gyro_bias_sigma,
                                         .velocity_sigma = config.pose_cov_vel_sigma,
                                         .time_offset_sigma = config.pose_cov_dt_sigma},
-            .coherence_real = config.pose_cov_real};
+            .coherence_real = config.pose_cov_real,
+            .coherence_sigma = config.pose_cov_real_sigma};
         pose_cov_terms = computePoseCovariance(pre.keypoints, pre.keypoint_times, pre.imu_statistics, map,
                                                candidate_pose, pose_cov_config);
     }

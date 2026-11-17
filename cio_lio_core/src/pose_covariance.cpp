@@ -369,6 +369,7 @@ namespace cio_lio::core {
             terms.coherence_prior = coherencePrior(groups, config.coherence_mature_scans, terms.coherence_mature);
             const double nu = config.coherence_prior_weight;
             const Eigen::Matrix3d prior = nu * terms.coherence_prior * Eigen::Matrix3d::Identity();
+            const double coherence_sigma_sq = config.coherence_sigma * config.coherence_sigma;
             Eigen::Matrix6d spread = Eigen::Matrix6d::Zero();  // sum_c G_c V_c G_c^T
             for (const CellGroup& group : groups) {
                 const double scans = static_cast<double>(group.stats->scans);
@@ -376,7 +377,7 @@ namespace cio_lio::core {
                 const Eigen::Matrix3d dispersion_hat = (group.dispersion + prior) / (scans - 1.0 + nu);
                 // Expected scatter of d: the mean of m points of the cell plus the uncertainty of the cell's mean.
                 const Eigen::Matrix3d expected =
-                    (group.cell->covariance() + sigma_sq * Eigen::Matrix3d::Identity()) / points +
+                    (group.cell->covariance() + coherence_sigma_sq * Eigen::Matrix3d::Identity()) / points +
                     dispersion_hat / scans;
                 const Eigen::Vector3d offset =
                     rotation * (group.point_sum / points) + pose.translation() - group.cell->mean();

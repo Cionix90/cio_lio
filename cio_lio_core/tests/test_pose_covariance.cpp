@@ -536,8 +536,9 @@ TEST_CASE("L2a: Sigma_real equals a direct per-cell computation", "[pose_covaria
     for (const Eigen::Vector3d& point : world) {
         keypoints.push_back(pose.inverse() * point);
     }
-    const PoseCovarianceConfig config{.sigma = sigma, .variance_cap = CAP, .max_correspondence_distance = VOXEL,
-                                      .coherence_real = true};
+    // The registration keeps the doc's 5 cm; only the coherence term uses sigma.
+    const PoseCovarianceConfig config{.sigma = 0.05, .variance_cap = CAP, .max_correspondence_distance = VOXEL,
+                                      .coherence_real = true, .coherence_sigma = sigma};
     const auto terms = computePoseCovariance(keypoints, {}, ScanImuStatistics{}, map, pose, config);
     REQUIRE(terms.valid);
 
@@ -604,6 +605,11 @@ TEST_CASE("L2a: Sigma_real equals a direct per-cell computation", "[pose_covaria
     REQUIRE(terms.coherence_real.isApprox(expected, 1e-8));
     REQUIRE(isSymmetricPsd(terms.coherence_real));
     REQUIRE(terms.total.isApprox(terms.registration + terms.coherence_real, 1e-12));
-    // The cells moved 2 cm make the term visible next to the registration.
-    REQUIRE(terms.coherence_real.trace() > 0.01 * terms.registration.trace());
+    // With the doc's 5 cm in the expected scatter, the 2 cm offsets are mostly explained: a smaller term.
+    PoseCovarianceConfig doc_config = config;
+    doc_config.coherence_sigma = 0.05;
+    const auto doc_terms = computePoseCovariance(keypoints, {}, ScanImuStatistics{}, map, pose, doc_config);
+    REQUIRE(terms.coherence_real.trace() > 0.0);
+    REQUIRE(doc_terms.coherence_excess < terms.coherence_excess);
+    REQUIRE(doc_terms.coherence_real.trace() < terms.coherence_real.trace());
 }

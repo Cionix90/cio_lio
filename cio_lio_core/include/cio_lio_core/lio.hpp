@@ -219,6 +219,9 @@ namespace cio_lio::core  {
          *  cell's current offset over its expected scatter). The map's cells then keep statistics of the scan
          *  means they receive. */
         bool pose_cov_real = false;
+        /** Point noise sigma [m] in the expected scatter of a cell's current offset (L2a); the [doc] uses
+         *  pose_cov_sigma, 5 cm. */
+        double pose_cov_real_sigma = 0.05;
     };
     /** Configuration parameters. */
   Config config;

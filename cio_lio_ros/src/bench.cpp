@@ -145,6 +145,7 @@ namespace {
         real("imu_acc_noise_density", &LIO::Config::imu_acc_noise_density);
         real("imu_gyro_bias_sigma", &LIO::Config::imu_gyro_bias_sigma);
         flag("pose_cov_real", &LIO::Config::pose_cov_real);
+        real("pose_cov_real_sigma", &LIO::Config::pose_cov_real_sigma);
         return setters;
     }
 

@@ -87,6 +87,9 @@ namespace cio_lio::core {
          *  offset d over its expected scatter. Reads the cells' CoherenceStats (CellModelConfig::track_coherence);
          *  cells without them are skipped. */
         bool coherence_real{false};
+        /** Point noise sigma [m] in the expected scatter (Sigma_c + sigma^2 I) / m of d. The [doc] uses the sigma of
+         *  H0; the ICP's residual_sigma (1 cm) lets the excess along a plane's normal count (TASK.md Task 67). */
+        double coherence_sigma{0.05};
         /** nu: weight of the prior V0 in V_hat_c = (B_c + nu V0 I) / (K - 1 + nu). */
         double coherence_prior_weight{2.0};
         /** Cells that have seen at least this many scans give V0, the median of their dispersion. */
@@ -121,7 +124,8 @@ namespace cio_lio::core {
         Eigen::Vector3d acceleration{Eigen::Vector3d::Zero()};
         double scan_duration{0.0};
         /** L2a: Sigma_real = H^-1 (sum_c G_c V_c G_c^T) H^-1, with G_c = sum_{i in c} w_i J_i^T Omega_c
-         *  (cellPoseSensitivity) and V_c = [d d^T - (Sigma_c + sigma^2 I) / m - V_hat_c / K]_+: d is the mean of the
+         *  (cellPoseSensitivity) and V_c = [d d^T - (Sigma_c + sigma^2 I) / m - V_hat_c / K]_+ (sigma:
+         *  PoseCovarianceConfig::coherence_sigma): d is the mean of the
          *  m keypoints the cell receives minus the cell's mean, K its scans, V_hat_c = (B_c + nu V0 I) / (K - 1 + nu)
          *  and V0 the median over the scan's mature cells of n^T B_c n / (K - 1) (planes) or tr B_c / (3 (K - 1))
          *  (gaussians) ([doc] §2.4). */
