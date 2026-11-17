@@ -34,6 +34,43 @@
 // T Exp(xi) with xi = [rho; phi] (Sophus order), so every covariance here is in the body frame of the scan.
 namespace cio_lio::core {
 
+    /** Noise of the IMU-driven deskew ([doc] §2.5), level L1 (TASK.md Task 66). */
+    struct DeskewNoise
+    {
+        // Defaults calibrated on Odyssey InnerCity1, the development sequence (TASK.md Task 66). The covariances
+        // written in the IMU messages are off by more than an order of magnitude (gyro 28x too large,
+        // accelerometer 30-60x too small).
+        /** Gyroscope white-noise density N_g [rad/s/sqrt(Hz)]: third differences of the 250 Hz samples give
+         *  1.9-3.3e-5. */
+        double gyro_noise_density{3.5e-5};
+        /** Accelerometer white-noise density N_a [m/s^2/sqrt(Hz)]: 0.8-2.2e-3 from third differences, the car's
+         *  vibration included. */
+        double acc_noise_density{2.0e-3};
+        /** Gyroscope bias sigma_bg [rad/s]: only a static start estimates the bias, so it is the whole bias,
+         *  1.27e-3 rad/s against the ground truth (1.24e-3 on y). */
+        double gyro_bias_sigma{1.3e-3};
+        /** Uncertainty of the start-of-scan velocity the deskew integrates from, sigma_v [m/s]. */
+        double velocity_sigma{0.05};
+        /** Uncertainty of the IMU-LiDAR time offset, sigma_dt [s]. */
+        double time_offset_sigma{0.003};
+    };
+
+    /** What the deskew of one scan used from the IMU, collected by preprocess() ([doc] §2.5). */
+    struct ScanImuStatistics
+    {
+        /** At least three IMU samples inside the scan's time span. */
+        bool valid{false};
+        /** Time span of the scan's points, T [s]. */
+        double duration{0.0};
+        /** alpha: least-squares slope of the angular velocity over the scan [rad/s^2]. */
+        Eigen::Vector3d angular_rate_slope{Eigen::Vector3d::Zero()};
+        /** Mean specific force over the scan, bias not removed [m/s^2]. */
+        Eigen::Vector3d mean_specific_force{Eigen::Vector3d::Zero()};
+        /** Accelerometer bias b_a and gravity, to form a = mean_specific_force - b_a + R^T g at the final pose. */
+        Eigen::Vector3d accelerometer_bias{Eigen::Vector3d::Zero()};
+        Eigen::Vector3d gravity{Eigen::Vector3d::Zero()};
+    };
+
     struct PoseCovarianceConfig
     {
         /** Point noise sigma [m] of the registration model H0 ([doc] §2.1). Separate from the ICP's residual_sigma:
@@ -43,6 +80,9 @@ namespace cio_lio::core {
         double variance_cap{100.0};
         /** Correspondence gate, the ICP's own. */
         double max_correspondence_distance{1.0};
+        /** Level L1: covariance of the pose caused by the IMU errors the deskew propagates ([doc] §2.5). */
+        bool deskew_imu{false};
+        DeskewNoise deskew_noise;
     };
 
     /** Each term is kept apart so that the levels of [doc] §3 can be rebuilt and compared offline. */
@@ -61,6 +101,17 @@ namespace cio_lio::core {
         Eigen::Matrix6d registration{Eigen::Matrix6d::Zero()};
         /** inv_cap(H0) without the robust weight w_i, to measure whether the weight belongs in H0. */
         Eigen::Matrix6d registration_unweighted{Eigen::Matrix6d::Zero()};
+        /** L1: Sigma_IMU = M_v Q_v M_v^T + M_w Q_w M_w^T, with M_v = H^-1 B_v, M_w = H^-1 B_w,
+         *  B_v = sum_i w_i J_i^T Omega_i R t_i and B_w = sum_i w_i J_i^T Omega_i R (-hat(p_i)) t_i
+         *  (t_i <= 0: point time relative to the end of the scan), the pose's sensitivity to an error of the
+         *  velocity and of the angular velocity used to deskew ([doc] §2.5). */
+        Eigen::Matrix6d deskew_imu{Eigen::Matrix6d::Zero()};
+        Eigen::Matrix<double, 6, 3> velocity_sensitivity{Eigen::Matrix<double, 6, 3>::Zero()};
+        Eigen::Matrix<double, 6, 3> angular_velocity_sensitivity{Eigen::Matrix<double, 6, 3>::Zero()};
+        /** alpha and a = mean specific force - b_a + R^T g of the scan, and its duration T. */
+        Eigen::Vector3d angular_rate_slope{Eigen::Vector3d::Zero()};
+        Eigen::Vector3d acceleration{Eigen::Vector3d::Zero()};
+        double scan_duration{0.0};
         /** The scan's covariance: the sum of the enabled terms. */
         Eigen::Matrix6d total{Eigen::Matrix6d::Zero()};
         int correspondences{0};
@@ -74,10 +125,24 @@ namespace cio_lio::core {
      *  non-positive eigenvalues get variance_cap. */
     Eigen::Matrix6d invertCapped(const Eigen::Matrix6d& information, double variance_cap);
 
+    /** The IMU samples (base frame) whose time lies in [scan_start, scan_end]: least-squares slope of the angular
+     *  velocity, mean specific force, plus the accelerometer bias and gravity; valid with at least 3 samples. */
+    ScanImuStatistics scanImuStatistics(const std::vector<cio_lio::map::ImuControl>& samples,
+                                        cio_lio::map::Nsec scan_start, cio_lio::map::Nsec scan_end,
+                                        const Eigen::Vector3d& accelerometer_bias);
+
+    /** Q_v and Q_w of [doc] §2.5 for an acceleration a, an angular-rate slope alpha and a scan duration T. */
+    Eigen::Matrix3d velocityNoise(const DeskewNoise& noise, const Eigen::Vector3d& acceleration, double duration);
+    Eigen::Matrix3d angularVelocityNoise(const DeskewNoise& noise, const Eigen::Vector3d& angular_rate_slope,
+                                         double duration);
+
     /** One pass over the keypoints (body frame, deskewed) at the converged pose, with the ICP's correspondence
-     *  search, against the map before it receives the scan. */
+     *  search, against the map before it receives the scan. keypoint_times (t_i - t_end <= 0, seconds, one per
+     *  keypoint) and imu are only read for the L1 term (config.deskew_imu). */
     PoseCovarianceTerms computePoseCovariance(
         const cio_lio::map::Vector3dVector& keypoints,
+        const std::vector<double>& keypoint_times,
+        const ScanImuStatistics& imu,
         const cio_lio::map::BonxaiLocalMap<cio_lio::map::CovarianceInformedCell>& map,
         const Sophus::SE3d& pose,
         const PoseCovarianceConfig& config);

@@ -426,6 +426,7 @@ namespace cio_lio::core {
 
     Sophus::SE3d initial_guess;
     State scan_state;
+    ScanImuStatistics imu_statistics;
     {
         // Task 34: guards lidar_state/interval_stats -- the scan-to-scan state also written by
         // align_and_update() for a previous scan, possibly
@@ -473,6 +474,11 @@ namespace cio_lio::core {
             initial_guess = dense_traj_buffer.poses().back();
         }
         scan_state = lidar_state;
+        if (config.pose_cov && config.pose_cov_imu) {
+            imu_statistics = scanImuStatistics(imu_sample_buffer.samples(),
+                                               *std::min_element(timestamps.cbegin(), timestamps.cend()),
+                                               current_lidar_time, imu_bias.accelerometer);
+        }
 
         // Consumed just above (integrate_dense); reset now rather than
         // after ICP/map-update like before Task 34, so a preprocess() call for the next scan -- which may
@@ -511,6 +517,7 @@ namespace cio_lio::core {
     Vector3dVector filtered_frame;
     Vector3dVector keypoints;
     Vector3dVector map_points;
+    std::vector<double> keypoint_times;
 
     if (_decoupled_indexer.has_value()) {
         // Task 41: deskew-after-downsample is now the only ordering (see Config's removed
@@ -543,6 +550,12 @@ namespace cio_lio::core {
                                                             config.icp_voxel_multiplier, strategy);
         }
         keypoints = std::move(decoupled_result.keypoints);
+        if (config.pose_cov && config.pose_cov_imu) {
+            keypoint_times.reserve(keypoints.size());
+            for (const uint32_t index : decoupled_result.keypoint_source_indices) {
+                keypoint_times.push_back(to_seconds(clipped_timestamps[index] - current_lidar_time));
+            }
+        }
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         decoupled_timing = decoupled_result.timing;
 #endif
@@ -593,6 +606,12 @@ namespace cio_lio::core {
                                  .count();
         const auto deskew_start_time = std::chrono::steady_clock::now();
 #endif
+        if (config.pose_cov && config.pose_cov_imu) {
+            keypoint_times.reserve(downsampled_timestamps.size());
+            for (const Nsec& time : downsampled_timestamps) {
+                keypoint_times.push_back(to_seconds(time - current_lidar_time));
+            }
+        }
         Vector3dVector deskewed = config.deskew
             ? deskew_scan(downsampled_points, downsampled_timestamps, current_lidar_time, relative_pose_at_time,
                           config.deskew_time_bucket_eps)
@@ -622,6 +641,8 @@ namespace cio_lio::core {
     pre.filtered_frame = std::move(filtered_frame);
     pre.keypoints = std::move(keypoints);
     pre.map_points = std::move(map_points);
+    pre.keypoint_times = std::move(keypoint_times);
+    pre.imu_statistics = imu_statistics;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
     pre.preprocess_time_ms = clip_time_ms + deskew_time_ms + downsample_time_ms;
     pre.clip_time_ms = clip_time_ms;
@@ -707,8 +728,15 @@ namespace cio_lio::core {
             .sigma = config.pose_cov_sigma,
             .variance_cap = config.pose_cov_cap,
             .max_correspondence_distance =
-                effective_scan_voxel_size(config) * config.max_correspondence_distance_multiplier};
-        pose_cov_terms = computePoseCovariance(pre.keypoints, map, candidate_pose, pose_cov_config);
+                effective_scan_voxel_size(config) * config.max_correspondence_distance_multiplier,
+            .deskew_imu = config.pose_cov_imu,
+            .deskew_noise = DeskewNoise{.gyro_noise_density = config.imu_gyro_noise_density,
+                                        .acc_noise_density = config.imu_acc_noise_density,
+                                        .gyro_bias_sigma = config.imu_gyro_bias_sigma,
+                                        .velocity_sigma = config.pose_cov_vel_sigma,
+                                        .time_offset_sigma = config.pose_cov_dt_sigma}};
+        pose_cov_terms = computePoseCovariance(pre.keypoints, pre.keypoint_times, pre.imu_statistics, map,
+                                               candidate_pose, pose_cov_config);
     }
 
     {

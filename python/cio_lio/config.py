@@ -184,6 +184,12 @@ class LIOConfig:
     pose_cov: bool = False
     pose_cov_sigma: float = 0.05
     pose_cov_cap: float = 100.0
+    pose_cov_imu: bool = False
+    pose_cov_dt_sigma: float = 0.003
+    pose_cov_vel_sigma: float = 0.05
+    imu_gyro_noise_density: float = 3.5e-5
+    imu_acc_noise_density: float = 2.0e-3
+    imu_gyro_bias_sigma: float = 1.3e-3
 
     def to_pybind(self) -> _LIOConfig:
         cfg = _LIOConfig()

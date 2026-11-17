@@ -36,6 +36,9 @@ namespace cio_lio::map {
 struct DecoupledPreprocessResult {
   /** Real observed points, one per occupied ICP-resolution voxel. */
   Vector3dVector keypoints;
+  /** Index into the frame passed to compute() of each keypoint's source point, e.g. to look up its
+   *  timestamp (pose covariance, TASK.md Task 66). */
+  std::vector<uint32_t> keypoint_source_indices;
   /** Level 1's own output -- one representative (already-deskewed) point per occupied
    *  preprocess-voxel, always populated. Denser than keypoints whenever icp_voxel_multiplier > 1,
    *  so it's a genuinely richer map input than keypoints while staying far cheaper than raw points

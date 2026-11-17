@@ -138,6 +138,12 @@ namespace {
         flag("pose_cov", &LIO::Config::pose_cov);
         real("pose_cov_sigma", &LIO::Config::pose_cov_sigma);
         real("pose_cov_cap", &LIO::Config::pose_cov_cap);
+        flag("pose_cov_imu", &LIO::Config::pose_cov_imu);
+        real("pose_cov_dt_sigma", &LIO::Config::pose_cov_dt_sigma);
+        real("pose_cov_vel_sigma", &LIO::Config::pose_cov_vel_sigma);
+        real("imu_gyro_noise_density", &LIO::Config::imu_gyro_noise_density);
+        real("imu_acc_noise_density", &LIO::Config::imu_acc_noise_density);
+        real("imu_gyro_bias_sigma", &LIO::Config::imu_gyro_bias_sigma);
         return setters;
     }
 
@@ -300,6 +306,17 @@ int main(int argc, char** argv) {
         for (const char* term : {"reg", "regu", "tot"}) {
             writeUpperTriangleHeader(covariance_dump, term);
         }
+        // Task 66 (L1): Sigma_IMU, M_v and M_w (6x3, row by row), alpha, a and the scan duration T, from which
+        // Sigma_IMU can be recomputed offline with other noise values.
+        writeUpperTriangleHeader(covariance_dump, "imu");
+        for (const char* block : {"mv", "mw"}) {
+            for (int i = 0; i < 6; ++i) {
+                for (int j = 0; j < 3; ++j) {
+                    covariance_dump << ',' << block << '_' << i << j;
+                }
+            }
+        }
+        covariance_dump << ",alpha_0,alpha_1,alpha_2,acc_0,acc_1,acc_2,scan_T";
         covariance_dump << '\n';
     }
 
@@ -394,7 +411,18 @@ int main(int argc, char** argv) {
             writeUpperTriangle(covariance_dump, c.registration);
             writeUpperTriangle(covariance_dump, c.registration_unweighted);
             writeUpperTriangle(covariance_dump, lio.lidar_state.pose_covariance);
-            covariance_dump << '\n';
+            writeUpperTriangle(covariance_dump, c.deskew_imu);
+            for (const auto* block : {&c.velocity_sensitivity, &c.angular_velocity_sensitivity}) {
+                for (int i = 0; i < 6; ++i) {
+                    for (int j = 0; j < 3; ++j) {
+                        covariance_dump << ',' << (*block)(i, j);
+                    }
+                }
+            }
+            for (const auto* vector : {&c.angular_rate_slope, &c.acceleration}) {
+                covariance_dump << ',' << vector->x() << ',' << vector->y() << ',' << vector->z();
+            }
+            covariance_dump << ',' << c.scan_duration << '\n';
         }
         if (++scans == bench.max_scans) {
             stop = true;

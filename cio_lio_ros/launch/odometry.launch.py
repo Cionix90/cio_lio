@@ -335,6 +335,42 @@ configurable_parameters = [
         "type": "float",
         "description": "Variance of the pose directions the scan does not observe.",
     },
+    {
+        "name": "pose_cov_imu",
+        "default": "false",
+        "type": "bool",
+        "description": "Pose covariance L1: add the IMU errors propagated by the deskew (Task 66).",
+    },
+    {
+        "name": "pose_cov_dt_sigma",
+        "default": "0.003",
+        "type": "float",
+        "description": "L1: IMU-LiDAR time offset sigma [s].",
+    },
+    {
+        "name": "pose_cov_vel_sigma",
+        "default": "0.05",
+        "type": "float",
+        "description": "L1: sigma [m/s] of the velocity the deskew integrates from.",
+    },
+    {
+        "name": "imu_gyro_noise_density",
+        "default": "3.5e-5",
+        "type": "float",
+        "description": "L1: gyroscope white-noise density [rad/s/sqrt(Hz)].",
+    },
+    {
+        "name": "imu_acc_noise_density",
+        "default": "2.0e-3",
+        "type": "float",
+        "description": "L1: accelerometer white-noise density [m/s^2/sqrt(Hz)].",
+    },
+    {
+        "name": "imu_gyro_bias_sigma",
+        "default": "1.3e-3",
+        "type": "float",
+        "description": "L1: gyroscope bias sigma [rad/s].",
+    },
     # lidar per-point timestamp processing parameters
     {
         "name": "lidar_timestamps.multiplier_to_seconds",

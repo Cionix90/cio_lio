@@ -136,6 +136,7 @@ DecoupledPreprocessResult DecoupledScanIndexer::compute_impl(
   const VoxelGroups icp_groups = groupByVoxel(m_icp_coords);
   const size_t icp_count = icp_groups.groupCount();
   result.keypoints.reserve(icp_count);
+  result.keypoint_source_indices.reserve(icp_count);
   for (size_t g = 0; g < icp_count; ++g) {
     const size_t begin = icp_groups.group_starts[g];
     const size_t end = icp_groups.group_starts[g + 1];
@@ -161,6 +162,7 @@ DecoupledPreprocessResult DecoupledScanIndexer::compute_impl(
       }
     }
     result.keypoints.push_back(m_fine_entries[best].representative_point);
+    result.keypoint_source_indices.push_back(m_fine_entries[best].representative_original_index);
   }
   result.timing.regroup_ms = elapsed_ms(step_start);
   result.timing.icp_voxels = icp_count;

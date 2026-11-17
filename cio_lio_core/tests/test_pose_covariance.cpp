@@ -41,8 +41,10 @@ using cio_lio::core::invertCapped;
 using cio_lio::core::LIO;
 using cio_lio::core::Nsec;
 using cio_lio::core::PoseCovarianceConfig;
+using cio_lio::core::ScanImuStatistics;
 using cio_lio::core::TimestampVector;
 using cio_lio::core::Vector3dVector;
+using cio_lio::map::square;
 using cio_lio::map::BonxaiLocalMap;
 using cio_lio::map::CellModelConfig;
 using cio_lio::map::CovarianceInformedCell;
@@ -178,7 +180,7 @@ TEST_CASE("Box of three planes: H0 is the analytic point-to-plane information", 
     const Box box = makeBox();
     map.update(box.dense, Sophus::SE3d());
 
-    const auto terms = computePoseCovariance(box.keypoints, map, Sophus::SE3d(),
+    const auto terms = computePoseCovariance(box.keypoints, {}, ScanImuStatistics{}, map, Sophus::SE3d(),
                                              PoseCovarianceConfig{.sigma = sigma, .variance_cap = CAP,
                                                                   .max_correspondence_distance = VOXEL});
     REQUIRE(terms.valid);
@@ -208,7 +210,7 @@ TEST_CASE("A single plane leaves three directions at the cap", "[pose_covariance
     // Keypoints symmetric about the origin in x and y, so that z, roll and pitch decouple.
     const Vector3dVector keypoints = planePatch(2, -2.8, -4.25, 4.25, 0.5);
 
-    const auto terms = computePoseCovariance(keypoints, map, Sophus::SE3d(),
+    const auto terms = computePoseCovariance(keypoints, {}, ScanImuStatistics{}, map, Sophus::SE3d(),
                                              PoseCovarianceConfig{.sigma = sigma, .variance_cap = CAP,
                                                                   .max_correspondence_distance = VOXEL});
     REQUIRE(terms.valid);
@@ -232,7 +234,7 @@ TEST_CASE("Monte Carlo: the scatter of the registered pose matches Sigma_reg", "
     auto map = makeMap();
     const Box box = makeBox();
     map.update(box.dense, Sophus::SE3d());
-    const auto terms = computePoseCovariance(box.keypoints, map, Sophus::SE3d(),
+    const auto terms = computePoseCovariance(box.keypoints, {}, ScanImuStatistics{}, map, Sophus::SE3d(),
                                              PoseCovarianceConfig{.sigma = sigma_n, .variance_cap = CAP,
                                                                   .max_correspondence_distance = VOXEL});
     const Eigen::Matrix6d predicted = terms.registration;
@@ -311,4 +313,96 @@ TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance"
         REQUIRE(covariances_on[i].diagonal().maxCoeff() < 1e-2);
         REQUIRE(covariances_on[i].diagonal().minCoeff() > 0.0);
     }
+}
+
+// ---------------------------------------------------------------- level L1 (TASK.md Task 66)
+
+TEST_CASE("scanImuStatistics: angular-rate slope and mean specific force inside the scan", "[pose_covariance]") {
+    const Eigen::Vector3d rate(0.1, -0.2, 0.3);
+    const Eigen::Vector3d slope(0.5, 1.0, -2.0);
+    const Eigen::Vector3d force(0.2, 0.1, 9.8);
+    std::vector<ImuControl> samples;
+    // 250 Hz from -0.04 s to 0.156 s; inside [0, 0.1] s: 26 samples, the force alternating +-0.01 around its mean.
+    for (int k = -10; k < 40; ++k) {
+        ImuControl sample;
+        sample.time = seconds(0.004 * k);
+        sample.angular_velocity = rate + slope * (0.004 * k);
+        sample.acceleration = force + (k % 2 == 0 ? -0.01 : 0.01) * Eigen::Vector3d::Ones();
+        samples.push_back(sample);
+    }
+    const Eigen::Vector3d bias(0.01, 0.02, 0.03);
+    const auto statistics = cio_lio::core::scanImuStatistics(samples, seconds(0.0), seconds(0.1), bias);
+    REQUIRE(statistics.valid);
+    REQUIRE_THAT(statistics.duration, WithinRel(0.1, 1e-12));
+    REQUIRE(statistics.angular_rate_slope.isApprox(slope, 1e-9));
+    REQUIRE(statistics.mean_specific_force.isApprox(force, 1e-12));
+    REQUIRE(statistics.accelerometer_bias == bias);
+    REQUIRE(statistics.gravity.isApprox(Eigen::Vector3d(0.0, 0.0, -GRAVITY_MAG)));
+    // Fewer than three samples inside the scan: not valid.
+    REQUIRE_FALSE(cio_lio::core::scanImuStatistics(samples, seconds(0.0), seconds(0.006), bias).valid);
+}
+
+TEST_CASE("L1: M_v and M_w predict how the registered pose moves with a deskew error", "[pose_covariance]") {
+    const double sigma_n = 0.02;
+    const ScopedCellConfig scoped(testCellConfig(sigma_n));
+    auto map = makeMap();
+    const Box box = makeBox();
+    map.update(box.dense, Sophus::SE3d());
+    // Point times spread over a 0.1 s scan, t_i <= 0 relative to its end.
+    std::vector<double> times;
+    for (std::size_t i = 0; i < box.keypoints.size(); ++i) {
+        times.push_back(-0.1 * static_cast<double>(i % 101) / 100.0);
+    }
+    ScanImuStatistics imu;
+    imu.valid = true;
+    imu.duration = 0.1;
+    imu.angular_rate_slope = Eigen::Vector3d(0.3, -0.1, 0.8);
+    imu.mean_specific_force = Eigen::Vector3d(1.0, 0.5, GRAVITY_MAG);
+    imu.gravity = Eigen::Vector3d(0.0, 0.0, -GRAVITY_MAG);
+    const PoseCovarianceConfig config{.sigma = sigma_n, .variance_cap = CAP, .max_correspondence_distance = VOXEL,
+                                      .deskew_imu = true};
+    const auto terms = computePoseCovariance(box.keypoints, times, imu, map, Sophus::SE3d(), config);
+    REQUIRE(terms.valid);
+
+    const Eigen::Vector6d reference = registerScan(map, box.keypoints).log();
+    // A velocity error dv of the deskew moves point i by t_i dv; an angular velocity error dw by t_i dw x p_i.
+    // Gauss-Newton gives the pose shift -H^-1 B dv = -M dv.
+    const Eigen::Vector3d dv(0.05, -0.03, 0.02);
+    Vector3dVector moved = box.keypoints;
+    for (std::size_t i = 0; i < moved.size(); ++i) {
+        moved[i] += times[i] * dv;
+    }
+    const Eigen::Vector6d predicted_v = -terms.velocity_sensitivity * dv;
+    const Eigen::Vector6d shift_v = registerScan(map, moved).log() - reference;
+    INFO("velocity: shift " << shift_v.transpose() << " predicted " << predicted_v.transpose());
+    REQUIRE((shift_v - predicted_v).norm() < 0.05 * predicted_v.norm());
+
+    const Eigen::Vector3d dw(0.02, -0.01, 0.03);
+    for (std::size_t i = 0; i < moved.size(); ++i) {
+        moved[i] = box.keypoints[i] + times[i] * dw.cross(box.keypoints[i]);
+    }
+    const Eigen::Vector6d predicted_w = -terms.angular_velocity_sensitivity * dw;
+    const Eigen::Vector6d shift_w = registerScan(map, moved).log() - reference;
+    INFO("angular velocity: shift " << shift_w.transpose() << " predicted " << predicted_w.transpose());
+    REQUIRE((shift_w - predicted_w).norm() < 0.05 * predicted_w.norm());
+
+    // Sigma_IMU = M_v Q_v M_v^T + M_w Q_w M_w^T with a = mean specific force - b_a + R^T g, and total adds it.
+    const Eigen::Vector3d acceleration(1.0, 0.5, 0.0);
+    REQUIRE(terms.acceleration.isApprox(acceleration, 1e-12));
+    const auto& noise = config.deskew_noise;
+    const Eigen::Matrix6d expected =
+        terms.velocity_sensitivity * cio_lio::core::velocityNoise(noise, acceleration, 0.1) *
+            terms.velocity_sensitivity.transpose() +
+        terms.angular_velocity_sensitivity * cio_lio::core::angularVelocityNoise(noise, imu.angular_rate_slope, 0.1) *
+            terms.angular_velocity_sensitivity.transpose();
+    REQUIRE(terms.deskew_imu.isApprox(expected, 1e-9));
+    REQUIRE(isSymmetricPsd(terms.deskew_imu));
+    REQUIRE(terms.total.isApprox(terms.registration + terms.deskew_imu, 1e-12));
+    // Q_v and Q_w of [doc] §2.5.
+    const Eigen::Matrix3d q_v = cio_lio::core::velocityNoise(noise, acceleration, 0.1);
+    REQUIRE_THAT(q_v(0, 0), WithinRel(square(noise.velocity_sigma) + square(noise.acc_noise_density) * 0.1 +
+                                          square(noise.time_offset_sigma), 1e-12));
+    const Eigen::Matrix3d q_w = cio_lio::core::angularVelocityNoise(noise, imu.angular_rate_slope, 0.1);
+    REQUIRE_THAT(q_w(2, 2), WithinRel(square(noise.gyro_noise_density) / 0.1 + square(noise.gyro_bias_sigma) +
+                                          square(noise.time_offset_sigma * 0.8), 1e-12));
 }

@@ -79,7 +79,13 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readwrite("quad_n_robust", &LIO::Config::quad_n_robust)
       .def_readwrite("pose_cov", &LIO::Config::pose_cov)
       .def_readwrite("pose_cov_sigma", &LIO::Config::pose_cov_sigma)
-      .def_readwrite("pose_cov_cap", &LIO::Config::pose_cov_cap);
+      .def_readwrite("pose_cov_cap", &LIO::Config::pose_cov_cap)
+      .def_readwrite("pose_cov_imu", &LIO::Config::pose_cov_imu)
+      .def_readwrite("pose_cov_dt_sigma", &LIO::Config::pose_cov_dt_sigma)
+      .def_readwrite("pose_cov_vel_sigma", &LIO::Config::pose_cov_vel_sigma)
+      .def_readwrite("imu_gyro_noise_density", &LIO::Config::imu_gyro_noise_density)
+      .def_readwrite("imu_acc_noise_density", &LIO::Config::imu_acc_noise_density)
+      .def_readwrite("imu_gyro_bias_sigma", &LIO::Config::imu_gyro_bias_sigma);
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
   py::class_<LIO::ICPDebugInfo>(m, "_ICPDebugInfo")

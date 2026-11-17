@@ -204,6 +204,17 @@ namespace cio_lio::core  {
         double pose_cov_sigma = 0.05;
         /** Variance given to the pose directions the scan does not observe. */
         double pose_cov_cap = 100.0;
+        /** Level L1 (Task 66): add the covariance of the IMU errors propagated by the deskew. */
+        bool pose_cov_imu = false;
+        /** IMU-LiDAR time offset sigma [s] of L1. */
+        double pose_cov_dt_sigma = 0.003;
+        /** Sigma [m/s] of the start-of-scan velocity the deskew integrates from. */
+        double pose_cov_vel_sigma = 0.05;
+        /** Gyroscope / accelerometer white-noise densities [rad/s/sqrt(Hz)], [m/s^2/sqrt(Hz)] and gyroscope bias
+         *  sigma [rad/s] of L1, calibrated on Odyssey InnerCity1 (see DeskewNoise). */
+        double imu_gyro_noise_density = 3.5e-5;
+        double imu_acc_noise_density = 2.0e-3;
+        double imu_gyro_bias_sigma = 1.3e-3;
     };
     /** Configuration parameters. */
   Config config;
@@ -233,6 +244,10 @@ namespace cio_lio::core  {
     Vector3dVector keypoints;
     /** Every clipped, deskewed point of the scan -- filled only when config.map_all_points is set. */
     Vector3dVector map_points;
+    /** Pose covariance L1 (config.pose_cov_imu): time of each keypoint relative to the end of the scan [s, <= 0],
+     *  and what the deskew used from the IMU. */
+    std::vector<double> keypoint_times;
+    ScanImuStatistics imu_statistics;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
     double preprocess_time_ms = 0.0;
     double clip_time_ms = 0.0;
