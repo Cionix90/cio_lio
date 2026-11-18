@@ -71,6 +71,9 @@ namespace cio_lio::core {
         Eigen::Vector3d gravity{Eigen::Vector3d::Zero()};
     };
 
+    /** Most azimuth sectors of the L3 sandwich (PoseCovarianceConfig::sectors is clamped to [1, MAX_SECTORS]). */
+    constexpr int MAX_SECTORS = 64;
+
     struct PoseCovarianceConfig
     {
         /** Point noise sigma [m] of the registration model H0 ([doc] §2.1). Separate from the ICP's residual_sigma:
@@ -98,6 +101,11 @@ namespace cio_lio::core {
         double coherence_prior_weight{2.0};
         /** Cells that have seen at least this many scans give V0, the median of their dispersion. */
         int coherence_mature_scans{10};
+        /** Level L3 (TASK.md Task 70): the sector sandwich of [doc] §2.3, errors shared by the points of an azimuth
+         *  sector. */
+        bool sandwich{false};
+        /** Azimuth sectors of the sandwich, in [1, MAX_SECTORS]. */
+        int sectors{16};
     };
 
     /** Each term is kept apart so that the levels of [doc] §3 can be rebuilt and compared offline. */
@@ -148,6 +156,22 @@ namespace cio_lio::core {
         int coherence_scan_excess{0};
         /** Wall-clock time of the coherence terms after the pass over the keypoints [ms], part of time_ms. */
         double coherence_time_ms{0.0};
+        /** L3: Delta Sigma_sand = [Sigma_reg M_sec Sigma_reg - Sigma_reg]_+ (sandwichExcess), with M_sec = sum_s g_s g_s^T,
+         *  g_s = sum_{i in s} g_i the score of azimuth sector s (azimuthSector) and g_i = w_i J_i^T O_i r_i: O_i the
+         *  point's information in H0 and r_i = x_i - mu_c its residual ([doc] §2.3). Errors that move the points of a
+         *  sector together (ring calibration, timing, map inconsistencies larger than a cell) make M_sec exceed H0;
+         *  white noise of the H0 model makes M_sec equal to H0 on average. */
+        Eigen::Matrix6d sandwich{Eigen::Matrix6d::Zero()};
+        Eigen::Matrix6d sector_outer{Eigen::Matrix6d::Zero()};
+        /** M_pt = sum_i g_i g_i^T, one point per sector: compared with H0, how well the H0 model explains the size of
+         *  the residuals (diagnostic). */
+        Eigen::Matrix6d point_outer{Eigen::Matrix6d::Zero()};
+        /** g_s, one column per sector. */
+        Eigen::Matrix<double, 6, Eigen::Dynamic> sector_scores;
+        /** Sectors with at least one correspondence. */
+        int sectors_used{0};
+        /** Wall-clock time of the sandwich after the pass over the keypoints [ms], part of time_ms. */
+        double sandwich_time_ms{0.0};
         /** The scan's covariance: the sum of the enabled terms. */
         Eigen::Matrix6d total{Eigen::Matrix6d::Zero()};
         int correspondences{0};
@@ -182,10 +206,20 @@ namespace cio_lio::core {
     Eigen::Matrix<double, 6, 3> cellPoseSensitivity(const Eigen::Matrix3d& rotation, const Eigen::Matrix3d& information,
                                                     double weight_sum, const Eigen::Vector3d& weighted_point_sum);
 
+    /** Azimuth sector of a body-frame point among sectors: floor((atan2(y, x) + pi) / (2 pi) sectors), in
+     *  [0, sectors). The sectors nest exactly: with sectors = 2^j S, a point's sector among S is its sector divided
+     *  by 2^j. */
+    int azimuthSector(const Eigen::Vector3d& point, int sectors);
+
+    /** [Sigma M Sigma - Sigma]_+ for the registration covariance Sigma and the outer product of the scores M
+     *  ([doc] §2.3), positive part by eigen-decomposition. */
+    Eigen::Matrix6d sandwichExcess(const Eigen::Matrix6d& registration, const Eigen::Matrix6d& score_outer);
+
     /** One pass over the keypoints (body frame, deskewed) at the converged pose, with the ICP's correspondence
      *  search, against the map before it receives the scan. keypoint_times (t_i - t_end <= 0, seconds, one per
      *  keypoint) and imu are only read for the L1 term (config.deskew_imu). The L2 terms group the keypoints by
-     *  the cell the same search associates them with. */
+     *  the cell the same search associates them with; the L3 sandwich by the azimuth sector of the body-frame
+     *  keypoint. */
     PoseCovarianceTerms computePoseCovariance(
         const cio_lio::map::Vector3dVector& keypoints,
         const std::vector<double>& keypoint_times,

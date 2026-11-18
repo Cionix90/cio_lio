@@ -740,7 +740,9 @@ namespace cio_lio::core {
             .coherence_real = config.pose_cov_real,
             .coherence_map = config.pose_cov_map,
             .coherence_scan = config.pose_cov_scan,
-            .coherence_sigma = config.pose_cov_real_sigma};
+            .coherence_sigma = config.pose_cov_real_sigma,
+            .sandwich = config.pose_cov_sandwich,
+            .sectors = config.pose_cov_sectors};
         pose_cov_terms = computePoseCovariance(pre.keypoints, pre.keypoint_times, pre.imu_statistics, map,
                                                candidate_pose, pose_cov_config);
     }

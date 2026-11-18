@@ -225,6 +225,11 @@ namespace cio_lio::core  {
          *  between the scan means a cell received beyond what the spread and noise of their points explain). */
         bool pose_cov_map = false;
         bool pose_cov_scan = false;
+        /** Level L3 (Task 70): add the sector sandwich, the excess of the scores summed per azimuth sector over the
+         *  registration information (errors shared by the points of a sector). */
+        bool pose_cov_sandwich = false;
+        /** Azimuth sectors of the sandwich, in [1, 64]. */
+        int pose_cov_sectors = 16;
     };
     /** Configuration parameters. */
   Config config;

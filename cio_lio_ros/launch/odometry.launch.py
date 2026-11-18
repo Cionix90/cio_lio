@@ -395,6 +395,18 @@ configurable_parameters = [
         "type": "bool",
         "description": "Pose covariance L2b: add the 'scan' term, the unexplained scatter between scan means (Task 68).",
     },
+    {
+        "name": "pose_cov_sandwich",
+        "default": "false",
+        "type": "bool",
+        "description": "Pose covariance L3: add the sector sandwich, errors shared by the points of an azimuth sector (Task 70).",
+    },
+    {
+        "name": "pose_cov_sectors",
+        "default": "16",
+        "type": "int",
+        "description": "L3: azimuth sectors of the sandwich, in [1, 64].",
+    },
     # lidar per-point timestamp processing parameters
     {
         "name": "lidar_timestamps.multiplier_to_seconds",

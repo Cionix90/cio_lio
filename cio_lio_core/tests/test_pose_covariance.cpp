@@ -21,7 +21,8 @@
 // SOFTWARE.
 
 // Pose covariance, level L0 (TASK.md Task 65): registration information H0 and Sigma_reg = inv_cap(H0); L1 (Task 66):
-// IMU errors propagated by the deskew; L2a (Task 67): the "real" coherence term between the scan and each cell.
+// IMU errors propagated by the deskew; L2a, L2b (Tasks 67, 68): the coherence terms between the scan and each cell;
+// L3 (Task 70): the sector sandwich.
 
 #include "cio_lio_core/lio.hpp"
 #include "cio_lio_core/pose_covariance.hpp"
@@ -273,7 +274,7 @@ TEST_CASE("Monte Carlo: the scatter of the registered pose matches Sigma_reg", "
 }
 
 TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance", "[pose_covariance]") {
-    // Levels: 0 off, 1 L0, 2 L0 + L1 + L2a + L2b (which also makes the cells track their scan means).
+    // Levels: 0 off, 1 L0, 2 L0 + L1 + L2a + L2b + L3 (L2 also makes the cells track their scan means).
     const auto run = [](int level) {
         LIO::Config config;
         config.voxel_size = VOXEL;
@@ -287,6 +288,7 @@ TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance"
         config.pose_cov_real = level >= 2;
         config.pose_cov_map = level >= 2;
         config.pose_cov_scan = level >= 2;
+        config.pose_cov_sandwich = level >= 2;
         LIO lio(config);
         // Faces at mid-cell (5.25 m with 0.5 m voxels): on a voxel border the ICP of this toy scene runs away.
         const Vector3dVector cloud = cio_lio::tests::make_hollow_cube(0.1, 5.25);
@@ -633,4 +635,215 @@ TEST_CASE("L2a, L2b: Sigma_real, Sigma_map and Sigma_scan equal a direct per-cel
     REQUIRE(terms.coherence_real.trace() > 0.0);
     REQUIRE(doc_terms.coherence_excess < terms.coherence_excess);
     REQUIRE(doc_terms.coherence_real.trace() < terms.coherence_real.trace());
+}
+
+// ---------------------------------------------------------------- level L3 (TASK.md Task 70)
+
+TEST_CASE("azimuthSector: nested sectors of the body-frame azimuth", "[pose_covariance]") {
+    using cio_lio::core::azimuthSector;
+    REQUIRE(azimuthSector(Eigen::Vector3d(1.0, 0.0, 0.0), 16) == 8);   // azimuth 0
+    REQUIRE(azimuthSector(Eigen::Vector3d(0.0, 1.0, 5.0), 16) == 12);  // pi/2, z ignored
+    REQUIRE(azimuthSector(Eigen::Vector3d(-1.0, -1e-9, 0.0), 16) == 0);
+    REQUIRE(azimuthSector(Eigen::Vector3d(-1.0, 0.0, 0.0), 16) == 15);  // atan2 = pi: the last sector
+    REQUIRE(azimuthSector(Eigen::Vector3d(1.0, 0.0, 0.0), 1) == 0);
+    std::mt19937 rng(70);
+    std::normal_distribution<double> normal(0.0, 1.0);
+    for (int draw = 0; draw < 10000; ++draw) {
+        const Eigen::Vector3d point(normal(rng), normal(rng), normal(rng));
+        const int fine = azimuthSector(point, 32);
+        REQUIRE(fine >= 0);
+        REQUIRE(fine < 32);
+        REQUIRE(azimuthSector(point, 16) == fine / 2);
+        REQUIRE(azimuthSector(point, 8) == fine / 4);
+    }
+}
+
+namespace {
+
+    // Direct L3 scores: dense J_i = [R, -R hat(p_i)], O_i = n n^T / (lambda0 + sigma^2), g_i = w_i J_i^T O_i r_i.
+    struct DirectScores
+    {
+        Eigen::Matrix<double, 6, Eigen::Dynamic> sectors;
+        Eigen::Matrix6d point_outer{Eigen::Matrix6d::Zero()};
+    };
+
+    DirectScores directScores(const BonxaiLocalMap<CovarianceInformedCell>& map, const Vector3dVector& keypoints,
+                              const Sophus::SE3d& pose, double sigma, int sectors) {
+        DirectScores scores{.sectors = Eigen::Matrix<double, 6, Eigen::Dynamic>::Zero(6, sectors)};
+        const Eigen::Matrix3d rotation = pose.rotationMatrix();
+        auto accessor = map.create_const_accessor();
+        for (const Eigen::Vector3d& point : keypoints) {
+            const Eigen::Vector3d x = pose * point;
+            double distance = 0.0;
+            const CovarianceInformedCell* cell = map.get_closest_cell(accessor, x, distance);
+            if (cell == nullptr || !(distance < VOXEL)) {
+                continue;
+            }
+            Eigen::Matrix<double, 3, 6> jacobian;
+            jacobian << rotation, -rotation * Sophus::SO3d::hat(point);
+            const auto thinnest = cell->thinnestDirection();
+            const Eigen::Matrix3d information =
+                thinnest.normal * thinnest.normal.transpose() / (thinnest.lambda0 + sigma * sigma);
+            const Eigen::Vector6d score =
+                cell->icpWeight(x - cell->mean()) * jacobian.transpose() * information * (x - cell->mean());
+            scores.sectors.col(cio_lio::core::azimuthSector(point, sectors)) += score;
+            scores.point_outer += score * score.transpose();
+        }
+        return scores;
+    }
+
+} // namespace
+
+TEST_CASE("L3: Sigma_sand equals the direct sector sandwich", "[pose_covariance]") {
+    CellModelConfig cell_config = testCellConfig(0.02);
+    cell_config.robust_scale = 3.0;  // exercise the robust weights
+    const ScopedCellConfig scoped(cell_config);
+    auto map = makeMap();
+    const Box box = makeBox();
+    map.update(box.dense, Sophus::SE3d());
+    // The box keypoints with 2 cm noise, seen from a pose away from the identity. H0 with sigma = 1 cm: residuals
+    // larger than its model, so that M_sec exceeds H0 and the positive part is not empty.
+    std::mt19937 rng(170);
+    std::normal_distribution<double> noise(0.0, 0.02);
+    const Sophus::SE3d pose(Sophus::SO3d::exp(Eigen::Vector3d(0.01, -0.02, 0.03)), Eigen::Vector3d(0.1, -0.05, 0.02));
+    Vector3dVector keypoints;
+    for (const Eigen::Vector3d& point : box.keypoints) {
+        keypoints.push_back(pose.inverse() * (point + Eigen::Vector3d(noise(rng), noise(rng), noise(rng))));
+    }
+    PoseCovarianceConfig config{.sigma = 0.01, .variance_cap = CAP, .max_correspondence_distance = VOXEL};
+    config.sandwich = true;
+    config.sectors = 16;
+    const auto terms = computePoseCovariance(keypoints, {}, ScanImuStatistics{}, map, pose, config);
+    REQUIRE(terms.valid);
+    const DirectScores direct = directScores(map, keypoints, pose, config.sigma, 16);
+    REQUIRE(terms.sector_scores.cols() == 16);
+    REQUIRE(terms.sector_scores.isApprox(direct.sectors, 1e-9));
+    const Eigen::Matrix6d sector_outer = direct.sectors * direct.sectors.transpose();
+    REQUIRE(terms.sector_outer.isApprox(sector_outer, 1e-9));
+    REQUIRE(terms.point_outer.isApprox(direct.point_outer, 1e-9));
+    int used = 0;
+    for (int s = 0; s < 16; ++s) {
+        used += direct.sectors.col(s).isZero(0.0) ? 0 : 1;
+    }
+    REQUIRE(terms.sectors_used == used);
+
+    // [Sigma_reg M_sec Sigma_reg - Sigma_reg]_+ by an independent decomposition.
+    const Eigen::Matrix6d excess = terms.registration * sector_outer * terms.registration - terms.registration;
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix6d> solver(0.5 * (excess + excess.transpose()));
+    const Eigen::Matrix6d expected = solver.eigenvectors() * solver.eigenvalues().cwiseMax(0.0).asDiagonal() *
+                                     solver.eigenvectors().transpose();
+    INFO("Sigma_sand trace " << terms.sandwich.trace() << ", Sigma_reg trace " << terms.registration.trace());
+    REQUIRE(expected.trace() > 0.0);
+    REQUIRE(terms.sandwich.isApprox(expected, 1e-9));
+    REQUIRE(isSymmetricPsd(terms.sandwich));
+    REQUIRE(terms.total.isApprox(terms.registration + terms.sandwich, 1e-12));
+
+    // 32 sectors merged pairwise give the 16; one sector gives M_sec = g g^T with g the sum of all scores.
+    config.sectors = 32;
+    const auto fine = computePoseCovariance(keypoints, {}, ScanImuStatistics{}, map, pose, config);
+    Eigen::Matrix<double, 6, 16> merged;
+    for (int s = 0; s < 16; ++s) {
+        merged.col(s) = fine.sector_scores.col(2 * s) + fine.sector_scores.col(2 * s + 1);
+    }
+    REQUIRE(merged.isApprox(terms.sector_scores, 1e-12));
+    config.sectors = 1;
+    const auto single = computePoseCovariance(keypoints, {}, ScanImuStatistics{}, map, pose, config);
+    const Eigen::Vector6d total_score = direct.sectors.rowwise().sum();
+    REQUIRE(single.sector_outer.isApprox(total_score * total_score.transpose(), 1e-9));
+    // Off: nothing of L3, and the other terms unchanged (up to the order of the multi-threaded reduction; the
+    // bit-for-bit check is the single-threaded trajectory test).
+    config.sandwich = false;
+    const auto off = computePoseCovariance(keypoints, {}, ScanImuStatistics{}, map, pose, config);
+    REQUIRE(off.sandwich.isZero(0.0));
+    REQUIRE(off.sector_scores.size() == 0);
+    REQUIRE(off.registration.isApprox(terms.registration, 1e-12));
+    REQUIRE(off.total == off.registration);
+}
+
+TEST_CASE("L3 Monte Carlo: white noise gives M_sec = H0, a per-sector bias the scatter of the pose",
+          "[pose_covariance]") {
+    // Point noise sigma_n on the scan, the ICP and H0 using it as in the L0 Monte Carlo. With a bias b_s ~ N(0,
+    // sigma_b^2 I) shared by the keypoints of each of the 16 sectors, the registered pose scatters well beyond
+    // Sigma_reg; E[Sigma_reg M_sec Sigma_reg] at the true pose is that scatter.
+    const double sigma_n = 0.02;
+    const ScopedCellConfig scoped(testCellConfig(sigma_n));
+    auto map = makeMap();
+    const Box box = makeBox();
+    map.update(box.dense, Sophus::SE3d());
+    PoseCovarianceConfig config{.sigma = sigma_n, .variance_cap = CAP, .max_correspondence_distance = VOXEL};
+    config.sandwich = true;
+    config.sectors = 16;
+    std::vector<int> sector_of;
+    for (const Eigen::Vector3d& point : box.keypoints) {
+        sector_of.push_back(cio_lio::core::azimuthSector(point, 16));
+    }
+
+    struct Moments
+    {
+        Eigen::Matrix6d scatter{Eigen::Matrix6d::Zero()};          // E[xi xi^T] of the registered pose
+        Eigen::Matrix6d predicted{Eigen::Matrix6d::Zero()};        // E[Sigma_reg M_sec Sigma_reg]
+        Eigen::Matrix6d at_estimate{Eigen::Matrix6d::Zero()};      // the same at the registered pose
+        Eigen::Matrix6d sector_outer{Eigen::Matrix6d::Zero()};     // E[M_sec]
+        Eigen::Matrix6d information{Eigen::Matrix6d::Zero()};      // E[H0]
+        Eigen::Matrix6d registration{Eigen::Matrix6d::Zero()};     // E[Sigma_reg]
+        double excess{0.0};                                        // E[tr(H0 Delta Sigma_sand)] / 6
+    };
+    const auto simulate = [&](double sigma_b, unsigned seed) {
+        std::mt19937 rng(seed);
+        std::normal_distribution<double> noise(0.0, sigma_n);
+        std::normal_distribution<double> bias(0.0, sigma_b);
+        constexpr int DRAWS = 300;
+        Moments moments;
+        for (int draw = 0; draw < DRAWS; ++draw) {
+            std::array<Eigen::Vector3d, 16> offsets;
+            for (Eigen::Vector3d& offset : offsets) {
+                offset = Eigen::Vector3d(bias(rng), bias(rng), bias(rng));
+            }
+            Vector3dVector scan = box.keypoints;
+            for (std::size_t i = 0; i < scan.size(); ++i) {
+                scan[i] += offsets[sector_of[i]] + Eigen::Vector3d(noise(rng), noise(rng), noise(rng));
+            }
+            const Sophus::SE3d registered = registerScan(map, scan);
+            const Eigen::Vector6d error = registered.log();
+            const auto terms = computePoseCovariance(scan, {}, ScanImuStatistics{}, map, Sophus::SE3d(), config);
+            const auto estimate = computePoseCovariance(scan, {}, ScanImuStatistics{}, map, registered, config);
+            moments.scatter += error * error.transpose() / DRAWS;
+            moments.predicted += terms.registration * terms.sector_outer * terms.registration / DRAWS;
+            moments.at_estimate += estimate.registration * estimate.sector_outer * estimate.registration / DRAWS;
+            moments.sector_outer += terms.sector_outer / DRAWS;
+            moments.information += terms.information / DRAWS;
+            moments.registration += terms.registration / DRAWS;
+            moments.excess += (terms.information * terms.sandwich).trace() / (6.0 * DRAWS);
+        }
+        return moments;
+    };
+
+    const Moments white = simulate(0.0, 71);
+    for (int axis = 0; axis < 6; ++axis) {
+        const double ratio = white.sector_outer(axis, axis) / white.information(axis, axis);
+        INFO("white noise, axis " << axis << ": E[M_sec] / H0 " << ratio);
+        REQUIRE(ratio > 0.85);
+        REQUIRE(ratio < 1.15);
+    }
+    const Moments biased = simulate(0.01, 72);
+    bool underpredicted = false;
+    for (int axis = 0; axis < 6; ++axis) {
+        const double ratio = biased.scatter(axis, axis) / biased.predicted(axis, axis);
+        const double ratio_reg = biased.scatter(axis, axis) / biased.registration(axis, axis);
+        const double ratio_estimate = biased.scatter(axis, axis) / biased.at_estimate(axis, axis);
+        INFO("biased, axis " << axis << ": scatter / E[Sigma M Sigma] " << ratio << ", at the estimate "
+                             << ratio_estimate << ", scatter / Sigma_reg " << ratio_reg);
+        REQUIRE(ratio > 0.7);
+        REQUIRE(ratio < 1.4);
+        underpredicted = underpredicted || ratio_reg > 3.0;
+        // At the registered pose (as in the LIO) the scores sum to ~0, which takes away part of their spread
+        // when few sectors observe a direction: here x, y and yaw are seen by 3 of 16 sectors, and the
+        // sandwich falls short of the scatter by 1.3-2.5x (small-cluster bias of the estimator).
+        REQUIRE(ratio_estimate > 0.95 * ratio);
+    }
+    REQUIRE(underpredicted);
+    // The positive part of a noisy estimate is not zero under white noise, but far smaller than with the bias.
+    INFO("normalised excess tr(H0 Delta Sigma_sand) / 6: white " << white.excess << ", biased " << biased.excess);
+    REQUIRE(white.excess < 1.0);
+    REQUIRE(biased.excess > 5.0 * white.excess);
 }

@@ -194,6 +194,8 @@ class LIOConfig:
     pose_cov_real_sigma: float = 0.05
     pose_cov_map: bool = False
     pose_cov_scan: bool = False
+    pose_cov_sandwich: bool = False
+    pose_cov_sectors: int = 16
 
     def to_pybind(self) -> _LIOConfig:
         cfg = _LIOConfig()

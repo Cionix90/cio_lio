@@ -28,9 +28,12 @@
 #include <tbb/parallel_reduce.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <functional>
+#include <numbers>
 #include <utility>
 #include <vector>
 
@@ -138,6 +141,10 @@ namespace cio_lio::core {
             // L1: B_v and B_w of [doc] §2.5.
             Eigen::Matrix<double, 6, 3> velocity{Eigen::Matrix<double, 6, 3>::Zero()};
             Eigen::Matrix<double, 6, 3> angular_velocity{Eigen::Matrix<double, 6, 3>::Zero()};
+            // L3: g_s per sector (fixed size, so that the copies of a range allocate nothing) and M_pt.
+            Eigen::Matrix<double, 6, MAX_SECTORS> sector_scores{Eigen::Matrix<double, 6, MAX_SECTORS>::Zero()};
+            Eigen::Matrix6d point_outer{Eigen::Matrix6d::Zero()};
+            std::array<int, MAX_SECTORS> sector_points{};
             int correspondences{0};
             int planes{0};
             int gaussians{0};
@@ -149,11 +156,25 @@ namespace cio_lio::core {
                 information_unweighted += other.information_unweighted;
                 velocity += other.velocity;
                 angular_velocity += other.angular_velocity;
+                sector_scores += other.sector_scores;
+                point_outer += other.point_outer;
+                for (int s = 0; s < MAX_SECTORS; ++s) {
+                    sector_points[s] += other.sector_points[s];
+                }
                 correspondences += other.correspondences;
                 planes += other.planes;
                 gaussians += other.gaussians;
             }
         };
+
+        // [A]_+ of a symmetric 6x6 A.
+        Eigen::Matrix6d positivePart6(const Eigen::Matrix6d& symmetric)
+        {
+            const Eigen::SelfAdjointEigenSolver<Eigen::Matrix6d> solver(symmetric);
+            const Eigen::Vector6d clamped = solver.eigenvalues().cwiseMax(0.0);
+            const Eigen::Matrix6d positive = solver.eigenvectors() * clamped.asDiagonal() * solver.eigenvectors().transpose();
+            return 0.5 * (positive + positive.transpose());
+        }
     } // namespace
 
     Eigen::Matrix6d invertCapped(const Eigen::Matrix6d& information, double variance_cap)
@@ -252,6 +273,20 @@ namespace cio_lio::core {
         return sensitivity * rotation.transpose();
     }
 
+    int azimuthSector(const Eigen::Vector3d& point, int sectors)
+    {
+        // u in [0, 1]; scaling by a power of two is exact, so the sectors of k S and of S nest exactly for k = 2^j.
+        const double u = (std::atan2(point.y(), point.x()) + std::numbers::pi) / (2.0 * std::numbers::pi);
+        const int sector = static_cast<int>(std::floor(u * static_cast<double>(sectors)));
+        return std::clamp(sector, 0, sectors - 1);
+    }
+
+    Eigen::Matrix6d sandwichExcess(const Eigen::Matrix6d& registration, const Eigen::Matrix6d& score_outer)
+    {
+        const Eigen::Matrix6d sandwich = registration * score_outer * registration - registration;
+        return positivePart6(0.5 * (sandwich + sandwich.transpose()));
+    }
+
     PoseCovarianceTerms computePoseCovariance(
         const cio_lio::map::Vector3dVector& keypoints,
         const std::vector<double>& keypoint_times,
@@ -265,6 +300,8 @@ namespace cio_lio::core {
         const double sigma_sq = config.sigma * config.sigma;
         const bool deskew_imu = config.deskew_imu && keypoint_times.size() == keypoints.size();
         const bool coherence = config.coherence_real || config.coherence_map || config.coherence_scan;
+        const bool sandwich = config.sandwich;
+        const int sectors = std::clamp(config.sectors, 1, MAX_SECTORS);
         // Written by index from the parallel pass, so no two ranges touch the same entry.
         std::vector<Association> associations(coherence ? keypoints.size() : 0);
 
@@ -297,6 +334,16 @@ namespace cio_lio::core {
                     const Eigen::Matrix6d outer = projected * projected.transpose() / (thinnest.lambda0 + sigma_sq);
                     local.information.noalias() += weight * outer;
                     local.information_unweighted += outer;
+                    if (sandwich) {
+                        // g_i = w J^T O r = w (J^T n) (n^T r) / (lambda0 + sigma^2), with the O of H0.
+                        const double normal_residual = thinnest.normal.dot(world - cell->mean());
+                        const Eigen::Vector6d score =
+                            (weight * normal_residual / (thinnest.lambda0 + sigma_sq)) * projected;
+                        const int sector = azimuthSector(point, sectors);
+                        local.sector_scores.col(sector) += score;
+                        ++local.sector_points[sector];
+                        local.point_outer.noalias() += score * score.transpose();
+                    }
 
                     if (deskew_imu) {
                         // J^T Omega R = [W; P W] with W = R^T Omega R and P = hat(p): the residual moves by R t_i dv
@@ -337,6 +384,17 @@ namespace cio_lio::core {
         terms.registration = invertCapped(sums.information, config.variance_cap);
         terms.registration_unweighted = invertCapped(sums.information_unweighted, config.variance_cap);
         terms.total = terms.registration;
+        if (sandwich && terms.valid) {
+            const auto sandwich_start = Clock::now();
+            terms.sector_scores = sums.sector_scores.leftCols(sectors);
+            terms.sector_outer = terms.sector_scores * terms.sector_scores.transpose();
+            terms.point_outer = sums.point_outer;
+            terms.sectors_used = static_cast<int>(std::count_if(
+                sums.sector_points.begin(), sums.sector_points.begin() + sectors, [](int points) { return points > 0; }));
+            terms.sandwich = sandwichExcess(terms.registration, terms.sector_outer);
+            terms.total += terms.sandwich;
+            terms.sandwich_time_ms = elapsedMs(sandwich_start);
+        }
         if (!terms.valid || !(deskew_imu || coherence)) {
             terms.time_ms = elapsedMs(start);
             return terms;

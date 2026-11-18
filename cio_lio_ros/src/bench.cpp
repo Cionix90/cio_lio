@@ -42,6 +42,7 @@
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <ctime>
@@ -148,6 +149,8 @@ namespace {
         real("pose_cov_real_sigma", &LIO::Config::pose_cov_real_sigma);
         flag("pose_cov_map", &LIO::Config::pose_cov_map);
         flag("pose_cov_scan", &LIO::Config::pose_cov_scan);
+        flag("pose_cov_sandwich", &LIO::Config::pose_cov_sandwich);
+        integer("pose_cov_sectors", &LIO::Config::pose_cov_sectors);
         return setters;
     }
 
@@ -329,6 +332,20 @@ int main(int argc, char** argv) {
         writeUpperTriangleHeader(covariance_dump, "map");
         writeUpperTriangleHeader(covariance_dump, "scan");
         covariance_dump << ",coh_scan_excess";
+        // Task 70 (L3): Delta Sigma_sand, M_sec, M_pt, the sectors with correspondences, the time of the sandwich
+        // [ms] and, with pose_cov_sandwich on, the score g_s of each sector (sec<s>_<j>), from which M_sec of fewer
+        // sectors (16, 8 out of 32) can be rebuilt offline.
+        writeUpperTriangleHeader(covariance_dump, "sand");
+        writeUpperTriangleHeader(covariance_dump, "msec");
+        writeUpperTriangleHeader(covariance_dump, "mpt");
+        covariance_dump << ",sand_sectors,ms_sand";
+        if (config.pose_cov_sandwich) {
+            for (int s = 0; s < std::clamp(config.pose_cov_sectors, 1, cio_lio::core::MAX_SECTORS); ++s) {
+                for (int j = 0; j < 6; ++j) {
+                    covariance_dump << ",sec" << s << '_' << j;
+                }
+            }
+        }
         covariance_dump << '\n';
     }
 
@@ -441,7 +458,22 @@ int main(int argc, char** argv) {
                             << c.coherence_time_ms << std::scientific << std::setprecision(12);
             writeUpperTriangle(covariance_dump, c.coherence_map);
             writeUpperTriangle(covariance_dump, c.coherence_scan);
-            covariance_dump << ',' << c.coherence_scan_excess << '\n';
+            covariance_dump << ',' << c.coherence_scan_excess;
+            writeUpperTriangle(covariance_dump, c.sandwich);
+            writeUpperTriangle(covariance_dump, c.sector_outer);
+            writeUpperTriangle(covariance_dump, c.point_outer);
+            covariance_dump << ',' << c.sectors_used << ',' << std::fixed << std::setprecision(4) << c.sandwich_time_ms
+                            << std::scientific << std::setprecision(12);
+            if (config.pose_cov_sandwich) {
+                // Rejected scans have no scores: zeros, so every row has the header's columns.
+                const int sectors = std::clamp(config.pose_cov_sectors, 1, cio_lio::core::MAX_SECTORS);
+                for (int s = 0; s < sectors; ++s) {
+                    for (int j = 0; j < 6; ++j) {
+                        covariance_dump << ',' << (s < c.sector_scores.cols() ? c.sector_scores(j, s) : 0.0);
+                    }
+                }
+            }
+            covariance_dump << '\n';
         }
         if (++scans == bench.max_scans) {
             stop = true;
