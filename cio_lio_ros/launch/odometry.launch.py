@@ -381,7 +381,19 @@ configurable_parameters = [
         "name": "pose_cov_real_sigma",
         "default": "0.05",
         "type": "float",
-        "description": "L2a: point noise sigma [m] in the expected scatter of a cell's current offset.",
+        "description": "L2a/L2b: point noise sigma [m] of the coherence terms (real, scan).",
+    },
+    {
+        "name": "pose_cov_map",
+        "default": "false",
+        "type": "bool",
+        "description": "Pose covariance L2b: add the 'map' term, the uncertainty of each cell's mean (Task 68).",
+    },
+    {
+        "name": "pose_cov_scan",
+        "default": "false",
+        "type": "bool",
+        "description": "Pose covariance L2b: add the 'scan' term, the unexplained scatter between scan means (Task 68).",
     },
     # lidar per-point timestamp processing parameters
     {

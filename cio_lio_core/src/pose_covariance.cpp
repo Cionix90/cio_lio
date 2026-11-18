@@ -264,7 +264,7 @@ namespace cio_lio::core {
         const Eigen::Matrix3d rotation = pose.rotationMatrix();
         const double sigma_sq = config.sigma * config.sigma;
         const bool deskew_imu = config.deskew_imu && keypoint_times.size() == keypoints.size();
-        const bool coherence = config.coherence_real;
+        const bool coherence = config.coherence_real || config.coherence_map || config.coherence_scan;
         // Written by index from the parallel pass, so no two ranges touch the same entry.
         std::vector<Association> associations(coherence ? keypoints.size() : 0);
 
@@ -370,33 +370,81 @@ namespace cio_lio::core {
             const double nu = config.coherence_prior_weight;
             const Eigen::Matrix3d prior = nu * terms.coherence_prior * Eigen::Matrix3d::Identity();
             const double coherence_sigma_sq = config.coherence_sigma * config.coherence_sigma;
-            Eigen::Matrix6d spread = Eigen::Matrix6d::Zero();  // sum_c G_c V_c G_c^T
+            // sum_c G_c V_c G_c^T of each term.
+            Eigen::Matrix6d spread_real = Eigen::Matrix6d::Zero();
+            Eigen::Matrix6d spread_map = Eigen::Matrix6d::Zero();
+            Eigen::Matrix6d spread_scan = Eigen::Matrix6d::Zero();
             for (const CellGroup& group : groups) {
                 const double scans = static_cast<double>(group.stats->scans);
                 const double points = static_cast<double>(group.points);
                 const Eigen::Matrix3d dispersion_hat = (group.dispersion + prior) / (scans - 1.0 + nu);
-                // Expected scatter of d: the mean of m points of the cell plus the uncertainty of the cell's mean.
-                const Eigen::Matrix3d expected =
-                    (group.cell->covariance() + coherence_sigma_sq * Eigen::Matrix3d::Identity()) / points +
-                    dispersion_hat / scans;
-                const Eigen::Vector3d offset =
-                    rotation * (group.point_sum / points) + pose.translation() - group.cell->mean();
-                // d d^T - C, C positive definite, has a positive eigenvalue only if d^T C^-1 d > 1: most cells
-                // stop here without a decomposition.
-                if (!(offset.dot(expected.llt().solve(offset)) > 1.0)) {
-                    continue;
+                // G_c, computed once and only for a cell with a non-zero term.
+                Eigen::Matrix<double, 6, 3> sensitivity;
+                bool have_sensitivity = false;
+                const auto cellSensitivity = [&]() -> const Eigen::Matrix<double, 6, 3>& {
+                    if (!have_sensitivity) {
+                        sensitivity = cellPoseSensitivity(rotation, group.cell->information(), group.weight_sum,
+                                                          group.weighted_point_sum);
+                        have_sensitivity = true;
+                    }
+                    return sensitivity;
+                };
+                if (config.coherence_real) {
+                    // Expected scatter of d: the mean of m points of the cell plus the uncertainty of its mean.
+                    const Eigen::Matrix3d expected =
+                        (group.cell->covariance() + coherence_sigma_sq * Eigen::Matrix3d::Identity()) / points +
+                        dispersion_hat / scans;
+                    const Eigen::Vector3d offset =
+                        rotation * (group.point_sum / points) + pose.translation() - group.cell->mean();
+                    // d d^T - C, C positive definite, has a positive eigenvalue only if d^T C^-1 d > 1: most cells
+                    // skip the decomposition.
+                    if (offset.dot(expected.llt().solve(offset)) > 1.0) {
+                        const Eigen::Matrix3d variance = positivePart(offset * offset.transpose() - expected);
+                        const auto& g = cellSensitivity();
+                        spread_real.noalias() += g * variance * g.transpose();
+                        ++terms.coherence_excess;
+                    }
                 }
-                const Eigen::Matrix3d variance = positivePart(offset * offset.transpose() - expected);
-                const Eigen::Matrix<double, 6, 3> sensitivity = cellPoseSensitivity(
-                    rotation, group.cell->information(), group.weight_sum, group.weighted_point_sum);
-                spread.noalias() += sensitivity * variance * sensitivity.transpose();
-                ++terms.coherence_excess;
+                if (config.coherence_map) {
+                    // V_map = V_hat_c / K: the uncertainty of the cell's mean.
+                    const auto& g = cellSensitivity();
+                    spread_map.noalias() += g * (dispersion_hat / scans) * g.transpose();
+                }
+                if (config.coherence_scan) {
+                    // V_scan = [V_hat_c - (N_c + sigma^2 sum_s 1/m_s I) / K]_+: the scatter between the scan means
+                    // that the spread and the noise of their own points do not explain.
+                    const Eigen::Matrix3d excess =
+                        dispersion_hat - (group.stats->sampling +
+                                          coherence_sigma_sq * group.stats->inverse_points * Eigen::Matrix3d::Identity()) /
+                                             scans;
+                    // [A]_+ = 0 when -A is positive definite: one Cholesky instead of a decomposition for those cells.
+                    const Eigen::LLT<Eigen::Matrix3d> negative(-excess);
+                    if (negative.info() != Eigen::Success) {
+                        const Eigen::Matrix3d variance = positivePart(excess);
+                        const auto& g = cellSensitivity();
+                        spread_scan.noalias() += g * variance * g.transpose();
+                        ++terms.coherence_scan_excess;
+                    }
+                }
             }
             // H^-1 S H^-1.
-            const Eigen::Matrix6d half = rigidity.solve(spread);
-            terms.coherence_real = rigidity.solve(half.transpose());
-            terms.coherence_real = 0.5 * (terms.coherence_real + terms.coherence_real.transpose());
-            terms.total += terms.coherence_real;
+            const auto propagate = [&rigidity](const Eigen::Matrix6d& spread) {
+                const Eigen::Matrix6d half = rigidity.solve(spread);
+                const Eigen::Matrix6d covariance = rigidity.solve(half.transpose());
+                return Eigen::Matrix6d(0.5 * (covariance + covariance.transpose()));
+            };
+            if (config.coherence_real) {
+                terms.coherence_real = propagate(spread_real);
+                terms.total += terms.coherence_real;
+            }
+            if (config.coherence_map) {
+                terms.coherence_map = propagate(spread_map);
+                terms.total += terms.coherence_map;
+            }
+            if (config.coherence_scan) {
+                terms.coherence_scan = propagate(spread_scan);
+                terms.total += terms.coherence_scan;
+            }
             terms.coherence_time_ms = elapsedMs(coherence_start);
         }
         terms.time_ms = elapsedMs(start);

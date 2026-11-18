@@ -273,7 +273,7 @@ TEST_CASE("Monte Carlo: the scatter of the registered pose matches Sigma_reg", "
 }
 
 TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance", "[pose_covariance]") {
-    // Levels: 0 off, 1 L0, 2 L0 + L1 + L2a (which also makes the cells track their scan means).
+    // Levels: 0 off, 1 L0, 2 L0 + L1 + L2a + L2b (which also makes the cells track their scan means).
     const auto run = [](int level) {
         LIO::Config config;
         config.voxel_size = VOXEL;
@@ -285,6 +285,8 @@ TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance"
         config.pose_cov = level >= 1;
         config.pose_cov_imu = level >= 2;
         config.pose_cov_real = level >= 2;
+        config.pose_cov_map = level >= 2;
+        config.pose_cov_scan = level >= 2;
         LIO lio(config);
         // Faces at mid-cell (5.25 m with 0.5 m voxels): on a voxel border the ICP of this toy scene runs away.
         const Vector3dVector cloud = cio_lio::tests::make_hollow_cube(0.1, 5.25);
@@ -500,8 +502,9 @@ TEST_CASE("L2a: M_c = H^-1 G_c predicts how the pose moves when a cell's mean sh
     REQUIRE((shift - predicted).norm() < 0.05 * predicted.norm());
 }
 
-TEST_CASE("L2a: Sigma_real equals a direct per-cell computation", "[pose_covariance]") {
-    // sigma = 1 cm, so that a 2 cm offset along a plane's normal is an excess for a single keypoint.
+TEST_CASE("L2a, L2b: Sigma_real, Sigma_map and Sigma_scan equal a direct per-cell computation", "[pose_covariance]") {
+    // sigma = 1 cm, so that a 2 cm offset along a plane's normal is an excess for a single keypoint, and the 3 mm
+    // scatter of the scan means along the normals exceeds the noise of their ~100 points.
     const double sigma = 0.01;
     CellModelConfig cell_config = testCellConfig(0.01);
     cell_config.robust_scale = 3.0;  // exercise the robust weights
@@ -536,9 +539,10 @@ TEST_CASE("L2a: Sigma_real equals a direct per-cell computation", "[pose_covaria
     for (const Eigen::Vector3d& point : world) {
         keypoints.push_back(pose.inverse() * point);
     }
-    // The registration keeps the doc's 5 cm; only the coherence term uses sigma.
+    // The registration keeps the doc's 5 cm; only the coherence terms use sigma.
     const PoseCovarianceConfig config{.sigma = 0.05, .variance_cap = CAP, .max_correspondence_distance = VOXEL,
-                                      .coherence_real = true, .coherence_sigma = sigma};
+                                      .coherence_real = true, .coherence_map = true, .coherence_scan = true,
+                                      .coherence_sigma = sigma};
     const auto terms = computePoseCovariance(keypoints, {}, ScanImuStatistics{}, map, pose, config);
     REQUIRE(terms.valid);
 
@@ -584,27 +588,44 @@ TEST_CASE("L2a: Sigma_real equals a direct per-cell computation", "[pose_covaria
     const double prior = dispersions[dispersions.size() / 2];
     REQUIRE_THAT(terms.coherence_prior, WithinRel(prior, 1e-12));
     Eigen::Matrix6d spread = Eigen::Matrix6d::Zero();
+    Eigen::Matrix6d spread_map = Eigen::Matrix6d::Zero();
+    Eigen::Matrix6d spread_scan = Eigen::Matrix6d::Zero();
     int excess = 0;
+    int scan_excess = 0;
     for (const auto& [cell, direct] : cells) {
+        const auto* stats = cell->coherence();
         const Eigen::Matrix3d dispersion_hat =
-            (cell->coherence()->scatterAbout(cell->mean()) + 2.0 * prior * Eigen::Matrix3d::Identity()) / 13.0;
+            (stats->scatterAbout(cell->mean()) + 2.0 * prior * Eigen::Matrix3d::Identity()) / 13.0;
         const Eigen::Vector3d d = direct.world_sum / direct.points - cell->mean();
         const Eigen::Matrix3d variance = cio_lio::core::positivePart(
             d * d.transpose() - (cell->covariance() + sigma * sigma * Eigen::Matrix3d::Identity()) / direct.points -
             dispersion_hat / 12.0);
         excess += variance.trace() > 0.0 ? 1 : 0;
         spread += direct.sensitivity * variance * direct.sensitivity.transpose();
+        // Map: V_hat_c / K. Scan: [V_hat_c - (N_c + sigma^2 sum 1/m_s I) / K]_+.
+        spread_map += direct.sensitivity * (dispersion_hat / 12.0) * direct.sensitivity.transpose();
+        const Eigen::Matrix3d scan_variance = cio_lio::core::positivePart(
+            dispersion_hat - (stats->sampling + sigma * sigma * stats->inverse_points * Eigen::Matrix3d::Identity()) / 12.0);
+        scan_excess += scan_variance.trace() > 0.0 ? 1 : 0;
+        spread_scan += direct.sensitivity * scan_variance * direct.sensitivity.transpose();
     }
     const Eigen::Matrix6d inverse = rigidity.inverse();
     const Eigen::Matrix6d expected = inverse * spread * inverse;
-    INFO("excess cells " << excess << " of " << cells.size());
+    INFO("excess cells " << excess << ", scan excess " << scan_excess << " of " << cells.size());
     REQUIRE(excess > 5);
+    REQUIRE(scan_excess > 5);
     REQUIRE(terms.coherence_cells == static_cast<int>(cells.size()));
     REQUIRE(terms.coherence_mature == static_cast<int>(cells.size()));
     REQUIRE(terms.coherence_excess == excess);
+    REQUIRE(terms.coherence_scan_excess == scan_excess);
     REQUIRE(terms.coherence_real.isApprox(expected, 1e-8));
+    REQUIRE(terms.coherence_map.isApprox(inverse * spread_map * inverse, 1e-8));
+    REQUIRE(terms.coherence_scan.isApprox(inverse * spread_scan * inverse, 1e-8));
     REQUIRE(isSymmetricPsd(terms.coherence_real));
-    REQUIRE(terms.total.isApprox(terms.registration + terms.coherence_real, 1e-12));
+    REQUIRE(isSymmetricPsd(terms.coherence_map));
+    REQUIRE(isSymmetricPsd(terms.coherence_scan));
+    REQUIRE(terms.total.isApprox(terms.registration + terms.coherence_real + terms.coherence_map +
+                                 terms.coherence_scan, 1e-12));
     // With the doc's 5 cm in the expected scatter, the 2 cm offsets are mostly explained: a smaller term.
     PoseCovarianceConfig doc_config = config;
     doc_config.coherence_sigma = 0.05;

@@ -87,8 +87,12 @@ namespace cio_lio::core {
          *  offset d over its expected scatter. Reads the cells' CoherenceStats (CellModelConfig::track_coherence);
          *  cells without them are skipped. */
         bool coherence_real{false};
-        /** Point noise sigma [m] in the expected scatter (Sigma_c + sigma^2 I) / m of d. The [doc] uses the sigma of
-         *  H0; the ICP's residual_sigma (1 cm) lets the excess along a plane's normal count (TASK.md Task 67). */
+        /** Level L2b (TASK.md Task 68): the "map" term (uncertainty of each cell's mean) and the "scan" term (scatter
+         *  between the scan means a cell received beyond the spread and noise of their points) of [doc] §2.4. */
+        bool coherence_map{false};
+        bool coherence_scan{false};
+        /** Point noise sigma [m] of the coherence terms: (Sigma_c + sigma^2 I) / m in the real term, sigma^2 sum 1/m_s
+         *  in the scan term. The [doc] uses the sigma of H0 (5 cm); Task 67 also evaluated 1 cm. */
         double coherence_sigma{0.05};
         /** nu: weight of the prior V0 in V_hat_c = (B_c + nu V0 I) / (K - 1 + nu). */
         double coherence_prior_weight{2.0};
@@ -130,12 +134,18 @@ namespace cio_lio::core {
          *  and V0 the median over the scan's mature cells of n^T B_c n / (K - 1) (planes) or tr B_c / (3 (K - 1))
          *  (gaussians) ([doc] §2.4). */
         Eigen::Matrix6d coherence_real{Eigen::Matrix6d::Zero()};
+        /** L2b: Sigma_map with V_c = V_hat_c / K, and Sigma_scan with V_c = [V_hat_c - (N_c + sigma^2 sum_s 1/m_s I)
+         *  / K]_+, N_c = sum_s Sigma_s / m_s (CoherenceStats::sampling), propagated as Sigma_real ([doc] §2.4). */
+        Eigen::Matrix6d coherence_map{Eigen::Matrix6d::Zero()};
+        Eigen::Matrix6d coherence_scan{Eigen::Matrix6d::Zero()};
         /** V0 of the scan [m^2] (0 without mature cells). */
         double coherence_prior{0.0};
-        /** Cells with statistics the keypoints fell in; those giving V0; those with a non-zero V_c. */
+        /** Cells with statistics the keypoints fell in; those giving V0; those with a non-zero V_c in the real and
+         *  in the scan term. */
         int coherence_cells{0};
         int coherence_mature{0};
         int coherence_excess{0};
+        int coherence_scan_excess{0};
         /** Wall-clock time of the coherence terms after the pass over the keypoints [ms], part of time_ms. */
         double coherence_time_ms{0.0};
         /** The scan's covariance: the sum of the enabled terms. */

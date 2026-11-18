@@ -219,9 +219,12 @@ namespace cio_lio::core  {
          *  cell's current offset over its expected scatter). The map's cells then keep statistics of the scan
          *  means they receive. */
         bool pose_cov_real = false;
-        /** Point noise sigma [m] in the expected scatter of a cell's current offset (L2a); the [doc] uses
-         *  pose_cov_sigma, 5 cm. */
+        /** Point noise sigma [m] of the coherence terms (L2a real, L2b scan); the [doc] uses pose_cov_sigma, 5 cm. */
         double pose_cov_real_sigma = 0.05;
+        /** Level L2b (Task 68): add the "map" term (uncertainty of each cell's mean) and the "scan" term (scatter
+         *  between the scan means a cell received beyond what the spread and noise of their points explain). */
+        bool pose_cov_map = false;
+        bool pose_cov_scan = false;
     };
     /** Configuration parameters. */
   Config config;

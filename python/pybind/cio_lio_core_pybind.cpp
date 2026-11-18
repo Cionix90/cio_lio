@@ -87,7 +87,9 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readwrite("imu_acc_noise_density", &LIO::Config::imu_acc_noise_density)
       .def_readwrite("imu_gyro_bias_sigma", &LIO::Config::imu_gyro_bias_sigma)
       .def_readwrite("pose_cov_real", &LIO::Config::pose_cov_real)
-      .def_readwrite("pose_cov_real_sigma", &LIO::Config::pose_cov_real_sigma);
+      .def_readwrite("pose_cov_real_sigma", &LIO::Config::pose_cov_real_sigma)
+      .def_readwrite("pose_cov_map", &LIO::Config::pose_cov_map)
+      .def_readwrite("pose_cov_scan", &LIO::Config::pose_cov_scan);
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
   py::class_<LIO::ICPDebugInfo>(m, "_ICPDebugInfo")

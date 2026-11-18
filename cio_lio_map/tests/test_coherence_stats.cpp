@@ -20,12 +20,13 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-// Statistics of the scan means kept by the cell for the pose covariance L2 (TASK.md Task 67).
+// Statistics of the scan means kept by the cell for the pose covariance L2 (TASK.md Tasks 67-68).
 
 #include "cio_lio_map/bonxai_local_map.hpp"
 #include "cio_lio_map/cell_model_config.hpp"
 #include "cio_lio_map/covariance_informed_cell.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <random>
 #include <sophus/se3.hpp>
 #include <vector>
@@ -97,14 +98,28 @@ TEST_CASE("CoherenceStats: B_c from the statistics equals the direct sum over th
         REQUIRE(stats != nullptr);
         REQUIRE(stats->scans == 25);
 
-        // Direct: B_c = sum_s (m_s - mu_c)(m_s - mu_c)^T about the cell's own (point-weighted) mean.
+        // Direct: B_c = sum_s (m_s - mu_c)(m_s - mu_c)^T about the cell's own (point-weighted) mean;
+        // N_c = sum_s Sigma_s / m_s with the unbiased Sigma_s (groups of 2 points or more); sum_s 1 / m_s.
         Eigen::Vector3d means_sum = Eigen::Vector3d::Zero();
         Eigen::Matrix3d direct = Eigen::Matrix3d::Zero();
+        Eigen::Matrix3d sampling = Eigen::Matrix3d::Zero();
+        double inverse_points = 0.0;
         for (const auto& group : groups) {
             const Eigen::Vector3d offset = groupMean(group) - cell.mean();
             direct += offset * offset.transpose();
             means_sum += groupMean(group);
+            const double m = static_cast<double>(group.size());
+            inverse_points += 1.0 / m;
+            if (group.size() >= 2) {
+                Eigen::Matrix3d spread = Eigen::Matrix3d::Zero();
+                for (const Eigen::Vector3d& point : group) {
+                    spread += (point - groupMean(group)) * (point - groupMean(group)).transpose();
+                }
+                sampling += spread / (m - 1.0) / m;
+            }
         }
+        REQUIRE(stats->sampling.isApprox(sampling, 1e-12));
+        REQUIRE(std::abs(stats->inverse_points - inverse_points) < 1e-12);
         const Eigen::Matrix3d from_stats = stats->scatterAbout(cell.mean());
         INFO("map_scan_weight " << scan_weight << "\ndirect\n" << direct << "\nstats\n" << from_stats);
         REQUIRE(from_stats.isApprox(direct, 1e-9));

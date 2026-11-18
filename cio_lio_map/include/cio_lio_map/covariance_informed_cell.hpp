@@ -31,13 +31,18 @@ namespace cio_lio::map {
     // benchmark/covariance/Covarianza_livelli_e_piano.md §2.4): K scans, the mean of the m_s and their scatter about
     // it (Welford, each scan weighing 1). Centred rather than the raw sums sum m_s and sum m_s m_s^T, which in world
     // coordinates hundreds of metres from the origin would cancel to a few digits.
+    // Task 68: also N_c = sum_s Sigma_s / m_s, the sampling variance of each scan mean from the spread Sigma_s of the
+    // scan's m_s points (unbiased, 0 for a single point), and sum_s 1 / m_s.
     struct CoherenceStats
     {
         int scans{0};
         Eigen::Vector3d mean{Eigen::Vector3d::Zero()};
         Eigen::Matrix3d scatter{Eigen::Matrix3d::Zero()};
+        Eigen::Matrix3d sampling{Eigen::Matrix3d::Zero()};
+        double inverse_points{0.0};
 
-        void add(const Eigen::Vector3d& scan_mean);
+        // One scan's group: its mean, the scatter of its points about that mean and their count.
+        void add(const Eigen::Vector3d& scan_mean, const Eigen::Matrix3d& scan_scatter, int points);
         // B_c = sum_s (m_s - center)(m_s - center)^T, e.g. about the cell's current mean.
         Eigen::Matrix3d scatterAbout(const Eigen::Vector3d& center) const;
     };
@@ -117,8 +122,8 @@ namespace cio_lio::map {
 
             static constexpr std::size_t maxPointsPerVoxel = cio_lio::map::kMaxPointsPerVoxel;
         private:
-            // Merges one scan's group into the weighted mean and scatter; returns the group's own mean.
-            Eigen::Vector3d addGroupStatistics(std::span<const Eigen::Vector3d> points, double weight);
+            // Merges one scan's group into the weighted mean and scatter, and into the CoherenceStats when tracked.
+            void addGroupStatistics(std::span<const Eigen::Vector3d> points, double weight);
             void updateInformationModel();
             static double robustWeight(double squared_mahalanobis);
 

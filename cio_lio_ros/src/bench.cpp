@@ -146,6 +146,8 @@ namespace {
         real("imu_gyro_bias_sigma", &LIO::Config::imu_gyro_bias_sigma);
         flag("pose_cov_real", &LIO::Config::pose_cov_real);
         real("pose_cov_real_sigma", &LIO::Config::pose_cov_real_sigma);
+        flag("pose_cov_map", &LIO::Config::pose_cov_map);
+        flag("pose_cov_scan", &LIO::Config::pose_cov_scan);
         return setters;
     }
 
@@ -323,6 +325,10 @@ int main(int argc, char** argv) {
         // non-zero V_c; V0 [m^2]; time of the coherence terms [ms].
         writeUpperTriangleHeader(covariance_dump, "real");
         covariance_dump << ",coh_cells,coh_mature,coh_excess,coh_v0,ms_real";
+        // Task 68 (L2b): Sigma_map, Sigma_scan and the cells with a non-zero scan term.
+        writeUpperTriangleHeader(covariance_dump, "map");
+        writeUpperTriangleHeader(covariance_dump, "scan");
+        covariance_dump << ",coh_scan_excess";
         covariance_dump << '\n';
     }
 
@@ -432,7 +438,10 @@ int main(int argc, char** argv) {
             writeUpperTriangle(covariance_dump, c.coherence_real);
             covariance_dump << ',' << c.coherence_cells << ',' << c.coherence_mature << ',' << c.coherence_excess
                             << ',' << c.coherence_prior << ',' << std::fixed << std::setprecision(4)
-                            << c.coherence_time_ms << '\n';
+                            << c.coherence_time_ms << std::scientific << std::setprecision(12);
+            writeUpperTriangle(covariance_dump, c.coherence_map);
+            writeUpperTriangle(covariance_dump, c.coherence_scan);
+            covariance_dump << ',' << c.coherence_scan_excess << '\n';
         }
         if (++scans == bench.max_scans) {
             stop = true;

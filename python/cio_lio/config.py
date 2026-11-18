@@ -192,6 +192,8 @@ class LIOConfig:
     imu_gyro_bias_sigma: float = 1.3e-3
     pose_cov_real: bool = False
     pose_cov_real_sigma: float = 0.05
+    pose_cov_map: bool = False
+    pose_cov_scan: bool = False
 
     def to_pybind(self) -> _LIOConfig:
         cfg = _LIOConfig()

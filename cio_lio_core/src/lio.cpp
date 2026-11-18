@@ -73,8 +73,8 @@ cio_lio::map::localMapConfiguration configure_map(const LIO::Config& config) {
   cell.map_min_scans = config.map_min_scans;
   cell.map_scan_weight = config.map_scan_weight;
   cell.robust_scale = config.quad_n_robust;
-  // Pose covariance L2 (Task 67): statistics of the scan means, only read by the coherence terms.
-  cell.track_coherence = config.pose_cov && config.pose_cov_real;
+  // Pose covariance L2 (Tasks 67-68): statistics of the scan means, only read by the coherence terms.
+  cell.track_coherence = config.pose_cov && (config.pose_cov_real || config.pose_cov_map || config.pose_cov_scan);
   CovarianceInformedCell::setModelConfig(cell);
 
   return cio_lio::map::localMapConfiguration{.voxel_size = effective_voxel_size(config),
@@ -738,6 +738,8 @@ namespace cio_lio::core {
                                         .velocity_sigma = config.pose_cov_vel_sigma,
                                         .time_offset_sigma = config.pose_cov_dt_sigma},
             .coherence_real = config.pose_cov_real,
+            .coherence_map = config.pose_cov_map,
+            .coherence_scan = config.pose_cov_scan,
             .coherence_sigma = config.pose_cov_real_sigma};
         pose_cov_terms = computePoseCovariance(pre.keypoints, pre.keypoint_times, pre.imu_statistics, map,
                                                candidate_pose, pose_cov_config);
