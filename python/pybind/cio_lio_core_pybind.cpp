@@ -91,7 +91,10 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readwrite("pose_cov_map", &LIO::Config::pose_cov_map)
       .def_readwrite("pose_cov_scan", &LIO::Config::pose_cov_scan)
       .def_readwrite("pose_cov_sandwich", &LIO::Config::pose_cov_sandwich)
-      .def_readwrite("pose_cov_sectors", &LIO::Config::pose_cov_sectors);
+      .def_readwrite("pose_cov_sectors", &LIO::Config::pose_cov_sectors)
+      .def_readwrite("pose_cov_windows", &LIO::Config::pose_cov_windows)
+      .def_readwrite("pose_cov_window_short", &LIO::Config::pose_cov_window_short)
+      .def_readwrite("pose_cov_window_long", &LIO::Config::pose_cov_window_long);
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
   py::class_<LIO::ICPDebugInfo>(m, "_ICPDebugInfo")

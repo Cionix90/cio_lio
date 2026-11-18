@@ -287,6 +287,62 @@ namespace cio_lio::core {
         return positivePart6(0.5 * (sandwich + sandwich.transpose()));
     }
 
+    PoseCovWindow::PoseCovWindow(int scans):
+    m_scans{std::max(scans, 0)},
+    m_poses(static_cast<std::size_t>(m_scans + 1)),
+    m_covariances(static_cast<std::size_t>(m_scans + 1), Eigen::Matrix6d::Zero())
+    {
+    }
+
+    void PoseCovWindow::add(const Sophus::SE3d& pose, const Eigen::Matrix6d& covariance)
+    {
+        if (m_scans <= 0) {
+            return;
+        }
+        const int capacity = m_scans + 1;
+        const Sophus::SE3d inverse = pose.inverse();
+        // Ad(T_mk^-1) = Ad(T_k^-1 T_m): Sophus' Adj() has the [rho; phi] order of the covariances.
+        Eigen::Matrix6d window = covariance;
+        bool leaving_dominates = false;
+        if (m_size > 0) {
+            const Eigen::Matrix6d step = (inverse * m_poses[m_newest]).Adj();
+            window.noalias() += step * m_window * step.transpose();
+        }
+        const int slot = (m_newest + 1) % capacity;
+        if (m_size == capacity) {
+            // The slot holds scan k - D - 1, which leaves the window.
+            const Eigen::Matrix6d leaving = (inverse * m_poses[slot]).Adj();
+            const Eigen::Matrix6d removed = leaving * m_covariances[slot] * leaving.transpose();
+            window -= removed;
+            leaving_dominates = removed.trace() > window.trace();
+        } else {
+            ++m_size;
+        }
+        m_poses[slot] = pose;
+        m_covariances[slot] = covariance;
+        m_newest = slot;
+        if (++m_since_recompute >= m_scans || leaving_dominates) {
+            recompute();
+        } else {
+            m_window = 0.5 * (window + window.transpose());
+        }
+    }
+
+    void PoseCovWindow::recompute()
+    {
+        const int capacity = m_scans + 1;
+        const Sophus::SE3d inverse = m_poses[m_newest].inverse();
+        Eigen::Matrix6d window = Eigen::Matrix6d::Zero();
+        // Oldest to newest.
+        for (int age = m_size - 1; age >= 0; --age) {
+            const int slot = (m_newest - age + capacity) % capacity;
+            const Eigen::Matrix6d adjoint = (inverse * m_poses[slot]).Adj();
+            window.noalias() += adjoint * m_covariances[slot] * adjoint.transpose();
+        }
+        m_window = 0.5 * (window + window.transpose());
+        m_since_recompute = 0;
+    }
+
     PoseCovarianceTerms computePoseCovariance(
         const cio_lio::map::Vector3dVector& keypoints,
         const std::vector<double>& keypoint_times,

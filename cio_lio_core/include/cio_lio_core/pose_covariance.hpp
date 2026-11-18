@@ -29,6 +29,8 @@
 #include <Eigen/Core>
 #include <sophus/se3.hpp>
 
+#include <vector>
+
 // Per-scan covariance of the registered pose (TASK.md, Tasks 65-73; the math is in
 // benchmark/covariance/Covarianza_livelli_e_piano.md, "[doc]" below). The pose is perturbed on the right,
 // T Exp(xi) with xi = [rho; phi] (Sophus order), so every covariance here is in the body frame of the scan.
@@ -172,6 +174,15 @@ namespace cio_lio::core {
         int sectors_used{0};
         /** Wall-clock time of the sandwich after the pass over the keypoints [ms], part of time_ms. */
         double sandwich_time_ms{0.0};
+        /** L5 (TASK.md Task 72): drift covariances Q_k^(D) of the short and long windows (PoseCovWindow), filled by
+         *  the LIO after the scan's covariance; zero when the windows are off. */
+        Eigen::Matrix6d drift_short{Eigen::Matrix6d::Zero()};
+        Eigen::Matrix6d drift_long{Eigen::Matrix6d::Zero()};
+        /** Scans in each window (D + 1 once full). */
+        int drift_short_scans{0};
+        int drift_long_scans{0};
+        /** Wall-clock time of the two window updates [ms], not part of time_ms. */
+        double window_time_ms{0.0};
         /** The scan's covariance: the sum of the enabled terms. */
         Eigen::Matrix6d total{Eigen::Matrix6d::Zero()};
         int correspondences{0};
@@ -214,6 +225,38 @@ namespace cio_lio::core {
     /** [Sigma M Sigma - Sigma]_+ for the registration covariance Sigma and the outer product of the scores M
      *  ([doc] §2.3), positive part by eigen-decomposition. */
     Eigen::Matrix6d sandwichExcess(const Eigen::Matrix6d& registration, const Eigen::Matrix6d& score_outer);
+
+    /** Drift covariance over the last D scans, L5 ([doc] §2.8): every scan moves the map by its own uncertainty,
+     *  with independent increments, so for the poses T_m and covariances Sigma_m (body frame, right perturbation)
+     *  Q_k^(D) = sum_{m=k-D}^{k} Ad(T_mk^-1) Sigma_m Ad(T_mk^-1)^T, T_mk = T_m^-1 T_k, in the body frame of scan k.
+     *  For D = 1 it is the covariance of the relative pose of two consecutive scans.
+     *
+     *  Updated by increment and decrement, Q <- A Q A^T + Sigma_k - A' Sigma_{k-D-1} A'^T with
+     *  A = Ad(T_{k-1,k}^-1) and A' = Ad(T_{k-D-1,k}^-1), on a ring buffer of the last D + 1 (pose, Sigma); the sum
+     *  is recomputed from the buffer every D scans, and whenever the term leaving the window outweighs what stays
+     *  (a scan that was not registered carries pose_cov_cap I), which would otherwise cancel digits. */
+    class PoseCovWindow
+    {
+        public:
+            /** D scans before the newest one; D <= 0 keeps the window off. */
+            explicit PoseCovWindow(int scans);
+            /** The next scan's pose (world from body) and covariance. */
+            void add(const Sophus::SE3d& pose, const Eigen::Matrix6d& covariance);
+            /** Q_k^(D) of the newest scan, over the scans received so far while fewer than D + 1. */
+            const Eigen::Matrix6d& covariance() const { return m_window; }
+            int scans() const { return m_scans; }
+            /** Scans in the window, at most D + 1. */
+            int size() const { return m_size; }
+        private:
+            void recompute();
+            int m_scans;
+            std::vector<Sophus::SE3d> m_poses;
+            std::vector<Eigen::Matrix6d> m_covariances;
+            int m_newest{-1};
+            int m_size{0};
+            int m_since_recompute{0};
+            Eigen::Matrix6d m_window{Eigen::Matrix6d::Zero()};
+    };
 
     /** One pass over the keypoints (body frame, deskewed) at the converged pose, with the ICP's correspondence
      *  search, against the map before it receives the scan. keypoint_times (t_i - t_end <= 0, seconds, one per

@@ -196,6 +196,9 @@ class LIOConfig:
     pose_cov_scan: bool = False
     pose_cov_sandwich: bool = False
     pose_cov_sectors: int = 16
+    pose_cov_windows: bool = False
+    pose_cov_window_short: int = 10
+    pose_cov_window_long: int = 50
 
     def to_pybind(self) -> _LIOConfig:
         cfg = _LIOConfig()

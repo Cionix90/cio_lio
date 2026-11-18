@@ -407,6 +407,24 @@ configurable_parameters = [
         "type": "int",
         "description": "L3: azimuth sectors of the sandwich, in [1, 64].",
     },
+    {
+        "name": "pose_cov_windows",
+        "default": "false",
+        "type": "bool",
+        "description": "Pose covariance L5: drift covariances over the last pose_cov_window_short/_long scans (Task 72).",
+    },
+    {
+        "name": "pose_cov_window_short",
+        "default": "10",
+        "type": "int",
+        "description": "L5: scans of the short drift window.",
+    },
+    {
+        "name": "pose_cov_window_long",
+        "default": "50",
+        "type": "int",
+        "description": "L5: scans of the long drift window.",
+    },
     # lidar per-point timestamp processing parameters
     {
         "name": "lidar_timestamps.multiplier_to_seconds",

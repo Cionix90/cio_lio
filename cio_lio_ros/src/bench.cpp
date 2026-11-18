@@ -151,6 +151,9 @@ namespace {
         flag("pose_cov_scan", &LIO::Config::pose_cov_scan);
         flag("pose_cov_sandwich", &LIO::Config::pose_cov_sandwich);
         integer("pose_cov_sectors", &LIO::Config::pose_cov_sectors);
+        flag("pose_cov_windows", &LIO::Config::pose_cov_windows);
+        integer("pose_cov_window_short", &LIO::Config::pose_cov_window_short);
+        integer("pose_cov_window_long", &LIO::Config::pose_cov_window_long);
         return setters;
     }
 
@@ -339,6 +342,13 @@ int main(int argc, char** argv) {
         writeUpperTriangleHeader(covariance_dump, "msec");
         writeUpperTriangleHeader(covariance_dump, "mpt");
         covariance_dump << ",sand_sectors,ms_sand";
+        // Task 72 (L5): drift covariances Q^(D) of the two windows (q<D>_*, zeros with the windows off), the scans
+        // in each window and the time of their update [ms].
+        const std::string short_window = "q" + std::to_string(config.pose_cov_window_short);
+        const std::string long_window = "q" + std::to_string(config.pose_cov_window_long);
+        writeUpperTriangleHeader(covariance_dump, short_window);
+        writeUpperTriangleHeader(covariance_dump, long_window);
+        covariance_dump << ',' << short_window << "_scans," << long_window << "_scans,ms_window";
         if (config.pose_cov_sandwich) {
             for (int s = 0; s < std::clamp(config.pose_cov_sectors, 1, cio_lio::core::MAX_SECTORS); ++s) {
                 for (int j = 0; j < 6; ++j) {
@@ -464,6 +474,10 @@ int main(int argc, char** argv) {
             writeUpperTriangle(covariance_dump, c.point_outer);
             covariance_dump << ',' << c.sectors_used << ',' << std::fixed << std::setprecision(4) << c.sandwich_time_ms
                             << std::scientific << std::setprecision(12);
+            writeUpperTriangle(covariance_dump, c.drift_short);
+            writeUpperTriangle(covariance_dump, c.drift_long);
+            covariance_dump << ',' << c.drift_short_scans << ',' << c.drift_long_scans << ',' << std::fixed
+                            << std::setprecision(4) << c.window_time_ms << std::scientific << std::setprecision(12);
             if (config.pose_cov_sandwich) {
                 // Rejected scans have no scores: zeros, so every row has the header's columns.
                 const int sectors = std::clamp(config.pose_cov_sectors, 1, cio_lio::core::MAX_SECTORS);

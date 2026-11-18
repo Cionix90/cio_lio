@@ -217,7 +217,9 @@ inline Sophus::SO3d align_accel_to_z_world(const Eigen::Vector3d& accel) {
 
 namespace cio_lio::core {
     LIO::LIO(const Config& config_)
-        : config(config_), map(configure_map(config_)) {
+        : config(config_), map(configure_map(config_)),
+          m_drift_short{config_.pose_cov && config_.pose_cov_windows ? config_.pose_cov_window_short : 0},
+          m_drift_long{config_.pose_cov && config_.pose_cov_windows ? config_.pose_cov_window_long : 0} {
     // Pin TBB's worker pool to config.max_num_threads (0 = leave at TBB default).
     [[maybe_unused]] static const auto tbb_thread_limit = [&] {
         const int threads = config.max_num_threads > 0 ? config.max_num_threads : tbb::this_task_arena::max_concurrency();
@@ -776,6 +778,18 @@ namespace cio_lio::core {
             lidar_state.pose_covariance = pose_cov_terms.valid
                                               ? pose_cov_terms.total
                                               : Eigen::Matrix6d(config.pose_cov_cap * Eigen::Matrix6d::Identity());
+            if (config.pose_cov_windows) {
+                // Task 72 (L5): drift over the last D scans, from every scan's covariance.
+                const auto window_start = std::chrono::steady_clock::now();
+                m_drift_short.add(candidate_pose, lidar_state.pose_covariance);
+                m_drift_long.add(candidate_pose, lidar_state.pose_covariance);
+                pose_cov_terms.drift_short = m_drift_short.covariance();
+                pose_cov_terms.drift_long = m_drift_long.covariance();
+                pose_cov_terms.drift_short_scans = m_drift_short.size();
+                pose_cov_terms.drift_long_scans = m_drift_long.size();
+                pose_cov_terms.window_time_ms =
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - window_start).count();
+            }
             last_pose_cov = pose_cov_terms;
         }
 

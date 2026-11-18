@@ -38,6 +38,7 @@
 #include <cmath>
 #include <map>
 #include <random>
+#include <tuple>
 #include <vector>
 
 using cio_lio::core::computePoseCovariance;
@@ -289,11 +290,13 @@ TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance"
         config.pose_cov_map = level >= 2;
         config.pose_cov_scan = level >= 2;
         config.pose_cov_sandwich = level >= 2;
+        config.pose_cov_windows = level >= 2;
         LIO lio(config);
         // Faces at mid-cell (5.25 m with 0.5 m voxels): on a voxel border the ICP of this toy scene runs away.
         const Vector3dVector cloud = cio_lio::tests::make_hollow_cube(0.1, 5.25);
         std::vector<Sophus::SE3d> poses;
         std::vector<Eigen::Matrix6d> covariances;
+        std::vector<Eigen::Matrix6d> drifts;
         for (int scan = 0; scan < 4; ++scan) {
             const double time = 0.1 * (scan + 1);
             for (int sample = 0; sample < 10; ++sample) {
@@ -310,12 +313,13 @@ TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance"
             lio.register_scan(moved, TimestampVector(moved.size(), seconds(time)));
             poses.push_back(lio.lidar_state.pose);
             covariances.push_back(lio.lidar_state.pose_covariance);
+            drifts.push_back(lio.last_pose_cov.drift_short);
         }
-        return std::make_pair(poses, covariances);
+        return std::make_tuple(poses, covariances, drifts);
     };
-    const auto [poses_off, covariances_off] = run(0);
-    const auto [poses_on, covariances_on] = run(1);
-    const auto [poses_all, covariances_all] = run(2);
+    const auto [poses_off, covariances_off, drifts_off] = run(0);
+    const auto [poses_on, covariances_on, drifts_on] = run(1);
+    const auto [poses_all, covariances_all, drifts_all] = run(2);
     // The cell model configuration is process-wide: leave the default for the other tests.
     CovarianceInformedCell::setModelConfig(CellModelConfig{});
     for (std::size_t i = 0; i < poses_off.size(); ++i) {
@@ -330,6 +334,14 @@ TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance"
         REQUIRE(covariances_on[i].diagonal().minCoeff() > 0.0);
         REQUIRE(isSymmetricPsd(covariances_all[i]));
         REQUIRE(covariances_all[i].diagonal().maxCoeff() < 1e-2);
+        // L5: the short window (D = 10) holds every registered scan so far; the first one only seeds the map.
+        REQUIRE(drifts_on[i].isZero(0.0));
+        Eigen::Matrix6d drift = Eigen::Matrix6d::Zero();
+        for (std::size_t m = 1; m <= i; ++m) {
+            const Eigen::Matrix6d adjoint = (poses_all[i].inverse() * poses_all[m]).Adj();
+            drift += adjoint * covariances_all[m] * adjoint.transpose();
+        }
+        REQUIRE(drifts_all[i].isApprox(drift, 1e-12));
     }
 }
 
@@ -846,4 +858,63 @@ TEST_CASE("L3 Monte Carlo: white noise gives M_sec = H0, a per-sector bias the s
     INFO("normalised excess tr(H0 Delta Sigma_sand) / 6: white " << white.excess << ", biased " << biased.excess);
     REQUIRE(white.excess < 1.0);
     REQUIRE(biased.excess > 5.0 * white.excess);
+}
+
+// ---------------------------------------------------------------- level L5 (TASK.md Task 72)
+
+TEST_CASE("L5: PoseCovWindow equals the direct sum over the last D + 1 scans", "[pose_covariance]") {
+    // A car-like random walk of 500 poses (about 1 m and a few degrees per scan), random covariances of a few mm and
+    // mdeg, and now and then a scan that was not registered (pose_cov_cap I), whose departure from the window
+    // would cancel digits in the decrement.
+    std::mt19937 rng(72);
+    std::normal_distribution<double> normal(0.0, 1.0);
+    std::uniform_real_distribution<double> scale(-6.0, -4.0);
+    constexpr int SCANS = 500;
+    std::vector<Sophus::SE3d> poses;
+    std::vector<Eigen::Matrix6d> covariances;
+    Sophus::SE3d pose(Sophus::SO3d::exp(Eigen::Vector3d(0.1, -0.2, 2.0)), Eigen::Vector3d(120.0, -40.0, 3.0));
+    for (int k = 0; k < SCANS; ++k) {
+        pose = pose * Sophus::SE3d(Sophus::SO3d::exp(Eigen::Vector3d(0.01 * normal(rng), 0.01 * normal(rng),
+                                                                     0.05 * normal(rng))),
+                                   Eigen::Vector3d(1.0 + 0.2 * normal(rng), 0.1 * normal(rng), 0.05 * normal(rng)));
+        poses.push_back(pose);
+        if (k % 97 == 50) {
+            covariances.push_back(CAP * Eigen::Matrix6d::Identity());
+            continue;
+        }
+        Eigen::Matrix6d random;
+        for (int e = 0; e < 36; ++e) {
+            random(e / 6, e % 6) = normal(rng);
+        }
+        covariances.push_back(std::pow(10.0, scale(rng)) * (random * random.transpose() + 0.1 * Eigen::Matrix6d::Identity()));
+    }
+    for (const int scans : {1, 10, 50}) {
+        cio_lio::core::PoseCovWindow window(scans);
+        REQUIRE(window.scans() == scans);
+        double worst = 0.0;
+        for (int k = 0; k < SCANS; ++k) {
+            window.add(poses[k], covariances[k]);
+            Eigen::Matrix6d direct = Eigen::Matrix6d::Zero();
+            for (int m = std::max(0, k - scans); m <= k; ++m) {
+                const Eigen::Matrix6d adjoint = (poses[k].inverse() * poses[m]).Adj();
+                direct += adjoint * covariances[m] * adjoint.transpose();
+            }
+            REQUIRE(window.size() == std::min(k, scans) + 1);
+            worst = std::max(worst, (window.covariance() - direct).norm() / direct.norm());
+            REQUIRE(window.covariance() == window.covariance().transpose());
+        }
+        INFO("D = " << scans << ": worst relative difference " << worst);
+        REQUIRE(worst < 1e-9);
+    }
+    // D = 1 is the covariance of the relative pose of two consecutive scans, Sigma_k + Ad Sigma_{k-1} Ad^T.
+    cio_lio::core::PoseCovWindow pair(1);
+    pair.add(poses[0], covariances[0]);
+    pair.add(poses[1], covariances[1]);
+    const Eigen::Matrix6d adjoint = (poses[0].inverse() * poses[1]).inverse().Adj();
+    REQUIRE(pair.covariance().isApprox(covariances[1] + adjoint * covariances[0] * adjoint.transpose(), 1e-12));
+    // D <= 0: off.
+    cio_lio::core::PoseCovWindow off(0);
+    off.add(poses[0], covariances[0]);
+    REQUIRE(off.size() == 0);
+    REQUIRE(off.covariance().isZero(0.0));
 }

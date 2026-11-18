@@ -230,6 +230,11 @@ namespace cio_lio::core  {
         bool pose_cov_sandwich = false;
         /** Azimuth sectors of the sandwich, in [1, 64]. */
         int pose_cov_sectors = 16;
+        /** Level L5 (Task 72): drift covariances over the last pose_cov_window_short and pose_cov_window_long
+         *  scans (last_pose_cov.drift_short / drift_long); they do not change lidar_state.pose_covariance. */
+        bool pose_cov_windows = false;
+        int pose_cov_window_short = 10;
+        int pose_cov_window_long = 50;
     };
     /** Configuration parameters. */
   Config config;
@@ -438,6 +443,11 @@ private:
    *  (tests, offline determinism via register_scan()). Does NOT guard `map` -- align_and_update() is the only
    *  phase that touches it, so no new synchronization is needed there beyond BaseNode::local_map_mutex. */
   std::mutex _state_mutex;
+
+  /** Pose covariance L5 (Task 72): drift windows over the last pose_cov_window_short / _long scans, fed with
+   *  lidar_state.pose_covariance under _state_mutex; off (D = 0) unless pose_cov and pose_cov_windows. */
+  PoseCovWindow m_drift_short;
+  PoseCovWindow m_drift_long;
 
   /** Task 45: raw IMU samples accumulated since the last LiDAR scan, populated by
    *  add_imu_measurement() alongside interval_stats, replayed by integrate_dense() in
