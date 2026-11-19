@@ -81,6 +81,14 @@ cio_lio::map::localMapConfiguration configure_map(const LIO::Config& config) {
                                              .clip_every = config.map_clip_every};
 }
 
+// Task 75: sigma per metre of the windows' systematic drift, [translation; roll, pitch, yaw] (PoseCovWindow).
+Eigen::Vector6d drift_rates(const LIO::Config& config) {
+  Eigen::Vector6d rates;
+  rates << config.pose_cov_drift_trans, config.pose_cov_drift_trans, config.pose_cov_drift_trans,
+      config.pose_cov_drift_roll, config.pose_cov_drift_pitch, config.pose_cov_drift_yaw;
+  return rates;
+}
+
 // Task 73 (I3): a non-null `cells` (one entry per point of `frame`) receives the cell each point was associated
 // with in this iteration, nullptr where it had none; the system is the same either way.
 CountedLinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
@@ -233,8 +241,10 @@ inline Sophus::SO3d align_accel_to_z_world(const Eigen::Vector3d& accel) {
 namespace cio_lio::core {
     LIO::LIO(const Config& config_)
         : config(config_), map(configure_map(config_)),
-          m_drift_short{config_.pose_cov && config_.pose_cov_windows ? config_.pose_cov_window_short : 0},
-          m_drift_long{config_.pose_cov && config_.pose_cov_windows ? config_.pose_cov_window_long : 0} {
+          m_drift_short{config_.pose_cov && config_.pose_cov_windows ? config_.pose_cov_window_short : 0,
+                        drift_rates(config_)},
+          m_drift_long{config_.pose_cov && config_.pose_cov_windows ? config_.pose_cov_window_long : 0,
+                       drift_rates(config_)} {
     // Pin TBB's worker pool to config.max_num_threads (0 = leave at TBB default).
     [[maybe_unused]] static const auto tbb_thread_limit = [&] {
         const int threads = config.max_num_threads > 0 ? config.max_num_threads : tbb::this_task_arena::max_concurrency();

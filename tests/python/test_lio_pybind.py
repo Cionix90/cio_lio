@@ -54,6 +54,13 @@ def test_pose_covariance_exposed():
     # read as 6x6 numpy arrays (all zero before the first scan).
     config = LIOConfig(pose_cov=True, pose_cov_imu=True, pose_cov_windows=True)
     assert config.pose_cov_debug is False
+    # Task 75: the windows' systematic drift, off by default.
+    assert config.pose_cov_drift_trans == 0.0 and config.pose_cov_drift_pitch == 0.0
+    config.pose_cov_drift_trans = 1e-3
+    config.pose_cov_drift_pitch = 2.6e-5
+    cpp_config = config.to_pybind()
+    assert cpp_config.pose_cov_drift_trans == 1e-3 and cpp_config.pose_cov_drift_pitch == 2.6e-5
+    assert cpp_config.pose_cov_drift_roll == 0.0 and cpp_config.pose_cov_drift_yaw == 0.0
     lio_obj = LIO(config)
     assert lio_obj.pose_covariance().shape == (6, 6)
     terms = lio_obj.last_pose_cov()

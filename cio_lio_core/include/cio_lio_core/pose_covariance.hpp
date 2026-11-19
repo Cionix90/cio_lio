@@ -162,27 +162,47 @@ namespace cio_lio::core {
      *  Updated by increment and decrement, Q <- A Q A^T + Sigma_k - A' Sigma_{k-D-1} A'^T with
      *  A = Ad(T_{k-1,k}^-1) and A' = Ad(T_{k-D-1,k}^-1), on a ring buffer of the last D + 1 (pose, Sigma); the sum
      *  is recomputed from the buffer every D scans, and whenever the term leaving the window outweighs what stays
-     *  (a scan that was not registered carries pose_cov_cap I), which would otherwise cancel digits. */
+     *  (a scan that was not registered carries pose_cov_cap I), which would otherwise cancel digits.
+     *
+     *  Systematic drift (TASK.md Task 75): the independent increments grow as sqrt(D), a bias as D. With
+     *  drift_rates (sigma per metre travelled of a body-frame bias b, [translation m/m; rotation rad/m], unknown and
+     *  constant over the window, b ~ N(0, diag(drift_rates)^2)) the window adds G Sigma_b G^T, with
+     *  G = sum_{m=k-D+1}^{k} Ad(T_mk^-1) ds_m and ds_m = |t_m - t_{m-1}| the length of the increment into scan m
+     *  (the oldest scan of the window only anchors it). The rotation part grows with the distance and, through the
+     *  adjoint, couples into the translation. G is updated like Q, G <- A G + ds_k I - Ad(T_{k-D,k}^-1) ds_{k-D},
+     *  and recomputed with it; zero rates leave the window as without them, bit for bit. */
     class PoseCovWindow
     {
         public:
             /** D scans before the newest one; D <= 0 keeps the window off. */
-            explicit PoseCovWindow(int scans);
+            explicit PoseCovWindow(int scans, const Eigen::Vector6d& drift_rates = Eigen::Vector6d::Zero());
             /** The next scan's pose (world from body) and covariance. */
             void add(const Sophus::SE3d& pose, const Eigen::Matrix6d& covariance);
-            /** Q_k^(D) of the newest scan, over the scans received so far while fewer than D + 1. */
+            /** Q_k^(D) of the newest scan, over the scans received so far while fewer than D + 1, plus the
+             *  systematic drift G Sigma_b G^T when drift_rates are not zero. */
             const Eigen::Matrix6d& covariance() const { return m_window; }
+            /** The independent increments alone, sum_m Ad Sigma_m Ad^T. */
+            const Eigen::Matrix6d& increments() const { return m_increments; }
+            /** G, zero without drift rates. */
+            const Eigen::Matrix6d& driftGain() const { return m_drift_gain; }
             int scans() const { return m_scans; }
             /** Scans in the window, at most D + 1. */
             int size() const { return m_size; }
         private:
             void recompute();
+            void combine();
             int m_scans;
+            Eigen::Vector6d m_drift_variances;
+            bool m_drift;
             std::vector<Sophus::SE3d> m_poses;
             std::vector<Eigen::Matrix6d> m_covariances;
+            /** ds of each scan: distance from the scan received before it (0 for the first). */
+            std::vector<double> m_steps;
             int m_newest{-1};
             int m_size{0};
             int m_since_recompute{0};
+            Eigen::Matrix6d m_increments{Eigen::Matrix6d::Zero()};
+            Eigen::Matrix6d m_drift_gain{Eigen::Matrix6d::Zero()};
             Eigen::Matrix6d m_window{Eigen::Matrix6d::Zero()};
     };
 

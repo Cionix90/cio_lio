@@ -89,6 +89,10 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readwrite("pose_cov_windows", &LIO::Config::pose_cov_windows)
       .def_readwrite("pose_cov_window_short", &LIO::Config::pose_cov_window_short)
       .def_readwrite("pose_cov_window_long", &LIO::Config::pose_cov_window_long)
+      .def_readwrite("pose_cov_drift_trans", &LIO::Config::pose_cov_drift_trans)
+      .def_readwrite("pose_cov_drift_roll", &LIO::Config::pose_cov_drift_roll)
+      .def_readwrite("pose_cov_drift_pitch", &LIO::Config::pose_cov_drift_pitch)
+      .def_readwrite("pose_cov_drift_yaw", &LIO::Config::pose_cov_drift_yaw)
       .def_readwrite("pose_cov_debug", &LIO::Config::pose_cov_debug)
       .def_readwrite("pose_cov_icp_associations", &LIO::Config::pose_cov_icp_associations);
 

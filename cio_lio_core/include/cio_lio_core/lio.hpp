@@ -222,6 +222,13 @@ namespace cio_lio::core  {
         bool pose_cov_windows = false;
         int pose_cov_window_short = 10;
         int pose_cov_window_long = 50;
+        /** Task 75: systematic drift per metre travelled in the L5 windows, the sigma of a body-frame bias unknown
+         *  and constant over each window (PoseCovWindow): translation [m/m, isotropic] and roll / pitch / yaw
+         *  [rad/m]. Zero keeps the windows as in Task 72. */
+        double pose_cov_drift_trans = 0.0;
+        double pose_cov_drift_roll = 0.0;
+        double pose_cov_drift_pitch = 0.0;
+        double pose_cov_drift_yaw = 0.0;
         /** Diagnostics of the pose covariance (Task 73): H0 without the robust weight and the window timer in
          *  last_pose_cov. The covariance itself does not change. */
         bool pose_cov_debug = false;

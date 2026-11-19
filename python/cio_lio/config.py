@@ -193,6 +193,10 @@ class LIOConfig:
     pose_cov_windows: bool = False
     pose_cov_window_short: int = 10
     pose_cov_window_long: int = 50
+    pose_cov_drift_trans: float = 0.0
+    pose_cov_drift_roll: float = 0.0
+    pose_cov_drift_pitch: float = 0.0
+    pose_cov_drift_yaw: float = 0.0
     pose_cov_debug: bool = False
     pose_cov_icp_associations: bool = False
 

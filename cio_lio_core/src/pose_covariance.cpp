@@ -167,10 +167,13 @@ namespace cio_lio::core {
                noise.time_offset_sigma * noise.time_offset_sigma * angular_rate_slope * angular_rate_slope.transpose();
     }
 
-    PoseCovWindow::PoseCovWindow(int scans):
+    PoseCovWindow::PoseCovWindow(int scans, const Eigen::Vector6d& drift_rates):
     m_scans{std::max(scans, 0)},
+    m_drift_variances{drift_rates.cwiseAbs2()},
+    m_drift{m_scans > 0 && (drift_rates.array() != 0.0).any()},
     m_poses(static_cast<std::size_t>(m_scans + 1)),
-    m_covariances(static_cast<std::size_t>(m_scans + 1), Eigen::Matrix6d::Zero())
+    m_covariances(static_cast<std::size_t>(m_scans + 1), Eigen::Matrix6d::Zero()),
+    m_steps(static_cast<std::size_t>(m_scans + 1), 0.0)
     {
     }
 
@@ -184,9 +187,16 @@ namespace cio_lio::core {
         // Ad(T_mk^-1) = Ad(T_k^-1 T_m): Sophus' Adj() has the [rho; phi] order of the covariances.
         Eigen::Matrix6d window = covariance;
         bool leaving_dominates = false;
+        double step_length = 0.0;
+        Eigen::Matrix6d gain = Eigen::Matrix6d::Zero();
         if (m_size > 0) {
             const Eigen::Matrix6d step = (inverse * m_poses[m_newest]).Adj();
-            window.noalias() += step * m_window * step.transpose();
+            window.noalias() += step * m_increments * step.transpose();
+            if (m_drift) {
+                step_length = (pose.translation() - m_poses[m_newest].translation()).norm();
+                gain.noalias() = step * m_drift_gain;
+                gain.diagonal().array() += step_length;
+            }
         }
         const int slot = (m_newest + 1) % capacity;
         if (m_size == capacity) {
@@ -195,17 +205,25 @@ namespace cio_lio::core {
             const Eigen::Matrix6d removed = leaving * m_covariances[slot] * leaving.transpose();
             window -= removed;
             leaving_dominates = removed.trace() > window.trace();
+            if (m_drift) {
+                // Scan k - D, next in the ring, becomes the oldest: its increment leaves G.
+                const int oldest = (slot + 1) % capacity;
+                gain.noalias() -= m_steps[oldest] * (inverse * m_poses[oldest]).Adj();
+            }
         } else {
             ++m_size;
         }
         m_poses[slot] = pose;
         m_covariances[slot] = covariance;
+        m_steps[slot] = step_length;
         m_newest = slot;
         if (++m_since_recompute >= m_scans || leaving_dominates) {
             recompute();
         } else {
-            m_window = 0.5 * (window + window.transpose());
+            m_increments = 0.5 * (window + window.transpose());
+            m_drift_gain = gain;
         }
+        combine();
     }
 
     void PoseCovWindow::recompute()
@@ -213,14 +231,30 @@ namespace cio_lio::core {
         const int capacity = m_scans + 1;
         const Sophus::SE3d inverse = m_poses[m_newest].inverse();
         Eigen::Matrix6d window = Eigen::Matrix6d::Zero();
-        // Oldest to newest.
+        Eigen::Matrix6d gain = Eigen::Matrix6d::Zero();
+        // Oldest to newest; the oldest scan's own increment is outside the window.
         for (int age = m_size - 1; age >= 0; --age) {
             const int slot = (m_newest - age + capacity) % capacity;
             const Eigen::Matrix6d adjoint = (inverse * m_poses[slot]).Adj();
             window.noalias() += adjoint * m_covariances[slot] * adjoint.transpose();
+            if (m_drift && age < m_size - 1) {
+                gain.noalias() += m_steps[slot] * adjoint;
+            }
         }
-        m_window = 0.5 * (window + window.transpose());
+        m_increments = 0.5 * (window + window.transpose());
+        m_drift_gain = gain;
         m_since_recompute = 0;
+    }
+
+    void PoseCovWindow::combine()
+    {
+        if (!m_drift) {
+            m_window = m_increments;
+            return;
+        }
+        const Eigen::Matrix6d window =
+            m_increments + m_drift_gain * m_drift_variances.asDiagonal() * m_drift_gain.transpose();
+        m_window = 0.5 * (window + window.transpose());
     }
 
     PoseCovarianceTerms computePoseCovariance(

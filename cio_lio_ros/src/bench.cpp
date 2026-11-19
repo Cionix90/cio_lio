@@ -148,6 +148,10 @@ namespace {
         flag("pose_cov_windows", &LIO::Config::pose_cov_windows);
         integer("pose_cov_window_short", &LIO::Config::pose_cov_window_short);
         integer("pose_cov_window_long", &LIO::Config::pose_cov_window_long);
+        real("pose_cov_drift_trans", &LIO::Config::pose_cov_drift_trans);
+        real("pose_cov_drift_roll", &LIO::Config::pose_cov_drift_roll);
+        real("pose_cov_drift_pitch", &LIO::Config::pose_cov_drift_pitch);
+        real("pose_cov_drift_yaw", &LIO::Config::pose_cov_drift_yaw);
         flag("pose_cov_debug", &LIO::Config::pose_cov_debug);
         flag("pose_cov_icp_associations", &LIO::Config::pose_cov_icp_associations);
         return setters;
@@ -326,7 +330,8 @@ int main(int argc, char** argv) {
         }
         covariance_dump << ",alpha_0,alpha_1,alpha_2,acc_0,acc_1,acc_2,scan_T";
         // Task 72 (L5): drift covariances Q^(D) of the two windows (q<D>_*, zeros with the windows off), the scans
-        // in each window and the time of their update [ms].
+        // in each window and the time of their update [ms]. With pose_cov_drift_* (Task 75) they include the
+        // systematic drift G Sigma_b G^T.
         const std::string short_window = "q" + std::to_string(config.pose_cov_window_short);
         const std::string long_window = "q" + std::to_string(config.pose_cov_window_long);
         writeUpperTriangleHeader(covariance_dump, short_window);

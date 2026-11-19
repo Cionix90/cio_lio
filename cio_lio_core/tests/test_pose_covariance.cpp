@@ -277,7 +277,8 @@ TEST_CASE("Monte Carlo: the scatter of the registered pose matches Sigma_reg", "
 }
 
 TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance", "[pose_covariance]") {
-    // Levels: 0 off, 1 L0, 2 L0 + L1 + L5 with the diagnostics, 3 the same reusing the ICP's associations (I3).
+    // Levels: 0 off, 1 L0, 2 L0 + L1 + L5 with the diagnostics, 3 the same reusing the ICP's associations (I3),
+    // 4 level 2 with the windows' systematic drift (Task 75).
     const auto run = [](int level) {
         LIO::Config config;
         config.voxel_size = VOXEL;
@@ -290,7 +291,11 @@ TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance"
         config.pose_cov_imu = level >= 2;
         config.pose_cov_windows = level >= 2;
         config.pose_cov_debug = level >= 2;
-        config.pose_cov_icp_associations = level >= 3;
+        config.pose_cov_icp_associations = level == 3;
+        if (level >= 4) {
+            config.pose_cov_drift_trans = 1e-3;
+            config.pose_cov_drift_pitch = 2.6e-5;
+        }
         LIO lio(config);
         // Faces at mid-cell (5.25 m with 0.5 m voxels): on a voxel border the ICP of this toy scene runs away.
         const Vector3dVector cloud = cio_lio::tests::make_hollow_cube(0.1, 5.25);
@@ -321,12 +326,16 @@ TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance"
     const auto [poses_on, covariances_on, drifts_on] = run(1);
     const auto [poses_all, covariances_all, drifts_all] = run(2);
     const auto [poses_reuse, covariances_reuse, drifts_reuse] = run(3);
+    const auto [poses_bias, covariances_bias, drifts_bias] = run(4);
     // The cell model configuration is process-wide: leave the default for the other tests.
     CovarianceInformedCell::setModelConfig(CellModelConfig{});
     for (std::size_t i = 0; i < poses_off.size(); ++i) {
         REQUIRE(poses_on[i].matrix() == poses_off[i].matrix());
         REQUIRE(poses_all[i].matrix() == poses_off[i].matrix());
         REQUIRE(poses_reuse[i].matrix() == poses_off[i].matrix());
+        // Task 75: the drift term only enters the windows.
+        REQUIRE(poses_bias[i].matrix() == poses_off[i].matrix());
+        REQUIRE(covariances_bias[i].isApprox(covariances_all[i], 1e-12));
         REQUIRE(covariances_off[i].isZero(0.0));
         // I3: the last ICP step is far below a cell, so the ICP's cells are the final pose's: the same covariance.
         REQUIRE(covariances_reuse[i].isApprox(covariances_all[i], 1e-12));
@@ -346,6 +355,19 @@ TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance"
             drift += adjoint * covariances_all[m] * adjoint.transpose();
         }
         REQUIRE(drifts_all[i].isApprox(drift, 1e-12));
+        // Level 4: plus G Sigma_b G^T, G over the increments into scans 2..i (scan 1 anchors the window).
+        Eigen::Matrix6d gain = Eigen::Matrix6d::Zero();
+        for (std::size_t m = 2; m <= i; ++m) {
+            const double step = (poses_bias[m].translation() - poses_bias[m - 1].translation()).norm();
+            gain += step * (poses_bias[i].inverse() * poses_bias[m]).Adj();
+        }
+        Eigen::Vector6d variances;
+        variances << 1e-6, 1e-6, 1e-6, 0.0, 2.6e-5 * 2.6e-5, 0.0;
+        const Eigen::Matrix6d expected = drift + gain * variances.asDiagonal() * gain.transpose();
+        REQUIRE(drifts_bias[i].isApprox(expected, 1e-12));
+        if (i >= 2) {
+            REQUIRE(drifts_bias[i](4, 4) > drifts_all[i](4, 4));
+        }
     }
 }
 
@@ -498,6 +520,93 @@ TEST_CASE("L5: PoseCovWindow equals the direct sum over the last D + 1 scans", "
     off.add(poses[0], covariances[0]);
     REQUIRE(off.size() == 0);
     REQUIRE(off.covariance().isZero(0.0));
+}
+
+// ---------------------------------------------------------------- L5 systematic drift (TASK.md Task 75)
+
+TEST_CASE("L5 drift: the window adds G Sigma_b G^T over the last D increments", "[pose_covariance]") {
+    // The random walk of the L5 test, with its unregistered scans; drift rates of the order of the Odyssey ones.
+    std::mt19937 rng(75);
+    std::normal_distribution<double> normal(0.0, 1.0);
+    std::uniform_real_distribution<double> scale(-6.0, -4.0);
+    constexpr int SCANS = 500;
+    std::vector<Sophus::SE3d> poses;
+    std::vector<Eigen::Matrix6d> covariances;
+    Sophus::SE3d pose(Sophus::SO3d::exp(Eigen::Vector3d(0.1, -0.2, 2.0)), Eigen::Vector3d(120.0, -40.0, 3.0));
+    for (int k = 0; k < SCANS; ++k) {
+        pose = pose * Sophus::SE3d(Sophus::SO3d::exp(Eigen::Vector3d(0.01 * normal(rng), 0.01 * normal(rng),
+                                                                     0.05 * normal(rng))),
+                                   Eigen::Vector3d(1.0 + 0.2 * normal(rng), 0.1 * normal(rng), 0.05 * normal(rng)));
+        poses.push_back(pose);
+        if (k % 97 == 50) {
+            covariances.push_back(CAP * Eigen::Matrix6d::Identity());
+            continue;
+        }
+        Eigen::Matrix6d random;
+        for (int e = 0; e < 36; ++e) {
+            random(e / 6, e % 6) = normal(rng);
+        }
+        covariances.push_back(std::pow(10.0, scale(rng)) * (random * random.transpose() + 0.1 * Eigen::Matrix6d::Identity()));
+    }
+    Eigen::Vector6d rates;
+    rates << 1e-3, 1e-3, 1e-3, 1e-5, 2.6e-5, 5e-6;
+    for (const int scans : {1, 10, 50}) {
+        cio_lio::core::PoseCovWindow plain(scans);
+        cio_lio::core::PoseCovWindow zero(scans, Eigen::Vector6d::Zero());
+        cio_lio::core::PoseCovWindow window(scans, rates);
+        double worst = 0.0;
+        double worst_gain = 0.0;
+        for (int k = 0; k < SCANS; ++k) {
+            plain.add(poses[k], covariances[k]);
+            zero.add(poses[k], covariances[k]);
+            window.add(poses[k], covariances[k]);
+            // Zero rates are the window of Task 72, and the independent part of the drift window is too, bit for bit.
+            REQUIRE(zero.covariance() == plain.covariance());
+            REQUIRE(zero.driftGain().isZero(0.0));
+            REQUIRE(window.increments() == plain.covariance());
+            Eigen::Matrix6d gain = Eigen::Matrix6d::Zero();
+            for (int m = std::max(0, k - scans) + 1; m <= k; ++m) {
+                const double step = (poses[m].translation() - poses[m - 1].translation()).norm();
+                gain += step * (poses[k].inverse() * poses[m]).Adj();
+            }
+            const Eigen::Matrix6d direct =
+                plain.covariance() + gain * rates.cwiseAbs2().asDiagonal() * gain.transpose();
+            if (k > 0) {
+                worst_gain = std::max(worst_gain, (window.driftGain() - gain).norm() / gain.norm());
+            }
+            worst = std::max(worst, (window.covariance() - direct).norm() / direct.norm());
+            REQUIRE(window.covariance() == window.covariance().transpose());
+            REQUIRE(isSymmetricPsd(window.covariance() - plain.covariance()));
+        }
+        INFO("D = " << scans << ": worst relative difference " << worst << ", of G " << worst_gain);
+        REQUIRE(worst < 1e-9);
+        REQUIRE(worst_gain < 1e-9);
+    }
+}
+
+TEST_CASE("L5 drift: straight line, the pitch bias grows with the distance and couples into z", "[pose_covariance]") {
+    // Poses every s metres along x, no rotation, no independent covariance, a pitch bias sigma per metre. Over the
+    // D increments into scan k: G's pitch column has s D in pitch and -s^2 D (D - 1) / 2 in z (each increment m
+    // tilts the path from m to k, (k - m) s long).
+    constexpr double STEP = 1.2;
+    constexpr double SIGMA = 2.6e-5;
+    Eigen::Vector6d rates = Eigen::Vector6d::Zero();
+    rates(4) = SIGMA;
+    for (const int scans : {1, 5, 10, 50}) {
+        cio_lio::core::PoseCovWindow window(scans, rates);
+        for (int k = 0; k < 3 * scans + 7; ++k) {
+            window.add(Sophus::SE3d(Sophus::SO3d(), Eigen::Vector3d(STEP * k, 0.0, 0.0)), Eigen::Matrix6d::Zero());
+        }
+        const double d = scans;
+        const double pitch = SIGMA * STEP * d;
+        const double z = -SIGMA * STEP * STEP * d * (d - 1.0) / 2.0;
+        Eigen::Matrix6d expected = Eigen::Matrix6d::Zero();
+        expected(4, 4) = pitch * pitch;
+        expected(2, 2) = z * z;
+        expected(2, 4) = expected(4, 2) = z * pitch;
+        INFO("D = " << scans << "\n" << window.covariance());
+        REQUIRE((window.covariance() - expected).norm() <= 1e-12 * expected.norm());
+    }
 }
 
 // ---------------------------------------------------------------- production pass (TASK.md Task 73)

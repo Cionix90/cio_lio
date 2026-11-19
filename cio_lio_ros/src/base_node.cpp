@@ -80,6 +80,10 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    pose_cov_windows,
                                    pose_cov_window_short,
                                    pose_cov_window_long,
+                                   pose_cov_drift_trans,
+                                   pose_cov_drift_roll,
+                                   pose_cov_drift_pitch,
+                                   pose_cov_drift_yaw,
                                    pose_cov_debug,
                                    pose_cov_icp_associations)
 } // namespace cio_lio::core
@@ -216,6 +220,12 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
       node->declare_parameter<int>("pose_cov_window_short", lio_config.pose_cov_window_short);
   lio_config.pose_cov_window_long =
       node->declare_parameter<int>("pose_cov_window_long", lio_config.pose_cov_window_long);
+  lio_config.pose_cov_drift_trans =
+      node->declare_parameter<double>("pose_cov_drift_trans", lio_config.pose_cov_drift_trans);
+  lio_config.pose_cov_drift_roll = node->declare_parameter<double>("pose_cov_drift_roll", lio_config.pose_cov_drift_roll);
+  lio_config.pose_cov_drift_pitch =
+      node->declare_parameter<double>("pose_cov_drift_pitch", lio_config.pose_cov_drift_pitch);
+  lio_config.pose_cov_drift_yaw = node->declare_parameter<double>("pose_cov_drift_yaw", lio_config.pose_cov_drift_yaw);
   lio_config.pose_cov_debug = node->declare_parameter<bool>("pose_cov_debug", lio_config.pose_cov_debug);
   lio_config.pose_cov_icp_associations =
       node->declare_parameter<bool>("pose_cov_icp_associations", lio_config.pose_cov_icp_associations);

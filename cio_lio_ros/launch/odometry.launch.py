@@ -390,6 +390,30 @@ configurable_parameters = [
         "description": "L5: scans of the long drift window.",
     },
     {
+        "name": "pose_cov_drift_trans",
+        "default": "0.0",
+        "type": "float",
+        "description": "L5: sigma of the windows' systematic translation drift per metre travelled [m/m] (Task 75).",
+    },
+    {
+        "name": "pose_cov_drift_roll",
+        "default": "0.0",
+        "type": "float",
+        "description": "L5: sigma of the windows' systematic roll drift per metre travelled [rad/m] (Task 75).",
+    },
+    {
+        "name": "pose_cov_drift_pitch",
+        "default": "0.0",
+        "type": "float",
+        "description": "L5: sigma of the windows' systematic pitch drift per metre travelled [rad/m] (Task 75).",
+    },
+    {
+        "name": "pose_cov_drift_yaw",
+        "default": "0.0",
+        "type": "float",
+        "description": "L5: sigma of the windows' systematic yaw drift per metre travelled [rad/m] (Task 75).",
+    },
+    {
         "name": "pose_cov_debug",
         "default": "false",
         "type": "bool",
