@@ -372,42 +372,6 @@ configurable_parameters = [
         "description": "L1: gyroscope bias sigma [rad/s].",
     },
     {
-        "name": "pose_cov_real",
-        "default": "false",
-        "type": "bool",
-        "description": "Pose covariance L2a: add the 'real' coherence term between scan and cells (Task 67).",
-    },
-    {
-        "name": "pose_cov_real_sigma",
-        "default": "0.05",
-        "type": "float",
-        "description": "L2a/L2b: point noise sigma [m] of the coherence terms (real, scan).",
-    },
-    {
-        "name": "pose_cov_map",
-        "default": "false",
-        "type": "bool",
-        "description": "Pose covariance L2b: add the 'map' term, the uncertainty of each cell's mean (Task 68).",
-    },
-    {
-        "name": "pose_cov_scan",
-        "default": "false",
-        "type": "bool",
-        "description": "Pose covariance L2b: add the 'scan' term, the unexplained scatter between scan means (Task 68).",
-    },
-    {
-        "name": "pose_cov_sandwich",
-        "default": "false",
-        "type": "bool",
-        "description": "Pose covariance L3: add the sector sandwich, errors shared by the points of an azimuth sector (Task 70).",
-    },
-    {
-        "name": "pose_cov_sectors",
-        "default": "16",
-        "type": "int",
-        "description": "L3: azimuth sectors of the sandwich, in [1, 64].",
-    },
-    {
         "name": "pose_cov_windows",
         "default": "false",
         "type": "bool",
@@ -424,6 +388,18 @@ configurable_parameters = [
         "default": "50",
         "type": "int",
         "description": "L5: scans of the long drift window.",
+    },
+    {
+        "name": "pose_cov_debug",
+        "default": "false",
+        "type": "bool",
+        "description": "Pose covariance diagnostics: H0 without the robust weight and the window timer (Task 73).",
+    },
+    {
+        "name": "pose_cov_icp_associations",
+        "default": "false",
+        "type": "bool",
+        "description": "Pose covariance I3: reuse the ICP's last associations instead of a new map search (Task 73).",
     },
     # lidar per-point timestamp processing parameters
     {

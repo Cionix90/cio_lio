@@ -86,15 +86,11 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readwrite("imu_gyro_noise_density", &LIO::Config::imu_gyro_noise_density)
       .def_readwrite("imu_acc_noise_density", &LIO::Config::imu_acc_noise_density)
       .def_readwrite("imu_gyro_bias_sigma", &LIO::Config::imu_gyro_bias_sigma)
-      .def_readwrite("pose_cov_real", &LIO::Config::pose_cov_real)
-      .def_readwrite("pose_cov_real_sigma", &LIO::Config::pose_cov_real_sigma)
-      .def_readwrite("pose_cov_map", &LIO::Config::pose_cov_map)
-      .def_readwrite("pose_cov_scan", &LIO::Config::pose_cov_scan)
-      .def_readwrite("pose_cov_sandwich", &LIO::Config::pose_cov_sandwich)
-      .def_readwrite("pose_cov_sectors", &LIO::Config::pose_cov_sectors)
       .def_readwrite("pose_cov_windows", &LIO::Config::pose_cov_windows)
       .def_readwrite("pose_cov_window_short", &LIO::Config::pose_cov_window_short)
-      .def_readwrite("pose_cov_window_long", &LIO::Config::pose_cov_window_long);
+      .def_readwrite("pose_cov_window_long", &LIO::Config::pose_cov_window_long)
+      .def_readwrite("pose_cov_debug", &LIO::Config::pose_cov_debug)
+      .def_readwrite("pose_cov_icp_associations", &LIO::Config::pose_cov_icp_associations);
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
   py::class_<LIO::ICPDebugInfo>(m, "_ICPDebugInfo")
@@ -116,6 +112,27 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readonly("map_update_time_ms", &LIO::ICPDebugInfo::map_update_time_ms)
       .def_readonly("decoupled_preprocess_time_ms", &LIO::ICPDebugInfo::decoupled_preprocess_time_ms);
 #endif
+
+  // Task 73: the pose covariance terms of the last scan (config.pose_cov). Body frame, right perturbation, [rho; phi]
+  // order; the matrices read as numpy arrays. registration_unweighted is filled only with pose_cov_debug.
+  py::class_<PoseCovarianceTerms>(m, "_PoseCovarianceTerms")
+      .def_readonly("valid", &PoseCovarianceTerms::valid)
+      .def_readonly("total", &PoseCovarianceTerms::total)
+      .def_readonly("registration", &PoseCovarianceTerms::registration)
+      .def_readonly("deskew_imu", &PoseCovarianceTerms::deskew_imu)
+      .def_readonly("drift_short", &PoseCovarianceTerms::drift_short)
+      .def_readonly("drift_long", &PoseCovarianceTerms::drift_long)
+      .def_readonly("drift_short_scans", &PoseCovarianceTerms::drift_short_scans)
+      .def_readonly("drift_long_scans", &PoseCovarianceTerms::drift_long_scans)
+      .def_readonly("rigidity", &PoseCovarianceTerms::rigidity)
+      .def_readonly("information", &PoseCovarianceTerms::information)
+      .def_readonly("velocity_sensitivity", &PoseCovarianceTerms::velocity_sensitivity)
+      .def_readonly("angular_velocity_sensitivity", &PoseCovarianceTerms::angular_velocity_sensitivity)
+      .def_readonly("correspondences", &PoseCovarianceTerms::correspondences)
+      .def_readonly("planes", &PoseCovarianceTerms::planes)
+      .def_readonly("gaussians", &PoseCovarianceTerms::gaussians)
+      .def_readonly("time_ms", &PoseCovarianceTerms::time_ms)
+      .def_readonly("registration_unweighted", &PoseCovarianceTerms::registration_unweighted);
 
   py::class_<LIO>(m, "_LIO")
       .def(py::init<const LIO::Config&>(), "config"_a)
@@ -165,6 +182,8 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
             return points;
         })
       .def("pose", [](LIO& self) { return self.lidar_state.pose.matrix(); })
+      .def("pose_covariance", [](LIO& self) { return Eigen::Matrix6d(self.lidar_state.pose_covariance); })
+      .def_readonly("last_pose_cov", &LIO::last_pose_cov)
       .def("imu_pose", [](LIO& self) { return self.imu_state.pose.matrix(); })
       .def("imu_velocity", [](LIO& self) { return self.imu_state.velocity; })
       .def("imu_time", [](LIO& self) { return self.imu_state.time.count(); })

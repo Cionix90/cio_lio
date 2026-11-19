@@ -73,8 +73,6 @@ cio_lio::map::localMapConfiguration configure_map(const LIO::Config& config) {
   cell.map_min_scans = config.map_min_scans;
   cell.map_scan_weight = config.map_scan_weight;
   cell.robust_scale = config.quad_n_robust;
-  // Pose covariance L2 (Tasks 67-68): statistics of the scan means, only read by the coherence terms.
-  cell.track_coherence = config.pose_cov && (config.pose_cov_real || config.pose_cov_map || config.pose_cov_scan);
   CovarianceInformedCell::setModelConfig(cell);
 
   return cio_lio::map::localMapConfiguration{.voxel_size = effective_voxel_size(config),
@@ -83,10 +81,13 @@ cio_lio::map::localMapConfiguration configure_map(const LIO::Config& config) {
                                              .clip_every = config.map_clip_every};
 }
 
+// Task 73 (I3): a non-null `cells` (one entry per point of `frame`) receives the cell each point was associated
+// with in this iteration, nullptr where it had none; the system is the same either way.
 CountedLinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
                                      const cio_lio::core::Vector3dVector& frame,
                                      const cio_lio::core::BonxaiLocalMap<CovarianceInformedCell>& voxel_map,
-                                     const double& max_correspondence_distance) {
+                                     const double& max_correspondence_distance,
+                                     std::vector<const CovarianceInformedCell*>* cells = nullptr) {
   // Task: the correspondence count used to travel as a std::atomic<int>, incremented once per
   // in-range point from every TBB worker -- a single shared cache line contended by all threads on
   // the hot per-point path. It's folded into the reduction tuple instead: each range/thread accumulates
@@ -126,7 +127,15 @@ CountedLinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
           // frame here, so CovarianceInformedCell::get_contribution() can build a RIGHT (body-frame)
           // perturbation Jacobian. get_closest_neighbor() still does the spatial lookup in world frame
           // internally (computing pose * point_local itself). See that method's doc comment.
-          if(voxel_map.get_closest_neighbor(accessor, point, current_pose, ls, closest_distance))
+          const CovarianceInformedCell* cell = nullptr;
+          const bool found =
+              voxel_map.get_closest_neighbor(accessor, point, current_pose, ls, closest_distance, cells ? &cell : nullptr);
+          if (cells != nullptr) {
+            // Written by index: no two ranges touch the same entry.
+            (*cells)[static_cast<std::size_t>(&point - frame.data())] =
+                found && closest_distance < max_correspondence_distance ? cell : nullptr;
+          }
+          if(found)
           {
             if (closest_distance < max_correspondence_distance) {
               const auto& [H, b, chi] = ls;
@@ -150,11 +159,17 @@ CountedLinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
 constexpr double CYCLE_STEP_THRESHOLD = 1e-3;
 constexpr double CYCLE_OPPOSITE_COSINE = -0.9;
 
+// Task 73 (I3): a non-null `cells` ends up with the associations of the last iteration (see
+// build_icp_linear_system), all nullptr if the map offered none.
 Sophus::SE3d icp(const Vector3dVector& frame,
                  const BonxaiLocalMap<CovarianceInformedCell>& voxel_map,
                  const Sophus::SE3d& initial_guess,
                  const LIO::Config& config,
-                 int& iterations) {
+                 int& iterations,
+                 std::vector<const CovarianceInformedCell*>* cells = nullptr) {
+  if (cells != nullptr) {
+    cells->assign(frame.size(), nullptr);
+  }
   iterations = 0;
   // Scaled off the *effective* ICP resolution rather than a fixed value -- see
   // max_correspondence_distance_multiplier's doc comment for why a static distance starves ICP of
@@ -168,7 +183,7 @@ Sophus::SE3d icp(const Vector3dVector& frame,
   for (size_t i = 0; i < config.max_iterations; ++i) {
     ++iterations;
     const auto& [H, b, chi, num_correspondences] =
-        build_icp_linear_system(current_pose, frame, voxel_map, max_correspondence_distance);
+        build_icp_linear_system(current_pose, frame, voxel_map, max_correspondence_distance, cells);
     if (num_correspondences == 0) {
       // Cells stay inactive for their first map_min_scans scans, so right after start-up the map can
       // legitimately offer no correspondence -- keep the IMU prediction.
@@ -699,7 +714,10 @@ namespace cio_lio::core {
         const auto icp_start_time = std::chrono::steady_clock::now();
 #endif
         int icp_iterations = 0;
-        const Sophus::SE3d optimized_pose = icp(pre.keypoints, map, pre.initial_guess, config, icp_iterations);
+        // Task 73 (I3): with pose_cov_icp_associations the ICP keeps its last associations for the pose covariance.
+        const bool keep_cells = config.pose_cov && config.pose_cov_icp_associations;
+        const Sophus::SE3d optimized_pose =
+            icp(pre.keypoints, map, pre.initial_guess, config, icp_iterations, keep_cells ? &m_icp_cells : nullptr);
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         debug_info.icp_time_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - icp_start_time).count();
@@ -739,14 +757,10 @@ namespace cio_lio::core {
                                         .gyro_bias_sigma = config.imu_gyro_bias_sigma,
                                         .velocity_sigma = config.pose_cov_vel_sigma,
                                         .time_offset_sigma = config.pose_cov_dt_sigma},
-            .coherence_real = config.pose_cov_real,
-            .coherence_map = config.pose_cov_map,
-            .coherence_scan = config.pose_cov_scan,
-            .coherence_sigma = config.pose_cov_real_sigma,
-            .sandwich = config.pose_cov_sandwich,
-            .sectors = config.pose_cov_sectors};
+            .diagnostics = config.pose_cov_debug};
         pose_cov_terms = computePoseCovariance(pre.keypoints, pre.keypoint_times, pre.imu_statistics, map,
-                                               candidate_pose, pose_cov_config);
+                                               candidate_pose, pose_cov_config,
+                                               config.pose_cov_icp_associations ? &m_icp_cells : nullptr);
     }
 
     {
@@ -787,8 +801,10 @@ namespace cio_lio::core {
                 pose_cov_terms.drift_long = m_drift_long.covariance();
                 pose_cov_terms.drift_short_scans = m_drift_short.size();
                 pose_cov_terms.drift_long_scans = m_drift_long.size();
-                pose_cov_terms.window_time_ms =
-                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - window_start).count();
+                if (config.pose_cov_debug) {
+                    pose_cov_terms.window_time_ms = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - window_start).count();
+                }
             }
             last_pose_cov = pose_cov_terms;
         }

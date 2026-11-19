@@ -43,31 +43,8 @@ namespace cio_lio::map  {
     m_information_matrix{Eigen::Matrix3d::Identity()},
     m_scan_count{0},
     m_model{CellModel::INACTIVE},
-    m_dirty{false},
-    m_coherence{}
+    m_dirty{false}
     {}
-
-    void CoherenceStats::add(const Eigen::Vector3d& scan_mean, const Eigen::Matrix3d& scan_scatter, int points)
-    {
-        // Welford with unit weights: mean' = mean + delta / K', scatter' = scatter + (K / K') delta delta^T.
-        const double previous = static_cast<double>(scans);
-        ++scans;
-        const Eigen::Vector3d delta = scan_mean - mean;
-        mean += delta / static_cast<double>(scans);
-        scatter.noalias() += (previous / static_cast<double>(scans)) * delta * delta.transpose();
-        // Sigma_s / m_s with the unbiased Sigma_s = scatter / (m_s - 1); a single point says nothing about the spread.
-        const double count = static_cast<double>(points);
-        if (points >= 2) {
-            sampling += scan_scatter / (count * (count - 1.0));
-        }
-        inverse_points += 1.0 / count;
-    }
-
-    Eigen::Matrix3d CoherenceStats::scatterAbout(const Eigen::Vector3d& center) const
-    {
-        const Eigen::Vector3d offset = mean - center;
-        return scatter + static_cast<double>(scans) * offset * offset.transpose();
-    }
 
     void CovarianceInformedCell::addGroupStatistics(std::span<const Eigen::Vector3d> points, double weight)
     {
@@ -102,9 +79,6 @@ namespace cio_lio::map  {
         m_weight_sum = total_weight;
         m_weight_sq_sum += count * weight * weight;
         m_accumulated_points += static_cast<int>(points.size());
-        if (s_config.track_coherence) {
-            m_coherence.getOrCreate().add(group_mean, group_scatter, static_cast<int>(points.size()));
-        }
     }
 
     void CovarianceInformedCell::addScanGroup(std::span<const Eigen::Vector3d> points)

@@ -47,3 +47,17 @@ def test_lio_init_with_decoupled_downsampling():
                         use_first_wins_reduce=True)
     lio_obj = LIO(config)
     assert lio_obj is not None
+
+
+def test_pose_covariance_exposed():
+    # Task 73: the final level's options reach the C++ config, and the covariance of the last pose and its terms
+    # read as 6x6 numpy arrays (all zero before the first scan).
+    config = LIOConfig(pose_cov=True, pose_cov_imu=True, pose_cov_windows=True)
+    assert config.pose_cov_debug is False
+    lio_obj = LIO(config)
+    assert lio_obj.pose_covariance().shape == (6, 6)
+    terms = lio_obj.last_pose_cov()
+    assert terms.valid is False
+    for name in ("total", "registration", "deskew_imu", "drift_short", "drift_long"):
+        assert getattr(terms, name).shape == (6, 6)
+    assert terms.velocity_sensitivity.shape == (6, 3)

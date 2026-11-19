@@ -82,9 +82,12 @@ namespace cio_lio::map
              *  handed to CellType::get_contribution() for the Jacobian changed frame, so the cell can
              *  build a RIGHT (body-frame) perturbation Jacobian instead of the old numerically
              *  ill-conditioned LEFT (world-frame) one -- see CovarianceInformedCell::get_contribution()'s
-             *  doc comment for the full derivation and root-cause. */
+             *  doc comment for the full derivation and root-cause.
+             *  Task 73: a non-null `cell` receives the cell found (nullptr if none), so that the pose covariance can
+             *  reuse the ICP's associations; the search and the system are the same either way. */
             bool get_closest_neighbor(ConstAccessor& accessor, const Eigen::Vector3d& point_local,
-                                       const Sophus::SE3d& pose, LinearSystem& ls, double& closest_distance) const;
+                                       const Sophus::SE3d& pose, LinearSystem& ls, double& closest_distance,
+                                       const CellType** cell = nullptr) const;
 
             /** The cell the ICP associates with a world-frame point: the active cell of its voxel, or the active
              *  cell with the nearest mean among the 27 neighbours without single_cell_search; nullptr if none.

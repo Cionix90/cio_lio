@@ -145,15 +145,11 @@ namespace {
         real("imu_gyro_noise_density", &LIO::Config::imu_gyro_noise_density);
         real("imu_acc_noise_density", &LIO::Config::imu_acc_noise_density);
         real("imu_gyro_bias_sigma", &LIO::Config::imu_gyro_bias_sigma);
-        flag("pose_cov_real", &LIO::Config::pose_cov_real);
-        real("pose_cov_real_sigma", &LIO::Config::pose_cov_real_sigma);
-        flag("pose_cov_map", &LIO::Config::pose_cov_map);
-        flag("pose_cov_scan", &LIO::Config::pose_cov_scan);
-        flag("pose_cov_sandwich", &LIO::Config::pose_cov_sandwich);
-        integer("pose_cov_sectors", &LIO::Config::pose_cov_sectors);
         flag("pose_cov_windows", &LIO::Config::pose_cov_windows);
         integer("pose_cov_window_short", &LIO::Config::pose_cov_window_short);
         integer("pose_cov_window_long", &LIO::Config::pose_cov_window_long);
+        flag("pose_cov_debug", &LIO::Config::pose_cov_debug);
+        flag("pose_cov_icp_associations", &LIO::Config::pose_cov_icp_associations);
         return setters;
     }
 
@@ -309,6 +305,8 @@ int main(int argc, char** argv) {
 
     // Task 65: per-scan pose covariance terms (body-frame right perturbation, [rho; phi] order), 21 upper-triangle
     // values each: reg = inv_cap(H0), regu = the same without the robust weight, tot = the scan's covariance.
+    // Task 73: regu and ms_window are diagnostics, filled only with pose_cov_debug (zeros otherwise); the L2 and L3
+    // columns of Tasks 67-70 left with their terms.
     std::ofstream covariance_dump;
     if (config.pose_cov) {
         covariance_dump.open(out_prefix + "_cov.csv");
@@ -327,21 +325,6 @@ int main(int argc, char** argv) {
             }
         }
         covariance_dump << ",alpha_0,alpha_1,alpha_2,acc_0,acc_1,acc_2,scan_T";
-        // Task 67 (L2a): Sigma_real; cells with statistics the keypoints fell in, those giving V0, those with a
-        // non-zero V_c; V0 [m^2]; time of the coherence terms [ms].
-        writeUpperTriangleHeader(covariance_dump, "real");
-        covariance_dump << ",coh_cells,coh_mature,coh_excess,coh_v0,ms_real";
-        // Task 68 (L2b): Sigma_map, Sigma_scan and the cells with a non-zero scan term.
-        writeUpperTriangleHeader(covariance_dump, "map");
-        writeUpperTriangleHeader(covariance_dump, "scan");
-        covariance_dump << ",coh_scan_excess";
-        // Task 70 (L3): Delta Sigma_sand, M_sec, M_pt, the sectors with correspondences, the time of the sandwich
-        // [ms] and, with pose_cov_sandwich on, the score g_s of each sector (sec<s>_<j>), from which M_sec of fewer
-        // sectors (16, 8 out of 32) can be rebuilt offline.
-        writeUpperTriangleHeader(covariance_dump, "sand");
-        writeUpperTriangleHeader(covariance_dump, "msec");
-        writeUpperTriangleHeader(covariance_dump, "mpt");
-        covariance_dump << ",sand_sectors,ms_sand";
         // Task 72 (L5): drift covariances Q^(D) of the two windows (q<D>_*, zeros with the windows off), the scans
         // in each window and the time of their update [ms].
         const std::string short_window = "q" + std::to_string(config.pose_cov_window_short);
@@ -349,13 +332,6 @@ int main(int argc, char** argv) {
         writeUpperTriangleHeader(covariance_dump, short_window);
         writeUpperTriangleHeader(covariance_dump, long_window);
         covariance_dump << ',' << short_window << "_scans," << long_window << "_scans,ms_window";
-        if (config.pose_cov_sandwich) {
-            for (int s = 0; s < std::clamp(config.pose_cov_sectors, 1, cio_lio::core::MAX_SECTORS); ++s) {
-                for (int j = 0; j < 6; ++j) {
-                    covariance_dump << ",sec" << s << '_' << j;
-                }
-            }
-        }
         covariance_dump << '\n';
     }
 
@@ -462,31 +438,10 @@ int main(int argc, char** argv) {
                 covariance_dump << ',' << vector->x() << ',' << vector->y() << ',' << vector->z();
             }
             covariance_dump << ',' << c.scan_duration;
-            writeUpperTriangle(covariance_dump, c.coherence_real);
-            covariance_dump << ',' << c.coherence_cells << ',' << c.coherence_mature << ',' << c.coherence_excess
-                            << ',' << c.coherence_prior << ',' << std::fixed << std::setprecision(4)
-                            << c.coherence_time_ms << std::scientific << std::setprecision(12);
-            writeUpperTriangle(covariance_dump, c.coherence_map);
-            writeUpperTriangle(covariance_dump, c.coherence_scan);
-            covariance_dump << ',' << c.coherence_scan_excess;
-            writeUpperTriangle(covariance_dump, c.sandwich);
-            writeUpperTriangle(covariance_dump, c.sector_outer);
-            writeUpperTriangle(covariance_dump, c.point_outer);
-            covariance_dump << ',' << c.sectors_used << ',' << std::fixed << std::setprecision(4) << c.sandwich_time_ms
-                            << std::scientific << std::setprecision(12);
             writeUpperTriangle(covariance_dump, c.drift_short);
             writeUpperTriangle(covariance_dump, c.drift_long);
             covariance_dump << ',' << c.drift_short_scans << ',' << c.drift_long_scans << ',' << std::fixed
                             << std::setprecision(4) << c.window_time_ms << std::scientific << std::setprecision(12);
-            if (config.pose_cov_sandwich) {
-                // Rejected scans have no scores: zeros, so every row has the header's columns.
-                const int sectors = std::clamp(config.pose_cov_sectors, 1, cio_lio::core::MAX_SECTORS);
-                for (int s = 0; s < sectors; ++s) {
-                    for (int j = 0; j < 6; ++j) {
-                        covariance_dump << ',' << (s < c.sector_scores.cols() ? c.sector_scores(j, s) : 0.0);
-                    }
-                }
-            }
             covariance_dump << '\n';
         }
         if (++scans == bench.max_scans) {
@@ -546,9 +501,8 @@ int main(int argc, char** argv) {
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     std::cout << "peak_rss_mib " << static_cast<double>(usage.ru_maxrss) / 1024.0 << '\n';
-    // Task 67: memory of the map's cells; each cell with CoherenceStats (pose_cov_real) also holds one heap block of
-    // coherence_bytes.
+    // Task 67: memory of the map's cells.
     std::cout << "map_cells " << lio.map.cellCount() << " cell_bytes " << sizeof(cio_lio::map::CovarianceInformedCell)
-              << " coherence_bytes " << sizeof(cio_lio::map::CoherenceStats) << '\n';
+              << '\n';
     return failed ? 1 : 0;
 }

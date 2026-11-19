@@ -27,8 +27,5 @@ namespace cio_lio::map {
         // > 0: Geman-McClure weight 1 / (1 + m^2 / k^2)^2 on each contribution, m^2 the residual's squared
         // Mahalanobis norm under the cell information, k this value. 0 disables it.
         double robust_scale{3.0};
-        // Pose covariance L2 (TASK.md Tasks 67-69): every cell also keeps the CoherenceStats of the scan means it
-        // receives, allocated with its first scan. Off: no allocation and no extra work.
-        bool track_coherence{false};
     };
 }

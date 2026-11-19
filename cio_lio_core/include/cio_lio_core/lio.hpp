@@ -215,26 +215,21 @@ namespace cio_lio::core  {
         double imu_gyro_noise_density = 3.5e-5;
         double imu_acc_noise_density = 2.0e-3;
         double imu_gyro_bias_sigma = 1.3e-3;
-        /** Level L2a (Task 67): add the "real" coherence term between the scan and each cell (the excess of the
-         *  cell's current offset over its expected scatter). The map's cells then keep statistics of the scan
-         *  means they receive. */
-        bool pose_cov_real = false;
-        /** Point noise sigma [m] of the coherence terms (L2a real, L2b scan); the [doc] uses pose_cov_sigma, 5 cm. */
-        double pose_cov_real_sigma = 0.05;
-        /** Level L2b (Task 68): add the "map" term (uncertainty of each cell's mean) and the "scan" term (scatter
-         *  between the scan means a cell received beyond what the spread and noise of their points explain). */
-        bool pose_cov_map = false;
-        bool pose_cov_scan = false;
-        /** Level L3 (Task 70): add the sector sandwich, the excess of the scores summed per azimuth sector over the
-         *  registration information (errors shared by the points of a sector). */
-        bool pose_cov_sandwich = false;
-        /** Azimuth sectors of the sandwich, in [1, 64]. */
-        int pose_cov_sectors = 16;
+        // Levels L2 (coherence between scan and cells, Tasks 67-68) and L3 (sector sandwich, Task 70) were removed in
+        // Task 73: the final level is L0 + L1 + L5.
         /** Level L5 (Task 72): drift covariances over the last pose_cov_window_short and pose_cov_window_long
          *  scans (last_pose_cov.drift_short / drift_long); they do not change lidar_state.pose_covariance. */
         bool pose_cov_windows = false;
         int pose_cov_window_short = 10;
         int pose_cov_window_long = 50;
+        /** Diagnostics of the pose covariance (Task 73): H0 without the robust weight and the window timer in
+         *  last_pose_cov. The covariance itself does not change. */
+        bool pose_cov_debug = false;
+        /** Pose covariance I3 (Task 73): reuse the cells the ICP's last iteration associated with each keypoint
+         *  instead of searching the map again at the final pose. That iteration ran one step before the final pose,
+         *  so a point near a cell border may belong to another cell: the covariance changes slightly, the
+         *  trajectory not at all. */
+        bool pose_cov_icp_associations = false;
     };
     /** Configuration parameters. */
   Config config;
@@ -448,6 +443,9 @@ private:
    *  lidar_state.pose_covariance under _state_mutex; off (D = 0) unless pose_cov and pose_cov_windows. */
   PoseCovWindow m_drift_short;
   PoseCovWindow m_drift_long;
+  /** Pose covariance I3 (Task 73, pose_cov_icp_associations): the cell of each keypoint in the ICP's last
+   *  iteration, reused by the covariance pass instead of a new search; kept as a member so its storage is reused. */
+  std::vector<const CovarianceInformedCell*> m_icp_cells;
 
   /** Task 45: raw IMU samples accumulated since the last LiDAR scan, populated by
    *  add_imu_measurement() alongside interval_stats, replayed by integrate_dense() in

@@ -280,13 +280,16 @@ namespace cio_lio::map
     template <VoxelCellType CellType>
     bool BonxaiLocalMap<CellType>::get_closest_neighbor(ConstAccessor& accessor, const Eigen::Vector3d& point_local,
                                                         const Sophus::SE3d& pose, LinearSystem& ls,
-                                                        double& closest_distance) const
+                                                        double& closest_distance, const CellType** cell) const
     {
         // Follow-up investigation (2026-08-23, user-requested): the spatial lookup (which voxel(s) to
         // search, distance-to-mean comparisons) is unchanged and still operates in WORLD frame -- only
         // the final get_contribution() call now takes point_local/pose instead of a pre-transformed
         // world point, see this method's doc comment in bonxai_local_map.hpp.
         const CellType* closest_cell = get_closest_cell(accessor, pose * point_local, closest_distance);
+        if (cell != nullptr) {
+            *cell = closest_cell;
+        }
         if (closest_cell == nullptr) {
             return false;
         }

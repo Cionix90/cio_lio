@@ -73,9 +73,6 @@ namespace cio_lio::core {
         Eigen::Vector3d gravity{Eigen::Vector3d::Zero()};
     };
 
-    /** Most azimuth sectors of the L3 sandwich (PoseCovarianceConfig::sectors is clamped to [1, MAX_SECTORS]). */
-    constexpr int MAX_SECTORS = 64;
-
     struct PoseCovarianceConfig
     {
         /** Point noise sigma [m] of the registration model H0 ([doc] §2.1). Separate from the ICP's residual_sigma:
@@ -88,26 +85,12 @@ namespace cio_lio::core {
         /** Level L1: covariance of the pose caused by the IMU errors the deskew propagates ([doc] §2.5). */
         bool deskew_imu{false};
         DeskewNoise deskew_noise;
-        /** Level L2a (TASK.md Task 67): the "real" coherence term of [doc] §2.4, the excess of each cell's current
-         *  offset d over its expected scatter. Reads the cells' CoherenceStats (CellModelConfig::track_coherence);
-         *  cells without them are skipped. */
-        bool coherence_real{false};
-        /** Level L2b (TASK.md Task 68): the "map" term (uncertainty of each cell's mean) and the "scan" term (scatter
-         *  between the scan means a cell received beyond the spread and noise of their points) of [doc] §2.4. */
-        bool coherence_map{false};
-        bool coherence_scan{false};
-        /** Point noise sigma [m] of the coherence terms: (Sigma_c + sigma^2 I) / m in the real term, sigma^2 sum 1/m_s
-         *  in the scan term. The [doc] uses the sigma of H0 (5 cm); Task 67 also evaluated 1 cm. */
-        double coherence_sigma{0.05};
-        /** nu: weight of the prior V0 in V_hat_c = (B_c + nu V0 I) / (K - 1 + nu). */
-        double coherence_prior_weight{2.0};
-        /** Cells that have seen at least this many scans give V0, the median of their dispersion. */
-        int coherence_mature_scans{10};
-        /** Level L3 (TASK.md Task 70): the sector sandwich of [doc] §2.3, errors shared by the points of an azimuth
-         *  sector. */
-        bool sandwich{false};
-        /** Azimuth sectors of the sandwich, in [1, MAX_SECTORS]. */
-        int sectors{16};
+        // Task 73 kept L0, L1 and the drift windows (L5, PoseCovWindow). The L2 coherence terms of [doc] §2.4
+        // (Tasks 67-68) were below the threshold for ~3 ms per scan and a statistics block in every cell; the L3
+        // sector sandwich of [doc] §2.3 (Task 70) was left out of the final level by the user. Both were removed.
+        /** Diagnostics (Task 73, I4): H0 without the robust weight. Off, the pass keeps only what the scan's
+         *  covariance needs; the covariance itself does not change. */
+        bool diagnostics{false};
     };
 
     /** Each term is kept apart so that the levels of [doc] §3 can be rebuilt and compared offline. */
@@ -124,7 +107,7 @@ namespace cio_lio::core {
         Eigen::Matrix6d information{Eigen::Matrix6d::Zero()};
         /** inv_cap(H0) ([doc] §2.2). */
         Eigen::Matrix6d registration{Eigen::Matrix6d::Zero()};
-        /** inv_cap(H0) without the robust weight w_i, to measure whether the weight belongs in H0. */
+        /** inv_cap(H0) without the robust weight w_i, to measure whether the weight belongs in H0 (diagnostics). */
         Eigen::Matrix6d registration_unweighted{Eigen::Matrix6d::Zero()};
         /** L1: Sigma_IMU = M_v Q_v M_v^T + M_w Q_w M_w^T, with M_v = H^-1 B_v, M_w = H^-1 B_w,
          *  B_v = sum_i w_i J_i^T Omega_i R t_i and B_w = sum_i w_i J_i^T Omega_i R (-hat(p_i)) t_i
@@ -137,43 +120,6 @@ namespace cio_lio::core {
         Eigen::Vector3d angular_rate_slope{Eigen::Vector3d::Zero()};
         Eigen::Vector3d acceleration{Eigen::Vector3d::Zero()};
         double scan_duration{0.0};
-        /** L2a: Sigma_real = H^-1 (sum_c G_c V_c G_c^T) H^-1, with G_c = sum_{i in c} w_i J_i^T Omega_c
-         *  (cellPoseSensitivity) and V_c = [d d^T - (Sigma_c + sigma^2 I) / m - V_hat_c / K]_+ (sigma:
-         *  PoseCovarianceConfig::coherence_sigma): d is the mean of the
-         *  m keypoints the cell receives minus the cell's mean, K its scans, V_hat_c = (B_c + nu V0 I) / (K - 1 + nu)
-         *  and V0 the median over the scan's mature cells of n^T B_c n / (K - 1) (planes) or tr B_c / (3 (K - 1))
-         *  (gaussians) ([doc] §2.4). */
-        Eigen::Matrix6d coherence_real{Eigen::Matrix6d::Zero()};
-        /** L2b: Sigma_map with V_c = V_hat_c / K, and Sigma_scan with V_c = [V_hat_c - (N_c + sigma^2 sum_s 1/m_s I)
-         *  / K]_+, N_c = sum_s Sigma_s / m_s (CoherenceStats::sampling), propagated as Sigma_real ([doc] §2.4). */
-        Eigen::Matrix6d coherence_map{Eigen::Matrix6d::Zero()};
-        Eigen::Matrix6d coherence_scan{Eigen::Matrix6d::Zero()};
-        /** V0 of the scan [m^2] (0 without mature cells). */
-        double coherence_prior{0.0};
-        /** Cells with statistics the keypoints fell in; those giving V0; those with a non-zero V_c in the real and
-         *  in the scan term. */
-        int coherence_cells{0};
-        int coherence_mature{0};
-        int coherence_excess{0};
-        int coherence_scan_excess{0};
-        /** Wall-clock time of the coherence terms after the pass over the keypoints [ms], part of time_ms. */
-        double coherence_time_ms{0.0};
-        /** L3: Delta Sigma_sand = [Sigma_reg M_sec Sigma_reg - Sigma_reg]_+ (sandwichExcess), with M_sec = sum_s g_s g_s^T,
-         *  g_s = sum_{i in s} g_i the score of azimuth sector s (azimuthSector) and g_i = w_i J_i^T O_i r_i: O_i the
-         *  point's information in H0 and r_i = x_i - mu_c its residual ([doc] §2.3). Errors that move the points of a
-         *  sector together (ring calibration, timing, map inconsistencies larger than a cell) make M_sec exceed H0;
-         *  white noise of the H0 model makes M_sec equal to H0 on average. */
-        Eigen::Matrix6d sandwich{Eigen::Matrix6d::Zero()};
-        Eigen::Matrix6d sector_outer{Eigen::Matrix6d::Zero()};
-        /** M_pt = sum_i g_i g_i^T, one point per sector: compared with H0, how well the H0 model explains the size of
-         *  the residuals (diagnostic). */
-        Eigen::Matrix6d point_outer{Eigen::Matrix6d::Zero()};
-        /** g_s, one column per sector. */
-        Eigen::Matrix<double, 6, Eigen::Dynamic> sector_scores;
-        /** Sectors with at least one correspondence. */
-        int sectors_used{0};
-        /** Wall-clock time of the sandwich after the pass over the keypoints [ms], part of time_ms. */
-        double sandwich_time_ms{0.0};
         /** L5 (TASK.md Task 72): drift covariances Q_k^(D) of the short and long windows (PoseCovWindow), filled by
          *  the LIO after the scan's covariance; zero when the windows are off. */
         Eigen::Matrix6d drift_short{Eigen::Matrix6d::Zero()};
@@ -181,7 +127,7 @@ namespace cio_lio::core {
         /** Scans in each window (D + 1 once full). */
         int drift_short_scans{0};
         int drift_long_scans{0};
-        /** Wall-clock time of the two window updates [ms], not part of time_ms. */
+        /** Wall-clock time of the two window updates [ms], not part of time_ms (diagnostics). */
         double window_time_ms{0.0};
         /** The scan's covariance: the sum of the enabled terms. */
         Eigen::Matrix6d total{Eigen::Matrix6d::Zero()};
@@ -207,24 +153,6 @@ namespace cio_lio::core {
     Eigen::Matrix3d angularVelocityNoise(const DeskewNoise& noise, const Eigen::Vector3d& angular_rate_slope,
                                          double duration);
 
-    /** [A]_+ = sum_j max(lambda_j, 0) u_j u_j^T for the symmetric A = U diag(lambda_j) U^T. */
-    Eigen::Matrix3d positivePart(const Eigen::Matrix3d& symmetric);
-
-    /** G_c = sum_{i in c} w_i J_i^T Omega_c for the keypoints p_i (body frame) associated with a cell of information
-     *  Omega_c (world frame), at a pose of rotation R: [s W; hat(q) W] R^T, with W = R^T Omega_c R, s = sum_i w_i
-     *  and q = sum_i w_i p_i. H^-1 G_c is the shift of the registered pose per world-frame shift of the cell's
-     *  mean ([doc] §2.4). */
-    Eigen::Matrix<double, 6, 3> cellPoseSensitivity(const Eigen::Matrix3d& rotation, const Eigen::Matrix3d& information,
-                                                    double weight_sum, const Eigen::Vector3d& weighted_point_sum);
-
-    /** Azimuth sector of a body-frame point among sectors: floor((atan2(y, x) + pi) / (2 pi) sectors), in
-     *  [0, sectors). The sectors nest exactly: with sectors = 2^j S, a point's sector among S is its sector divided
-     *  by 2^j. */
-    int azimuthSector(const Eigen::Vector3d& point, int sectors);
-
-    /** [Sigma M Sigma - Sigma]_+ for the registration covariance Sigma and the outer product of the scores M
-     *  ([doc] §2.3), positive part by eigen-decomposition. */
-    Eigen::Matrix6d sandwichExcess(const Eigen::Matrix6d& registration, const Eigen::Matrix6d& score_outer);
 
     /** Drift covariance over the last D scans, L5 ([doc] §2.8): every scan moves the map by its own uncertainty,
      *  with independent increments, so for the poses T_m and covariances Sigma_m (body frame, right perturbation)
@@ -260,15 +188,15 @@ namespace cio_lio::core {
 
     /** One pass over the keypoints (body frame, deskewed) at the converged pose, with the ICP's correspondence
      *  search, against the map before it receives the scan. keypoint_times (t_i - t_end <= 0, seconds, one per
-     *  keypoint) and imu are only read for the L1 term (config.deskew_imu). The L2 terms group the keypoints by
-     *  the cell the same search associates them with; the L3 sandwich by the azimuth sector of the body-frame
-     *  keypoint. */
+     *  keypoint) and imu are only read for the L1 term (config.deskew_imu). With cells (I3, Task 73: one entry
+     *  per keypoint, nullptr for none), the keypoints take those cells instead of a new search. */
     PoseCovarianceTerms computePoseCovariance(
         const cio_lio::map::Vector3dVector& keypoints,
         const std::vector<double>& keypoint_times,
         const ScanImuStatistics& imu,
         const cio_lio::map::BonxaiLocalMap<cio_lio::map::CovarianceInformedCell>& map,
         const Sophus::SE3d& pose,
-        const PoseCovarianceConfig& config);
+        const PoseCovarianceConfig& config,
+        const std::vector<const cio_lio::map::CovarianceInformedCell*>* cells = nullptr);
 
 } // namespace cio_lio::core
