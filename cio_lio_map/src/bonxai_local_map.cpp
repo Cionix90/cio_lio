@@ -102,6 +102,7 @@ namespace cio_lio::map
             if (cell == nullptr) {
                 accessor.setValue(coord, CellType());
                 cell = accessor.value(coord);
+                ++m_last_timing.created;
             }
             cells[g] = cell;
         }

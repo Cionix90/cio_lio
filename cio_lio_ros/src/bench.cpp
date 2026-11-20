@@ -296,7 +296,9 @@ int main(int argc, char** argv) {
     LIO lio(config);
     std::ofstream tum(out_prefix + "_tum.txt");
     std::ofstream timing(out_prefix + "_time.csv");
-    timing << "scan,stamp,ms,cpu_ms";
+    // Task 78: cells the last map update created and touched, and its points (a scan that did not update the map
+    // repeats the previous update's values).
+    timing << "scan,stamp,ms,cpu_ms,map_created,map_touched,map_points";
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
     // Task 58: per-phase wall-clock time of the scan (ms) and sizes, from LIO::last_debug_info.
     timing << ",clip_ms,decoupled_ms,map_deskew_ms,icp_ms,icp_iterations,keypoints,map_update_ms,map_points,"
@@ -404,6 +406,10 @@ int main(int argc, char** argv) {
         tum << stamp << ' ' << pose.translation().x() << ' ' << pose.translation().y() << ' '
             << pose.translation().z() << ' ' << q.x() << ' ' << q.y() << ' ' << q.z() << ' ' << q.w() << '\n';
         timing << scans << ',' << std::setprecision(9) << stamp << ',' << std::setprecision(4) << ms << ',' << cpu_ms;
+        {
+            const auto& update = lio.map.lastUpdateTiming();
+            timing << ',' << update.created << ',' << update.groups << ',' << update.points;
+        }
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         if (lio.last_debug_info) {
             const auto& d = *lio.last_debug_info;
