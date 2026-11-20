@@ -333,6 +333,13 @@ namespace cio_lio::core  {
    *  lidar_state.pose_covariance then holds pose_cov_cap * I. */
   PoseCovarianceTerms last_pose_cov;
 
+  /** Task 80, diagnostics (cio_lio_bench map_poses:=): when set, the next map update inserts the scan at this pose
+   *  instead of the estimated one, and clears it; it is cleared after every scan, whether the map was updated or
+   *  not. The estimate, its prediction and the ICP are unchanged, so the map can be built from ground truth while the
+   *  LIO keeps estimating (an "oracle" map that does not drift). Empty by default. Single-threaded use only: set it
+   *  before register_scan(), with no preprocess() of a later scan running concurrently. */
+  std::optional<Sophus::SE3d> map_pose_override;
+
   /** IMU bias estimates when initialization is enabled. */
   ImuBias imu_bias;
 

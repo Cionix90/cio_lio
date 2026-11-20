@@ -25,8 +25,10 @@
 // it has been read, as the online node does), and writes the trajectory (TUM) and the per-scan wall time.
 //
 // cio_lio_bench <bag_dir> <preset.yaml> <out_prefix> [start:=s] [scans:=n] [init_v_truth:=1]
-//               [imu_time_offset:=s] [scan_stride:=n] [lidar_topic:=t] [<LIO option>:=<value> ...]
-// With pose_cov:=true it also writes <out_prefix>_cov.csv (TASK.md Task 65).
+//               [imu_time_offset:=s] [scan_stride:=n] [lidar_topic:=t] [map_poses:=<file.tum>]
+//               [<LIO option>:=<value> ...]
+// With pose_cov:=true it also writes <out_prefix>_cov.csv (TASK.md Task 65). With map_poses (Task 80) each scan
+// enters the map at the file's pose for its stamp (LIO world and body frame) instead of the estimated one.
 
 #include "cio_lio_core/lio.hpp"
 #include "cio_lio_core/process_timestamps.hpp"
@@ -74,7 +76,43 @@ namespace {
         // late by this much), and one LiDAR scan kept every scan_stride (2 = 5 Hz from a 10 Hz bag).
         double imu_time_offset_s{0.0};
         long scan_stride{1};
+        // Task 80: TUM file of the poses (LIO world, body frame) at which each scan enters the map instead of the
+        // estimated one, matched to the scan's end stamp within 2 ms (the "oracle" map built from ground truth).
+        std::string map_poses;
     };
+
+    struct StampedPose {
+        double time;
+        Sophus::SE3d pose;
+    };
+
+    std::vector<StampedPose> readTum(const std::string& path) {
+        std::ifstream file(path);
+        if (!file) {
+            throw std::runtime_error("cannot open " + path);
+        }
+        std::vector<StampedPose> poses;
+        double t, x, y, z, qx, qy, qz, qw;
+        while (file >> t >> x >> y >> z >> qx >> qy >> qz >> qw) {
+            poses.push_back({t, Sophus::SE3d(Eigen::Quaterniond(qw, qx, qy, qz).normalized(), Eigen::Vector3d(x, y, z))});
+        }
+        std::sort(poses.begin(), poses.end(), [](const StampedPose& a, const StampedPose& b) { return a.time < b.time; });
+        return poses;
+    }
+
+    // The pose whose stamp is nearest to time, if within tolerance [s].
+    const StampedPose* nearestPose(const std::vector<StampedPose>& poses, double time, double tolerance) {
+        const auto after = std::lower_bound(poses.begin(), poses.end(), time,
+                                            [](const StampedPose& p, double t) { return p.time < t; });
+        const StampedPose* best = nullptr;
+        if (after != poses.end()) {
+            best = &*after;
+        }
+        if (after != poses.begin() && (best == nullptr || time - std::prev(after)->time < best->time - time)) {
+            best = &*std::prev(after);
+        }
+        return best != nullptr && std::abs(best->time - time) <= tolerance ? best : nullptr;
+    }
 
     std::string trim(const std::string& text) {
         const auto first = text.find_first_not_of(" \t\r\"'");
@@ -173,6 +211,8 @@ namespace {
             bench.imu_time_offset_s = std::stod(value);
         } else if (key == "scan_stride") {
             bench.scan_stride = std::max(1L, std::stol(value));
+        } else if (key == "map_poses") {
+            bench.map_poses = value;
         } else if (auto it = setters.find(key); it != setters.end()) {
             it->second(config, value);
         }
@@ -294,6 +334,11 @@ int main(int argc, char** argv) {
     reader.seek(start_ns);
 
     LIO lio(config);
+    // Task 80: oracle map poses, and how many scans found one / the largest stamp gap to the scan's own state.
+    const std::vector<StampedPose> map_poses =
+        bench.map_poses.empty() ? std::vector<StampedPose>{} : readTum(bench.map_poses);
+    long map_poses_used = 0;
+    double map_poses_worst_gap = 0.0;
     std::ofstream tum(out_prefix + "_tum.txt");
     std::ofstream timing(out_prefix + "_time.csv");
     // Task 78: cells the last map update created and touched, and its points (a scan that did not update the map
@@ -389,6 +434,11 @@ int main(int argc, char** argv) {
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         lio.last_debug_info.reset();
 #endif
+        const StampedPose* map_pose =
+            map_poses.empty() ? nullptr : nearestPose(map_poses, toSeconds(scan.max), 2e-3);
+        if (map_pose != nullptr) {
+            lio.map_pose_override = map_pose->pose;
+        }
         try {
             lio.register_scan(scan.points, scan.times);
         } catch (const std::exception& e) {
@@ -396,6 +446,10 @@ int main(int argc, char** argv) {
             failure = e.what();
             stop = true;
             return;
+        }
+        if (map_pose != nullptr) {
+            ++map_poses_used;
+            map_poses_worst_gap = std::max(map_poses_worst_gap, std::abs(map_pose->time - toSeconds(lio.lidar_state.time)));
         }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         const double cpu_ms = processCpuMs() - cpu0;
@@ -512,6 +566,10 @@ int main(int argc, char** argv) {
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     std::cout << "peak_rss_mib " << static_cast<double>(usage.ru_maxrss) / 1024.0 << '\n';
+    if (!map_poses.empty()) {
+        std::cout << "map_poses used " << map_poses_used << " of " << scans << " scans, worst stamp gap "
+                  << map_poses_worst_gap * 1e3 << " ms\n";
+    }
     // Task 67: memory of the map's cells.
     std::cout << "map_cells " << lio.map.cellCount() << " cell_bytes " << sizeof(cio_lio::map::CovarianceInformedCell)
               << '\n';

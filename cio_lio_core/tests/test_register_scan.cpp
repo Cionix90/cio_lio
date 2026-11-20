@@ -592,3 +592,53 @@ TEST_CASE("Task 34: preprocess()+align_and_update() == register_scan() across a 
   REQUIRE(approx_equal(lio_direct.lidar_state.velocity, lio_split.lidar_state.velocity, 1e-12));
   REQUIRE_THAT(to_seconds(lio_direct.lidar_state.time), WithinAbs(to_seconds(lio_split.lidar_state.time), 1e-9));
 }
+
+namespace {
+// Task 80: three scans of the same cube, the first entering the map at first_map_pose (if set); checks that the
+// override is consumed by every scan.
+std::vector<Sophus::SE3d> run_map_override_case(const std::optional<Sophus::SE3d>& first_map_pose) {
+  LIO::Config cfg{};
+  cfg.voxel_size = 0.5;
+  cfg.scan_voxel_size = 0.5;
+  cfg.map_min_scans = 1;
+  cfg.map_all_points = true;
+  cfg.max_num_threads = 1;  // deterministic reductions, for the bit-for-bit comparison
+  LIO lio(cfg);
+  // Dense faces (several points per cell, as in the gravity tests), so that every cell has a plane model.
+  const auto cloud = make_hollow_cube(0.1, 5.25);
+  std::vector<Sophus::SE3d> poses;
+  lio.map_pose_override = first_map_pose;
+  lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
+  REQUIRE_FALSE(lio.map_pose_override.has_value());
+  poses.push_back(lio.lidar_state.pose);
+  for (int scan = 1; scan <= 2; ++scan) {
+    const double end = FIRST_SCAN_END + scan * DT;
+    feed_static_imu(lio, end - DT + 0.05, end - 0.05, 10);
+    lio.register_scan(cloud, instant_timestamps(cloud.size(), end));
+    REQUIRE_FALSE(lio.map_pose_override.has_value());
+    poses.push_back(lio.lidar_state.pose);
+  }
+  return poses;
+}
+} // namespace
+
+TEST_CASE("Task 80: map_pose_override empty or equal to the estimate changes nothing", "[register_scan][task80]") {
+  // The first scan's estimate is the initial pose (identity), known in advance: overriding with it is bit-identical.
+  const auto plain = run_map_override_case(std::nullopt);
+  const auto same_first = run_map_override_case(Sophus::SE3d{});
+  for (size_t i = 0; i < plain.size(); ++i) {
+    REQUIRE(plain[i].matrix() == same_first[i].matrix());
+  }
+}
+
+TEST_CASE("Task 80: the map follows map_pose_override and the estimate follows the map", "[register_scan][task80]") {
+  // The first scan enters the map a few cm and 1 deg in yaw from where the LIO puts it (well inside the ICP's basin,
+  // the robust kernel included): its own pose stays at the origin, the next scans of the same cube register to the
+  // shifted map.
+  const Sophus::SE3d shifted(Sophus::SO3d::rotZ(1.0 * M_PI / 180.0), Eigen::Vector3d(0.05, -0.03, 0.02));
+  const auto poses = run_map_override_case(shifted);
+  REQUIRE(approx_equal(poses[0], Sophus::SE3d{}, 1e-12));
+  INFO("third scan " << poses[2].translation().transpose() << " | " << poses[2].so3().log().transpose());
+  REQUIRE(approx_equal(poses[2].translation(), shifted.translation(), 5e-3));
+  REQUIRE((poses[2].so3().inverse() * shifted.so3()).log().norm() < 1e-3);
+}

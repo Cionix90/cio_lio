@@ -299,6 +299,9 @@ namespace cio_lio::core {
     Vector3dVector LIO::bootstrap_first_scan(const Vector3dVector& scan, const Nsec current_lidar_time) {
     lidar_state.time = current_lidar_time;
     imu_state = lidar_state;
+    // Task 80: the oracle map's pose for this scan, if any (consumed here: align_and_update() skips the bootstrap).
+    const Sophus::SE3d map_pose = map_pose_override.value_or(lidar_state.pose);
+    map_pose_override.reset();
 
     if (_decoupled_indexer.has_value()) {
         // Decoupled path bypasses preprocess_scan()/downsample_scan() entirely -- keypoints aren't
@@ -310,7 +313,7 @@ namespace cio_lio::core {
             const auto decoupled_result =
                 _decoupled_indexer->compute(filtered_frame, config.preprocess_voxel_size,
                                             config.icp_voxel_multiplier, strategy);
-            map.update(decoupled_result.fine_points, lidar_state.pose);
+            map.update(decoupled_result.fine_points, map_pose);
             std::cout << "[INFO] Odometry map frame initialized with first lidar scan.\n";
         }
         return filtered_frame;
@@ -318,7 +321,7 @@ namespace cio_lio::core {
 
     auto preproc = preprocess_scan(scan, config);
     if (!config.initialization_phase) {
-        map.update(config.map_all_points ? clip_scan(scan, config) : preproc.keypoints, lidar_state.pose);
+        map.update(config.map_all_points ? clip_scan(scan, config) : preproc.keypoints, map_pose);
         std::cout << "[INFO] Odometry map frame initialized with first lidar scan.\n";
     }
     return std::move(preproc.filtered_frame);
@@ -827,17 +830,20 @@ namespace cio_lio::core {
         poses_with_timestamps.emplace_back(lidar_state.time, lidar_state.pose);
     }
 
+    // Task 80: the oracle map's pose for this scan, if any; cleared even when the map is not updated.
+    const Sophus::SE3d map_pose = map_pose_override.value_or(lidar_state.pose);
+    map_pose_override.reset();
     if (map_is_empty || accept_icp_update) {
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         const auto map_update_start_time = std::chrono::steady_clock::now();
 #endif
         if (config.map_all_points) {
-            map.update(pre.map_points, lidar_state.pose);
+            map.update(pre.map_points, map_pose);
         } else if (config.use_decoupled_downsampling) {
             // Task 44: dense fine_points (via pre.filtered_frame), plain per-point path.
-            map.update(pre.filtered_frame, lidar_state.pose);
+            map.update(pre.filtered_frame, map_pose);
         } else {
-            map.update(map_input, lidar_state.pose);
+            map.update(map_input, map_pose);
         }
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         debug_info.map_update_time_ms =
