@@ -1,9 +1,11 @@
 #pragma once
 
+#include "cio_lio_map/alignment_sector.hpp"
 #include "cio_lio_map/cell_model_config.hpp"
 #include <Eigen/Core>
 #include <Eigen/Dense>
 #include <sophus/se3.hpp>
+#include <array>
 #include <span>
 #include <tuple>
 #include <vector>
@@ -43,6 +45,13 @@ namespace cio_lio::map {
             // addScanGroup() without the model re-selection: the map runs the statistics of every cell first
             // and update_information() afterwards, so the two costs can be measured apart.
             void addScanGroupStatistics(std::span<const Eigen::Vector3d> points);
+            // Task 81: as above, and every point also brings the uncertainty of its scan's alignment propagated to
+            // it, sector.at(point) (summed exactly from the group's mean and scatter, AlignmentSector::
+            // meanOverPoints()). The cell keeps the weighted mean of its points' sectors (alignmentSector()), not
+            // divided by their number: the points of a scan, and consecutive scans, share their alignment error.
+            // It adds to the cell's spread in the information (nT S n for a plane, S for a gaussian); the model
+            // selection and covariance() do not see it.
+            void addScanGroupStatistics(std::span<const Eigen::Vector3d> points, const AlignmentSector& sector);
             void get_points(PointList& points) const;
             void get_information(visualizeInformation& info) const;
             void update_information();
@@ -56,6 +65,9 @@ namespace cio_lio::map {
             double weightSum() const { return m_weight_sum; }
             const Eigen::Vector3d& mean() const { return m_mean; }
             Eigen::Matrix3d covariance() const;
+            // Task 81: weighted mean of the alignment sectors of the cell's points (world frame); zero when none
+            // brought one.
+            Eigen::Matrix3d alignmentSector() const;
             // ICP information Omega of the cell (world frame), floor included.
             const Eigen::Matrix3d& information() const { return m_information_matrix; }
             // ICP robust weight of a world-frame residual pose * point - mean (1 without the robust kernel).
@@ -67,11 +79,17 @@ namespace cio_lio::map {
 
             static constexpr std::size_t maxPointsPerVoxel = cio_lio::map::kMaxPointsPerVoxel;
         private:
-            void addGroupStatistics(std::span<const Eigen::Vector3d> points, double weight);
+            void addGroupStatistics(std::span<const Eigen::Vector3d> points, double weight,
+                                    const AlignmentSector* sector);
+            void accumulateScanGroup(std::span<const Eigen::Vector3d> points, const AlignmentSector* sector);
             void updateInformationModel();
+            bool hasAlignmentSector() const;
             static double robustWeight(double squared_mahalanobis);
 
             int m_accumulated_points;
+            // Task 81: weighted sum of the points' alignment sectors, upper triangle xx xy xz yy yz zz [m^2]. Single
+            // precision: a variance needs no more, and the cell grows by 24 bytes instead of 48.
+            std::array<float, 6> m_sector_sum;
             double m_weight_sum;
             double m_weight_sq_sum;
             Eigen::Vector3d m_mean;

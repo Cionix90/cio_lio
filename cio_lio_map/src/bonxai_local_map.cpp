@@ -61,7 +61,8 @@ namespace cio_lio::map
     {}
 
     template <VoxelCellType CellType>
-    void BonxaiLocalMap<CellType>::addPointsGrouped(const std::vector<Eigen::Vector3d>& points)
+    void BonxaiLocalMap<CellType>::addPointsGrouped(const std::vector<Eigen::Vector3d>& points,
+                                                    const AlignmentSector* sector)
     {
         const std::size_t count = points.size();
         if (count == 0) {
@@ -113,8 +114,17 @@ namespace cio_lio::map
         tbb::parallel_for(tbb::blocked_range<std::size_t>(0, num_groups, kGroupGrainSize),
                           [&](const tbb::blocked_range<std::size_t>& range) {
                               for (std::size_t g = range.begin(); g < range.end(); ++g) {
-                                  cells[g]->addScanGroupStatistics(std::span<const Eigen::Vector3d>(
-                                      sorted_points.data() + group_starts[g], group_starts[g + 1] - group_starts[g]));
+                                  const std::span<const Eigen::Vector3d> group(
+                                      sorted_points.data() + group_starts[g], group_starts[g + 1] - group_starts[g]);
+                                  if constexpr (requires(CellType& cell, const AlignmentSector& s) {
+                                                    cell.addScanGroupStatistics(std::span<const Eigen::Vector3d>{}, s);
+                                                }) {
+                                      if (sector != nullptr) {
+                                          cells[g]->addScanGroupStatistics(group, *sector);
+                                          continue;
+                                      }
+                                  }
+                                  cells[g]->addScanGroupStatistics(group);
                               }
                           });
         m_last_timing.statistics_ms = elapsedMs(phase_start);
@@ -150,6 +160,21 @@ namespace cio_lio::map
     template <VoxelCellType CellType>
     void BonxaiLocalMap<CellType>::update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose)
     {
+        updateWith(points, pose, nullptr);
+    }
+
+    template <VoxelCellType CellType>
+    void BonxaiLocalMap<CellType>::update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose,
+                                          const Matrix6d& pose_covariance)
+    {
+        const AlignmentSector sector{pose.rotationMatrix(), pose.translation(), pose_covariance};
+        updateWith(points, pose, &sector);
+    }
+
+    template <VoxelCellType CellType>
+    void BonxaiLocalMap<CellType>::updateWith(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose,
+                                              const AlignmentSector* sector)
+    {
         m_last_timing = MapUpdateTiming{};
         m_last_timing.points = points.size();
         auto phase_start = Clock::now();
@@ -167,7 +192,7 @@ namespace cio_lio::map
             }
         }
         m_last_timing.transform_ms = elapsedMs(phase_start);
-        addPointsGrouped(transformed_points);
+        addPointsGrouped(transformed_points, sector);
         if (++m_updates_since_clip >= m_clip_every) {
             phase_start = Clock::now();
             remove_points_far_from_location(pose.translation());

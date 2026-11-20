@@ -7,6 +7,7 @@
 #include <Eigen/Core>
 #include <Eigen/Eigenvalues>
 #include <sophus/se3.hpp>
+#include "cio_lio_map/alignment_sector.hpp"
 #include "cio_lio_map/voxel_cell.hpp"
 
 #include <sys/types.h>
@@ -66,6 +67,11 @@ namespace cio_lio::map
             /** Adds a scan (points in the sensor frame, pose to the map frame): the points are grouped by voxel
              *  and each touched cell receives its group with one CellType::addScanGroup(). */
             void update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose);
+            /** Task 81: update() whose touched cells also receive the uncertainty of the scan's alignment, the pose
+             *  and its covariance pose_covariance (body frame, [rho; phi]), as an AlignmentSector -- when CellType
+             *  takes one (addScanGroupStatistics(points, sector)); otherwise the same as update(). */
+            void update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose,
+                        const Matrix6d& pose_covariance);
             void remove_points_far_from_location(const Eigen::Vector3d& origin);
             void pointcloud(std::vector<Eigen::Vector3d>& points) const;
             void covariance_information(std::vector<visualizeInformation>& covs_info) const;
@@ -119,7 +125,9 @@ namespace cio_lio::map
             /** Cells currently in the map. */
             std::size_t cellCount() const { return voxelgrid_->activeCellsCount(); }
         private:
-            void addPointsGrouped(const std::vector<Eigen::Vector3d>& points);
+            void updateWith(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose,
+                            const AlignmentSector* sector);
+            void addPointsGrouped(const std::vector<Eigen::Vector3d>& points, const AlignmentSector* sector);
             double clipping_distance_;
             bool single_cell_search_;
             int m_clip_every;

@@ -256,6 +256,9 @@ namespace cio_lio::core {
     if (config.preprocess_num_threads > 0) {
         _preprocess_arena.emplace(config.preprocess_num_threads);
     }
+    if (config.map_alignment_sector && !config.pose_cov) {
+        std::cerr << "[WARNING] map_alignment_sector needs pose_cov: the cells receive no alignment sector.\n";
+    }
     }
     // ==========================
     //          private
@@ -837,13 +840,23 @@ namespace cio_lio::core {
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         const auto map_update_start_time = std::chrono::steady_clock::now();
 #endif
+        // Task 81: with map_alignment_sector the scan's alignment covariance enters the map with its points.
+        const bool with_sector = config.map_alignment_sector && pose_cov_terms.valid;
+        const auto update_map = [&](const Vector3dVector& points) {
+            if (with_sector) {
+                const double scale_sq = config.map_alignment_sector_scale * config.map_alignment_sector_scale;
+                map.update(points, map_pose, Eigen::Matrix6d(scale_sq * pose_cov_terms.total));
+            } else {
+                map.update(points, map_pose);
+            }
+        };
         if (config.map_all_points) {
-            map.update(pre.map_points, map_pose);
+            update_map(pre.map_points);
         } else if (config.use_decoupled_downsampling) {
             // Task 44: dense fine_points (via pre.filtered_frame), plain per-point path.
-            map.update(pre.filtered_frame, map_pose);
+            update_map(pre.filtered_frame);
         } else {
-            map.update(map_input, map_pose);
+            update_map(map_input);
         }
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         debug_info.map_update_time_ms =

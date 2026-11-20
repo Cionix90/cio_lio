@@ -425,6 +425,18 @@ configurable_parameters = [
         "type": "bool",
         "description": "Pose covariance I3: reuse the ICP's last associations instead of a new map search (Task 73).",
     },
+    {
+        "name": "map_alignment_sector",
+        "default": "false",
+        "type": "bool",
+        "description": "Cells receive the scan's alignment covariance, which widens their ICP spread (Task 81).",
+    },
+    {
+        "name": "map_alignment_sector_scale",
+        "default": "1.0",
+        "type": "float",
+        "description": "Factor on the sigma of the alignment covariance the cells receive (Task 81).",
+    },
     # lidar per-point timestamp processing parameters
     {
         "name": "lidar_timestamps.multiplier_to_seconds",

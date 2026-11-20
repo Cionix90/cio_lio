@@ -443,3 +443,205 @@ TEST_CASE("far cells are removed from the mean, every clip_every updates", "[map
         REQUIRE(updates_with_old_cells == (clip_every == 1 ? 0 : 1));
     }
 }
+
+// ---- Task 81: the alignment sector, the uncertainty of a scan's alignment carried by its points into the cells ----
+
+using cio_lio::map::AlignmentSector;
+using cio_lio::map::CellNormal;
+using Matrix6 = Eigen::Matrix<double, 6, 6>;
+
+TEST_CASE("Task 81: a point's alignment sector is J Sigma J^T, the translation's ellipsoid plus the rotation's disc",
+          "[alignment_sector]") {
+    // Rotation only, pose at the origin: nothing along the line of sight, (range * sigma)^2 across it.
+    Matrix6 rotation_covariance = Matrix6::Zero();
+    rotation_covariance.bottomRightCorner<3, 3>() = 1e-6 * Eigen::Matrix3d::Identity();
+    const AlignmentSector rotation_only(Eigen::Matrix3d::Identity(), Eigen::Vector3d::Zero(), rotation_covariance);
+    const double range = 40.0;
+    const Eigen::Matrix3d disc = rotation_only.at(Eigen::Vector3d(range, 0.0, 0.0));
+    REQUIRE(std::abs(disc(0, 0)) < 1e-15);
+    REQUIRE(disc(1, 1) == Catch::Approx(range * range * 1e-6));
+    REQUIRE(disc(2, 2) == Catch::Approx(range * range * 1e-6));
+    REQUIRE(std::abs(disc(1, 2)) < 1e-15);
+
+    // Translation only: the body-frame ellipsoid turned into the world, the same for every point.
+    const Sophus::SE3d pose(Sophus::SO3d::exp(Eigen::Vector3d(0.3, -0.2, 0.9)), Eigen::Vector3d(5.0, -3.0, 1.0));
+    Matrix6 translation_covariance = Matrix6::Zero();
+    translation_covariance.topLeftCorner<3, 3>() = Eigen::Vector3d(4e-6, 1e-6, 9e-6).asDiagonal();
+    const AlignmentSector translation_only(pose.rotationMatrix(), pose.translation(), translation_covariance);
+    const Eigen::Matrix3d ellipsoid =
+        pose.rotationMatrix() * translation_covariance.topLeftCorner<3, 3>() * pose.rotationMatrix().transpose();
+    for (const Eigen::Vector3d& point : {Eigen::Vector3d(1.0, 2.0, 3.0), Eigen::Vector3d(-40.0, 7.0, 0.5)}) {
+        REQUIRE((translation_only.at(point) - ellipsoid).norm() < 1e-18);
+    }
+
+    // Any covariance: J is the derivative of the world point carried by the perturbed pose T Exp(xi).
+    std::mt19937 rng(81);
+    std::normal_distribution<double> unit(0.0, 1.0);
+    Matrix6 factor;
+    for (int i = 0; i < 36; ++i) {
+        factor.data()[i] = unit(rng);
+    }
+    const Matrix6 general_covariance = 1e-6 * factor * factor.transpose();
+    const AlignmentSector general(pose.rotationMatrix(), pose.translation(), general_covariance);
+    const Eigen::Vector3d point(30.0, -14.0, 2.5);
+    const Eigen::Vector3d point_local = pose.inverse() * point;
+    Eigen::Matrix<double, 3, 6> jacobian;
+    constexpr double STEP = 1e-6;
+    for (int k = 0; k < 6; ++k) {
+        Eigen::Matrix<double, 6, 1> xi = Eigen::Matrix<double, 6, 1>::Zero();
+        xi[k] = STEP;
+        jacobian.col(k) =
+            ((pose * Sophus::SE3d::exp(xi)) * point_local - (pose * Sophus::SE3d::exp(-xi)) * point_local) / (2 * STEP);
+    }
+    const Eigen::Matrix3d expected = jacobian * general_covariance * jacobian.transpose();
+    REQUIRE((general.at(point) - expected).norm() < 1e-6 * expected.norm());
+
+    // The mean over a group of points, from its mean and scatter only, equals the points' sectors one by one; the
+    // group spans metres here so that the rotation's spread term is far from negligible.
+    std::uniform_real_distribution<double> offset(-5.0, 5.0);
+    std::vector<Eigen::Vector3d> group;
+    Eigen::Vector3d mean = Eigen::Vector3d::Zero();
+    Eigen::Matrix3d one_by_one = Eigen::Matrix3d::Zero();
+    for (int i = 0; i < 25; ++i) {
+        group.push_back(point + Eigen::Vector3d(offset(rng), offset(rng), offset(rng)));
+        mean += group.back();
+        one_by_one += general.at(group.back());
+    }
+    mean /= static_cast<double>(group.size());
+    one_by_one /= static_cast<double>(group.size());
+    Eigen::Matrix3d moment = Eigen::Matrix3d::Zero();
+    for (const Eigen::Vector3d& p : group) {
+        moment += (p - mean) * (p - mean).transpose();
+    }
+    moment /= static_cast<double>(group.size());
+    REQUIRE((general.meanOverPoints(mean, moment) - one_by_one).norm() < 1e-12 * one_by_one.norm());
+    REQUIRE((general.at(mean) - one_by_one).norm() > 1e-3 * one_by_one.norm());
+}
+
+TEST_CASE("Task 81: the cell keeps the mean of its groups' sectors, which widens only its ICP spread",
+          "[alignment_sector]") {
+    const double sigma_sq = CellModelConfig{}.residual_sigma * CellModelConfig{}.residual_sigma;
+    const Eigen::Matrix3d floor = CellModelConfig{}.information_floor_delta * Eigen::Matrix3d::Identity();
+    for (const Sampler sampler : {thinPlane, volume}) {
+        std::mt19937 rng(11);
+        CovarianceInformedCell plain;
+        CovarianceInformedCell widened;
+        Eigen::Matrix3d expected_sector = Eigen::Matrix3d::Zero();
+        constexpr int SCANS = 8;
+        for (int scan = 0; scan < SCANS; ++scan) {
+            const auto points = sampler(rng, 40);
+            // Scans 20-27 m away, turning: every group brings a different sector (2-3 mm across at that range).
+            const Sophus::SE3d pose(Sophus::SO3d::rotZ(0.3 * scan), Eigen::Vector3d(-20.0 - scan, 3.0, -1.5));
+            Matrix6 covariance = Matrix6::Zero();
+            covariance.diagonal() << 9e-6, 4e-6, 1e-6, 1e-8, 3e-8, 2e-8;
+            const AlignmentSector sector(pose.rotationMatrix(), pose.translation(), covariance);
+            plain.addScanGroup(points);
+            widened.addScanGroupStatistics(points, sector);
+            widened.update_information();
+            // Every point's own sector, weighted 1/n (map_scan_weight).
+            for (const Eigen::Vector3d& p : points) {
+                expected_sector += sector.at(p) / static_cast<double>(points.size());
+            }
+        }
+        // Each group weighs 1 (n points of weight 1/n): the mean over the groups.
+        expected_sector /= SCANS;
+        INFO((plain.model() == CellModel::PLANE ? "plane" : "gaussian"));
+        REQUIRE(plain.alignmentSector().isZero());
+        REQUIRE((widened.alignmentSector() - expected_sector).norm() < 1e-6 * expected_sector.norm());
+        // The shape is untouched: same mean, covariance and model.
+        REQUIRE(widened.model() == plain.model());
+        REQUIRE(widened.mean() == plain.mean());
+        REQUIRE(widened.covariance() == plain.covariance());
+        const Eigen::Matrix3d sector = widened.alignmentSector();
+        Eigen::Matrix3d expected;
+        if (plain.model() == CellModel::PLANE) {
+            const CellNormal shape = plain.thinnestDirection();
+            const Eigen::Vector3d& n = shape.normal;
+            expected = n * n.transpose() / (shape.lambda0 + sigma_sq + n.dot(sector * n)) + floor;
+            // The plane's thickness and normal read back from its information without the sector.
+            const CellNormal back = widened.thinnestDirection();
+            REQUIRE(back.lambda0 == Catch::Approx(shape.lambda0).margin(1e-12));
+            REQUIRE(std::abs(back.normal.dot(n)) == Catch::Approx(1.0).margin(1e-12));
+        } else {
+            expected = (plain.covariance() + sigma_sq * Eigen::Matrix3d::Identity() + sector).inverse() + floor;
+        }
+        REQUIRE((widened.information() - expected).norm() < 1e-9 * expected.norm());
+        REQUIRE(widened.information().trace() < plain.information().trace());
+    }
+}
+
+TEST_CASE("Task 81: a map update with no or a zero covariance is bit-identical, a covariance lowers the information",
+          "[alignment_sector]") {
+    ScopedCellConfig guard(unweightedConfig());  // plain J^T Omega J, so a wider spread always means less
+    const localMapConfiguration config{.voxel_size = 1.0, .clipping_distance = 100.0};
+    const auto scans = randomScans(8, 3000, 13);
+    const Sophus::SE3d pose(Sophus::SO3d::exp(Eigen::Vector3d(0.02, -0.01, 0.4)), Eigen::Vector3d(1.0, -2.0, 0.3));
+    Matrix6 covariance = Matrix6::Zero();
+    covariance.diagonal() << 4e-6, 4e-6, 4e-6, 1e-8, 1e-8, 1e-8;
+    BonxaiLocalMap<CovarianceInformedCell> plain(config);
+    BonxaiLocalMap<CovarianceInformedCell> zero(config);
+    BonxaiLocalMap<CovarianceInformedCell> widened(config);
+    for (const auto& scan : scans) {
+        plain.update(scan, pose);
+        zero.update(scan, pose, Matrix6::Zero());
+        widened.update(scan, pose, covariance);
+    }
+    int compared = 0;
+    int lower = 0;
+    for (int i = 0; i < 500; ++i) {
+        const Eigen::Vector3d& query = scans[0][i];
+        LinearSystem a;
+        LinearSystem b;
+        LinearSystem c;
+        double distance = 0.0;
+        const bool found = plain.get_closest_neighbor(query, pose, a, distance);
+        REQUIRE(zero.get_closest_neighbor(query, pose, b, distance) == found);
+        REQUIRE(widened.get_closest_neighbor(query, pose, c, distance) == found);
+        if (!found) {
+            continue;
+        }
+        ++compared;
+        REQUIRE(std::get<0>(a) == std::get<0>(b));
+        REQUIRE(std::get<1>(a) == std::get<1>(b));
+        lower += std::get<0>(c).trace() < std::get<0>(a).trace() ? 1 : 0;
+    }
+    REQUIRE(compared > 100);
+    REQUIRE(lower == compared);
+}
+
+TEST_CASE("Task 81: the map hands each cell its points' sectors, seen from the scan's pose", "[alignment_sector]") {
+    CellModelConfig cell_config;
+    cell_config.map_min_scans = 1;
+    ScopedCellConfig guard(cell_config);
+    BonxaiLocalMap<CovarianceInformedCell> map(localMapConfiguration{.voxel_size = 1.0, .clipping_distance = 1000.0});
+    const Sophus::SE3d pose(Sophus::SO3d::rotZ(0.5), Eigen::Vector3d(3.0, -1.0, 0.2));
+    // A patch of wall in one world voxel, about 40 m from the sensor, given to the map in the sensor frame.
+    std::mt19937 rng(4);
+    std::uniform_real_distribution<double> uniform(0.1, 0.9);
+    std::vector<Eigen::Vector3d> world;
+    std::vector<Eigen::Vector3d> scan;
+    for (int i = 0; i < 30; ++i) {
+        world.emplace_back(40.5, 20.0 + uniform(rng), uniform(rng));
+        scan.push_back(pose.inverse() * world.back());
+    }
+    // Rotation only: per point sigma^2 (|d|^2 I - d d^T), d from the sensor to the point.
+    const double sigma_sq = 1e-8;
+    Matrix6 covariance = Matrix6::Zero();
+    covariance.bottomRightCorner<3, 3>() = sigma_sq * Eigen::Matrix3d::Identity();
+    map.update(scan, pose, covariance);
+    auto accessor = map.create_const_accessor();
+    double distance = 0.0;
+    const CovarianceInformedCell* cell = map.get_closest_cell(accessor, world.front(), distance);
+    REQUIRE(cell != nullptr);
+    Eigen::Matrix3d expected = Eigen::Matrix3d::Zero();
+    for (const Eigen::Vector3d& p : world) {
+        const Eigen::Vector3d d = p - pose.translation();
+        expected += sigma_sq * (d.squaredNorm() * Eigen::Matrix3d::Identity() - d * d.transpose());
+    }
+    expected /= static_cast<double>(world.size());
+    const Eigen::Matrix3d sector = cell->alignmentSector();
+    REQUIRE((sector - expected).norm() < 1e-6 * expected.norm());
+    // Next to nothing along the line of sight (a patch 0.8 m wide at 40 m: its rays differ by about 1 degree).
+    const Eigen::Vector3d sight = (cell->mean() - pose.translation()).normalized();
+    REQUIRE(sight.dot(sector * sight) < 1e-3 * sector.trace());
+}

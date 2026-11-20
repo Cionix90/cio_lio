@@ -85,7 +85,9 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    pose_cov_drift_pitch,
                                    pose_cov_drift_yaw,
                                    pose_cov_debug,
-                                   pose_cov_icp_associations)
+                                   pose_cov_icp_associations,
+                                   map_alignment_sector,
+                                   map_alignment_sector_scale)
 } // namespace cio_lio::core
 
 namespace cio_lio::ros {
@@ -229,6 +231,10 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   lio_config.pose_cov_debug = node->declare_parameter<bool>("pose_cov_debug", lio_config.pose_cov_debug);
   lio_config.pose_cov_icp_associations =
       node->declare_parameter<bool>("pose_cov_icp_associations", lio_config.pose_cov_icp_associations);
+  lio_config.map_alignment_sector =
+      node->declare_parameter<bool>("map_alignment_sector", lio_config.map_alignment_sector);
+  lio_config.map_alignment_sector_scale =
+      node->declare_parameter<double>("map_alignment_sector_scale", lio_config.map_alignment_sector_scale);
   m_lidar_reliable_qos = node->declare_parameter<bool>("lidar_reliable_qos", m_lidar_reliable_qos);
   init_truth_topic = node->declare_parameter<std::string>("init_truth_topic", init_truth_topic);
   if (!init_truth_topic.empty()) {

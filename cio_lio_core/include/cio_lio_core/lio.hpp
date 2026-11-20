@@ -237,6 +237,13 @@ namespace cio_lio::core  {
          *  so a point near a cell border may belong to another cell: the covariance changes slightly, the
          *  trajectory not at all. */
         bool pose_cov_icp_associations = false;
+        /** Task 81: the cells a registered scan touches also receive the uncertainty of its alignment,
+         *  map_alignment_sector_scale^2 times the scan's pose covariance (L0 + L1, needs pose_cov), propagated to
+         *  each of its points (BonxaiLocalMap::update() with a covariance): it widens the spread the cell's ICP
+         *  information inverts, so the trajectory changes. */
+        bool map_alignment_sector = false;
+        /** Factor on the sigma of the pose covariance the cells receive (1: the covariance itself). */
+        double map_alignment_sector_scale = 1.0;
     };
     /** Configuration parameters. */
   Config config;

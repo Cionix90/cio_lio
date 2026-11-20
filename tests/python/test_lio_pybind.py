@@ -61,6 +61,12 @@ def test_pose_covariance_exposed():
     cpp_config = config.to_pybind()
     assert cpp_config.pose_cov_drift_trans == 1e-3 and cpp_config.pose_cov_drift_pitch == 2.6e-5
     assert cpp_config.pose_cov_drift_roll == 0.0 and cpp_config.pose_cov_drift_yaw == 0.0
+    # Task 81: the alignment sector in the map, off by default.
+    assert cpp_config.map_alignment_sector is False and cpp_config.map_alignment_sector_scale == 1.0
+    config.map_alignment_sector = True
+    config.map_alignment_sector_scale = 5.0
+    cpp_config = config.to_pybind()
+    assert cpp_config.map_alignment_sector is True and cpp_config.map_alignment_sector_scale == 5.0
     lio_obj = LIO(config)
     assert lio_obj.pose_covariance().shape == (6, 6)
     terms = lio_obj.last_pose_cov()

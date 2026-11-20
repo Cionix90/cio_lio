@@ -192,6 +192,8 @@ namespace {
         real("pose_cov_drift_yaw", &LIO::Config::pose_cov_drift_yaw);
         flag("pose_cov_debug", &LIO::Config::pose_cov_debug);
         flag("pose_cov_icp_associations", &LIO::Config::pose_cov_icp_associations);
+        flag("map_alignment_sector", &LIO::Config::map_alignment_sector);
+        real("map_alignment_sector_scale", &LIO::Config::map_alignment_sector_scale);
         return setters;
     }
 

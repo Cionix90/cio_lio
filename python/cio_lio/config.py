@@ -199,6 +199,8 @@ class LIOConfig:
     pose_cov_drift_yaw: float = 0.0
     pose_cov_debug: bool = False
     pose_cov_icp_associations: bool = False
+    map_alignment_sector: bool = False
+    map_alignment_sector_scale: float = 1.0
 
     def to_pybind(self) -> _LIOConfig:
         cfg = _LIOConfig()

@@ -23,6 +23,8 @@
 #include "eigen_approx.hpp"
 #include "cio_lio_core/lio.hpp"
 #include "synthetic_clouds.hpp"
+#include <algorithm>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <cmath>
@@ -620,7 +622,66 @@ std::vector<Sophus::SE3d> run_map_override_case(const std::optional<Sophus::SE3d
   }
   return poses;
 }
+
+// Task 81: registers the dense cube `scans` times and returns the largest alignment sector (trace) among the cells
+// holding its points, the poses in `poses`.
+double run_sector_case(bool pose_cov, bool sector, double scale, int scans, std::vector<Sophus::SE3d>& poses) {
+  LIO::Config cfg{};
+  cfg.voxel_size = 0.5;
+  cfg.scan_voxel_size = 0.5;
+  cfg.map_min_scans = 1;
+  cfg.map_all_points = true;
+  cfg.max_num_threads = 1;
+  cfg.pose_cov = pose_cov;
+  cfg.map_alignment_sector = sector;
+  cfg.map_alignment_sector_scale = scale;
+  LIO lio(cfg);
+  const auto cloud = make_hollow_cube(0.1, 5.25);
+  lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
+  poses.assign(1, lio.lidar_state.pose);
+  for (int scan = 1; scan < scans; ++scan) {
+    const double end = FIRST_SCAN_END + scan * DT;
+    feed_static_imu(lio, end - DT + 0.05, end - 0.05, 10);
+    lio.register_scan(cloud, instant_timestamps(cloud.size(), end));
+    poses.push_back(lio.lidar_state.pose);
+  }
+  auto accessor = lio.map.create_const_accessor();
+  double largest = 0.0;
+  for (const Eigen::Vector3d& point : cloud) {
+    double distance = 0.0;
+    const auto* cell = lio.map.get_closest_cell(accessor, lio.lidar_state.pose * point, distance);
+    if (cell != nullptr) {
+      largest = std::max(largest, cell->alignmentSector().trace());
+    }
+  }
+  return largest;
+}
 } // namespace
+
+TEST_CASE("Task 81: the cells receive the alignment sector only with pose_cov, scale^2 times the covariance",
+          "[register_scan][task81]") {
+  std::vector<Sophus::SE3d> plain;
+  std::vector<Sophus::SE3d> no_covariance;
+  std::vector<Sophus::SE3d> covariance_only;
+  REQUIRE(run_sector_case(false, false, 1.0, 3, plain) == 0.0);
+  // Without pose_cov there is no covariance to carry: same map, same trajectory.
+  REQUIRE(run_sector_case(false, true, 1.0, 3, no_covariance) == 0.0);
+  // The covariance alone never changes the trajectory.
+  REQUIRE(run_sector_case(true, false, 1.0, 3, covariance_only) == 0.0);
+  for (size_t i = 0; i < plain.size(); ++i) {
+    REQUIRE(plain[i].matrix() == no_covariance[i].matrix());
+    REQUIRE(plain[i].matrix() == covariance_only[i].matrix());
+  }
+  // The first scan (the map's origin) brings none; the second registers on a map without sectors, so its pose and
+  // covariance do not depend on the scale and its cells receive scale^2 times the same sector.
+  std::vector<Sophus::SE3d> unit;
+  std::vector<Sophus::SE3d> doubled;
+  const double unit_sector = run_sector_case(true, true, 1.0, 2, unit);
+  const double doubled_sector = run_sector_case(true, true, 2.0, 2, doubled);
+  REQUIRE(unit_sector > 0.0);
+  REQUIRE(doubled_sector == Catch::Approx(4.0 * unit_sector).epsilon(1e-5));
+  REQUIRE(unit[1].matrix() == doubled[1].matrix());
+}
 
 TEST_CASE("Task 80: map_pose_override empty or equal to the estimate changes nothing", "[register_scan][task80]") {
   // The first scan's estimate is the initial pose (identity), known in advance: overriding with it is bit-identical.
