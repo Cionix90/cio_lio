@@ -63,6 +63,13 @@ map_min_scans: 5
 icp_cycle_stop: true
 quad_n_robust: 3.0
 residual_sigma: 0.01
+# Standard since Task 86 (TASK.md, Tasks 83 and 85): a scan enters the map only after 0.20 m or 2 deg of motion, the
+# velocity is the one at the end of the scan interval (G20V), and a thin cell is a plane only if its second direction
+# has more than 20 times its thickness variance (lambda1 > 20 lambda0), otherwise a gaussian. Same as map_A_final.yaml.
+map_update_min_translation: 0.20
+map_update_min_rotation: 2.0
+velocity_end_of_interval: true
+quad_n_ratio: 20.0
 # Pose covariance (Tasks 65-74): L0 registration + L1 IMU of the deskew + L5 drift windows (Task 73). It never changes
 # the trajectory; /cio_lio/odom carries it in pose.covariance (odom frame), the drift windows over 10 and 50 scans are
 # in LIO::last_pose_cov. With the ICP's last associations (I3) it costs ~0.9 ms of CPU per scan (1.8 ms at p99) on
