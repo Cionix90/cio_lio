@@ -273,6 +273,72 @@ TEST_CASE("the gaussian is picked without eigendecomposition exactly when lambda
     REQUIRE(planes > 50);
 }
 
+TEST_CASE("Task 85: with quad_n_cls_second a thin cell is a plane only if it is spread along lambda1 too",
+          "[map_a_cell][task85]") {
+    // Anisotropic blobs thin along one axis (5 mm) whose middle standard deviation straddles
+    // sqrt(0.03^2 + 1e-4) ~ 3.16 cm: off, every one is a plane; on, the narrow ones become gaussians with the gaussian
+    // information, the wide ones stay planes with the plane information.
+    const double sigma = CellModelConfig{}.residual_sigma;
+    const double threshold = 0.03 * 0.03 + 1e-4;
+    std::mt19937 rng(29);
+    std::uniform_real_distribution<double> middle_std(0.02, 0.045);
+    std::uniform_real_distribution<double> angle(-3.0, 3.0);
+    std::normal_distribution<double> unit(0.0, 1.0);
+    std::vector<std::vector<std::vector<Eigen::Vector3d>>> blobs;
+    for (int trial = 0; trial < 300; ++trial) {
+        const Eigen::Vector3d stds(0.2, middle_std(rng), 0.005);
+        const Eigen::Matrix3d rotation = Sophus::SO3d::exp(Eigen::Vector3d(angle(rng), angle(rng), angle(rng))).matrix();
+        auto& scans = blobs.emplace_back();
+        for (int scan = 0; scan < 6; ++scan) {
+            auto& points = scans.emplace_back();
+            for (int i = 0; i < 40; ++i) {
+                points.push_back(Eigen::Vector3d(0.5, 0.5, 0.5) +
+                                 rotation * Eigen::Vector3d(stds[0] * unit(rng), stds[1] * unit(rng), stds[2] * unit(rng)));
+            }
+        }
+    }
+    const auto build = [](const std::vector<std::vector<Eigen::Vector3d>>& scans) {
+        CovarianceInformedCell cell;
+        for (const auto& points : scans) {
+            cell.addScanGroup(points);
+        }
+        return cell;
+    };
+    for (const auto& scans : blobs) {
+        REQUIRE(build(scans).model() == CellModel::PLANE);
+    }
+    CellModelConfig config;
+    config.quad_n_cls_second = 0.03;
+    ScopedCellConfig guard(config);
+    int gaussians = 0;
+    int planes = 0;
+    for (const auto& scans : blobs) {
+        const auto cell = build(scans);
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver;
+        solver.computeDirect(cell.covariance());
+        const double lambda1 = solver.eigenvalues()[1];
+        if (std::abs(lambda1 - threshold) < 1e-12) {
+            continue;
+        }
+        const CellModel expected = lambda1 > threshold ? CellModel::PLANE : CellModel::GAUSSIAN;
+        REQUIRE(cell.model() == expected);
+        LinearSystem ls;
+        const Eigen::Vector3d point(0.6, 0.45, 0.52);
+        cell.get_contribution(point, Sophus::SE3d(), ls);
+        const Eigen::Matrix3d omega = expectedInformation(cell, sigma);
+        const Eigen::Vector3d r = point - cell.mean();
+        const double m2 = r.dot(omega * r);
+        const double k = CellModelConfig{}.robust_scale;
+        const double weight = 1.0 / ((1.0 + m2 / (k * k)) * (1.0 + m2 / (k * k)));
+        REQUIRE((std::get<0>(ls).topLeftCorner<3, 3>() - weight * omega).norm() < 1e-8 * (1.0 + omega.norm()));
+        (expected == CellModel::GAUSSIAN ? gaussians : planes) += 1;
+    }
+    REQUIRE(gaussians > 30);
+    REQUIRE(planes > 30);
+    // A line (narrow in two directions) is a gaussian, a wide plane stays a plane.
+    REQUIRE(feedScans(thinPlane, 8, 30).model() == CellModel::PLANE);
+}
+
 TEST_CASE("plane and gaussian contributions are J^T Omega J and J^T Omega r", "[map_a_cell]") {
     ScopedCellConfig guard(unweightedConfig());
     const double sigma = CellModelConfig{}.residual_sigma;

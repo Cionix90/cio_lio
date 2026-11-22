@@ -162,7 +162,8 @@ namespace cio_lio::map  {
         updateInformationModel();
     }
 
-    // Model selection: inactive below map_min_scans, then gaussian if lambda0 - eps > tau^2, else plane.
+    // Model selection: inactive below map_min_scans, then gaussian if lambda0 - eps > tau^2, else plane (Task 85:
+    // with quad_n_cls_second, a plane also needs lambda1 - eps > quad_n_cls_second^2, else gaussian).
     void CovarianceInformedCell::updateInformationModel()
     {
         if (m_scan_count < s_config.map_min_scans) {
@@ -195,6 +196,13 @@ namespace cio_lio::map  {
         solver.computeDirect(sigma);
         const double lambda0 = std::max(solver.eigenvalues()[0], 0.0);
         if (lambda0 - THICKNESS_EPSILON > tau_sq) {
+            set_gaussian();
+            return;
+        }
+        // Task 85: a plane must be thin in one direction and spread in the other two, the normal being then well
+        // defined; a cell narrow along lambda1 too is a gaussian.
+        if (s_config.quad_n_cls_second > 0.0 &&
+            solver.eigenvalues()[1] - THICKNESS_EPSILON <= s_config.quad_n_cls_second * s_config.quad_n_cls_second) {
             set_gaussian();
             return;
         }

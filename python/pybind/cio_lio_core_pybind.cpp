@@ -71,6 +71,7 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readwrite("residual_sigma", &LIO::Config::residual_sigma)
       .def_readwrite("quad_n_floor", &LIO::Config::quad_n_floor)
       .def_readwrite("quad_n_cls", &LIO::Config::quad_n_cls)
+      .def_readwrite("quad_n_cls_second", &LIO::Config::quad_n_cls_second)
       .def_readwrite("map_all_points", &LIO::Config::map_all_points)
       .def_readwrite("map_scan_weight", &LIO::Config::map_scan_weight)
       .def_readwrite("map_min_scans", &LIO::Config::map_min_scans)

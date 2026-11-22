@@ -174,6 +174,7 @@ class LIOConfig:
     residual_sigma: float = 0.01
     quad_n_floor: bool = True
     quad_n_cls: float = 0.03
+    quad_n_cls_second: float = 0.0
     map_all_points: bool = False
     map_scan_weight: bool = True
     map_min_scans: int = 5

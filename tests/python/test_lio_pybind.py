@@ -76,6 +76,11 @@ def test_pose_covariance_exposed():
     cpp_config = config.to_pybind()
     assert cpp_config.map_update_min_translation == 0.15 and cpp_config.map_update_min_rotation == 2.0
     assert cpp_config.velocity_end_of_interval is True
+    # Task 85: second eigenvalue condition for planes, off by default.
+    assert cpp_config.quad_n_cls_second == 0.0
+    config.quad_n_cls_second = 0.03
+    cpp_config = config.to_pybind()
+    assert cpp_config.quad_n_cls_second == 0.03
     lio_obj = LIO(config)
     assert lio_obj.pose_covariance().shape == (6, 6)
     terms = lio_obj.last_pose_cov()

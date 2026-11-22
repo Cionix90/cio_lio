@@ -267,6 +267,12 @@ configurable_parameters = [
         "description": "Map A cells: thickness threshold tau [m]; a cell is a gaussian when lambda0 - 1e-4 > tau^2, else a plane.",
     },
     {
+        "name": "quad_n_cls_second",
+        "default": "0.0",
+        "type": "float",
+        "description": "Map A cells (Task 85): > 0, a plane must also have lambda1 - 1e-4 > value^2 [m], else it is a gaussian; 0 disables.",
+    },
+    {
         "name": "map_all_points",
         "default": "false",
         "type": "bool",
