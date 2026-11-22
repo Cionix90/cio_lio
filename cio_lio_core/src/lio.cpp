@@ -305,6 +305,11 @@ namespace cio_lio::core {
     // Task 80: the oracle map's pose for this scan, if any (consumed here: align_and_update() skips the bootstrap).
     const Sophus::SE3d map_pose = map_pose_override.value_or(lidar_state.pose);
     map_pose_override.reset();
+    // Task 83: the viewpoint gate starts from the scan that seeds the map (here unless initialization_phase).
+    last_scan_mapped = !config.initialization_phase;
+    if (last_scan_mapped) {
+        m_last_map_pose = map_pose;
+    }
 
     if (_decoupled_indexer.has_value()) {
         // Decoupled path bypasses preprocess_scan()/downsample_scan() entirely -- keypoints aren't
@@ -462,6 +467,7 @@ namespace cio_lio::core {
     Sophus::SE3d initial_guess;
     State scan_state;
     ScanImuStatistics imu_statistics;
+    Eigen::Vector3d velocity_end_offset = Eigen::Vector3d::Zero();
     {
         // Task 34: guards lidar_state/interval_stats -- the scan-to-scan state also written by
         // align_and_update() for a previous scan, possibly
@@ -504,9 +510,18 @@ namespace cio_lio::core {
             if (imu_sample_buffer.empty()) {
                 std::cerr << "[WARNING] No Imu measurements in interval to integrate. Assuming zero motion.\n";
             }
+            Eigen::Vector3d imu_end_velocity;
             integrate_dense(imu_sample_buffer, lidar_state.pose, lidar_state.velocity, lidar_state.time,
-                            current_lidar_time, imu_bias, gravity(), dense_traj_buffer);
+                            current_lidar_time, imu_bias, gravity(), dense_traj_buffer, &imu_end_velocity);
             initial_guess = dense_traj_buffer.poses().back();
+            const double interval = to_seconds(current_lidar_time - lidar_state.time);
+            if (config.velocity_end_of_interval && interval > 0.0) {
+                // Task 83: same convention as the registered velocity in align_and_update(), applied to the IMU
+                // prediction, so that a prediction the ICP keeps unchanged ends at the IMU's own end velocity.
+                const Eigen::Vector3d imu_mean_velocity =
+                    (lidar_state.pose.inverse() * initial_guess).log().head<3>() / interval;
+                velocity_end_offset = imu_end_velocity - imu_mean_velocity;
+            }
         }
         scan_state = lidar_state;
         if (config.pose_cov && config.pose_cov_imu) {
@@ -678,6 +693,7 @@ namespace cio_lio::core {
     pre.map_points = std::move(map_points);
     pre.keypoint_times = std::move(keypoint_times);
     pre.imu_statistics = imu_statistics;
+    pre.velocity_end_offset = velocity_end_offset;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
     pre.preprocess_time_ms = clip_time_ms + deskew_time_ms + downsample_time_ms;
     pre.clip_time_ms = clip_time_ms;
@@ -800,6 +816,12 @@ namespace cio_lio::core {
             local_velocity = Eigen::Vector6d::Zero();
             local_linear_acceleration = Eigen::Vector3d::Zero();
         }
+        if (config.velocity_end_of_interval && dt != 0.0) {
+            // Task 83: end-of-interval velocity, and the acceleration between two end-of-interval velocities.
+            local_velocity.head<3>() += pre.velocity_end_offset;
+            local_linear_acceleration =
+                (local_velocity.head<3>() - motion_from_prev.so3().inverse() * previous_velocity) / dt;
+        }
         lidar_state.pose = candidate_pose;
         lidar_state.velocity = local_velocity.head<3>();
         lidar_state.angular_velocity = local_velocity.tail<3>();
@@ -836,7 +858,10 @@ namespace cio_lio::core {
     // Task 80: the oracle map's pose for this scan, if any; cleared even when the map is not updated.
     const Sophus::SE3d map_pose = map_pose_override.value_or(lidar_state.pose);
     map_pose_override.reset();
-    if (map_is_empty || accept_icp_update) {
+    // Task 83: with the viewpoint gate a registered scan enters the map only from a new viewpoint.
+    last_scan_mapped = map_is_empty || (accept_icp_update && newViewpoint(map_pose));
+    if (last_scan_mapped) {
+        m_last_map_pose = map_pose;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         const auto map_update_start_time = std::chrono::steady_clock::now();
 #endif
@@ -872,6 +897,19 @@ namespace cio_lio::core {
 #endif
 
     return pre.filtered_frame;
+    }
+
+    bool LIO::newViewpoint(const Sophus::SE3d& map_pose) const {
+    const bool gated = config.map_update_min_translation > 0.0 || config.map_update_min_rotation > 0.0;
+    if (!gated || !m_last_map_pose.has_value()) {
+        return true;
+    }
+    const Sophus::SE3d step = m_last_map_pose->inverse() * map_pose;
+    const bool moved = config.map_update_min_translation > 0.0 &&
+                       step.translation().norm() >= config.map_update_min_translation;
+    const bool turned = config.map_update_min_rotation > 0.0 &&
+                        step.so3().log().norm() >= config.map_update_min_rotation * M_PI / 180.0;
+    return moved || turned;
     }
 
     Vector3dVector LIO::register_scan(const Vector3dVector& scan, const TimestampVector& timestamps) {

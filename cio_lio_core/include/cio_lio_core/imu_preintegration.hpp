@@ -150,9 +150,14 @@ private:
  *  happens in that trailing gap. Samples with non-positive dt to the previous sample
  *  (out-of-order/duplicate timestamps) are skipped, matching add_imu_measurement()'s own
  *  out-of-order handling. If `samples` is empty, this reduces to a single zero-motion
- *  coast step from `state_i_time` to `target_time`. */
+ *  coast step from `state_i_time` to `target_time`.
+ *
+ *  Task 83: a non-null `end_velocity` receives the predicted velocity at the last pose of
+ *  `out`, in that pose's body frame (PredictedState::velocity), or `state_i_velocity` if
+ *  the trajectory has no step. */
 void integrate_dense(const ImuSampleBuffer& samples, const Sophus::SE3d& state_i_pose,
                      const Eigen::Vector3d& state_i_velocity, const Nsec& state_i_time, const Nsec& target_time,
-                     const ImuBias& bias, const Eigen::Vector3d& gravity_vec, DenseTrajectoryBuffer& out);
+                     const ImuBias& bias, const Eigen::Vector3d& gravity_vec, DenseTrajectoryBuffer& out,
+                     Eigen::Vector3d* end_velocity = nullptr);
 
 } // namespace cio_lio::core

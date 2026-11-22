@@ -96,7 +96,10 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readwrite("pose_cov_debug", &LIO::Config::pose_cov_debug)
       .def_readwrite("pose_cov_icp_associations", &LIO::Config::pose_cov_icp_associations)
       .def_readwrite("map_alignment_sector", &LIO::Config::map_alignment_sector)
-      .def_readwrite("map_alignment_sector_scale", &LIO::Config::map_alignment_sector_scale);
+      .def_readwrite("map_alignment_sector_scale", &LIO::Config::map_alignment_sector_scale)
+      .def_readwrite("map_update_min_translation", &LIO::Config::map_update_min_translation)
+      .def_readwrite("map_update_min_rotation", &LIO::Config::map_update_min_rotation)
+      .def_readwrite("velocity_end_of_interval", &LIO::Config::velocity_end_of_interval);
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
   py::class_<LIO::ICPDebugInfo>(m, "_ICPDebugInfo")

@@ -201,6 +201,10 @@ class LIOConfig:
     pose_cov_icp_associations: bool = False
     map_alignment_sector: bool = False
     map_alignment_sector_scale: float = 1.0
+    # Task 83: viewpoint gate on the map update and end-of-interval velocity, off by default.
+    map_update_min_translation: float = 0.0
+    map_update_min_rotation: float = 0.0
+    velocity_end_of_interval: bool = False
 
     def to_pybind(self) -> _LIOConfig:
         cfg = _LIOConfig()

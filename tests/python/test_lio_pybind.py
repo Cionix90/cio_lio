@@ -67,6 +67,15 @@ def test_pose_covariance_exposed():
     config.map_alignment_sector_scale = 5.0
     cpp_config = config.to_pybind()
     assert cpp_config.map_alignment_sector is True and cpp_config.map_alignment_sector_scale == 5.0
+    # Task 83: viewpoint gate on the map update and end-of-interval velocity, off by default.
+    assert cpp_config.map_update_min_translation == 0.0 and cpp_config.map_update_min_rotation == 0.0
+    assert cpp_config.velocity_end_of_interval is False
+    config.map_update_min_translation = 0.15
+    config.map_update_min_rotation = 2.0
+    config.velocity_end_of_interval = True
+    cpp_config = config.to_pybind()
+    assert cpp_config.map_update_min_translation == 0.15 and cpp_config.map_update_min_rotation == 2.0
+    assert cpp_config.velocity_end_of_interval is True
     lio_obj = LIO(config)
     assert lio_obj.pose_covariance().shape == (6, 6)
     terms = lio_obj.last_pose_cov()

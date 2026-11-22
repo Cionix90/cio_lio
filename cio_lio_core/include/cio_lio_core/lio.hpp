@@ -244,6 +244,19 @@ namespace cio_lio::core  {
         bool map_alignment_sector = false;
         /** Factor on the sigma of the pose covariance the cells receive (1: the covariance itself). */
         double map_alignment_sector_scale = 1.0;
+        /** Task 83: a registered scan enters the map only from a new viewpoint, i.e. if its map pose moved by at least
+         *  map_update_min_translation [m] or turned by at least map_update_min_rotation [deg] since the last scan that
+         *  entered it (the first scan always enters). At rest the cells otherwise keep receiving the same rings from
+         *  the same place and learn the laser cones instead of the surfaces, which holds a sparse LiDAR (16-32 rings)
+         *  at its rest pose once the vehicle starts. Zero disables a threshold; both zero (default): every registered
+         *  scan enters the map. */
+        double map_update_min_translation = 0.0;
+        double map_update_min_rotation = 0.0;
+        /** Task 83: the velocity of the state, from which the next scan integrates the IMU, is the velocity at the end
+         *  of the interval (the registered mean velocity plus the change the IMU integrated from the mean to the end
+         *  of the interval) instead of the mean velocity over the interval. With the mean, a prediction the ICP does
+         *  not correct follows half of the acceleration. */
+        bool velocity_end_of_interval = false;
     };
     /** Configuration parameters. */
   Config config;
@@ -277,6 +290,9 @@ namespace cio_lio::core  {
      *  and what the deskew used from the IMU. */
     std::vector<double> keypoint_times;
     ScanImuStatistics imu_statistics;
+    /** Task 83 (config.velocity_end_of_interval): IMU-integrated velocity at the end of the interval minus the mean
+     *  velocity of the same IMU prediction, in the convention of State::velocity; zero otherwise. */
+    Eigen::Vector3d velocity_end_offset = Eigen::Vector3d::Zero();
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
     double preprocess_time_ms = 0.0;
     double clip_time_ms = 0.0;
@@ -346,6 +362,10 @@ namespace cio_lio::core  {
    *  LIO keeps estimating (an "oracle" map that does not drift). Empty by default. Single-threaded use only: set it
    *  before register_scan(), with no preprocess() of a later scan running concurrently. */
   std::optional<Sophus::SE3d> map_pose_override;
+
+  /** Task 83, diagnostics: whether the last scan entered the map (false for a scan held back by
+   *  map_update_min_translation / map_update_min_rotation or not registered). */
+  bool last_scan_mapped = false;
 
   /** IMU bias estimates when initialization is enabled. */
   ImuBias imu_bias;
@@ -467,6 +487,10 @@ private:
   /** Pose covariance I3 (Task 73, pose_cov_icp_associations): the cell of each keypoint in the ICP's last
    *  iteration, reused by the covariance pass instead of a new search; kept as a member so its storage is reused. */
   std::vector<const CovarianceInformedCell*> m_icp_cells;
+  /** Task 83: map pose of the last scan that entered the map, for the viewpoint gate. */
+  std::optional<Sophus::SE3d> m_last_map_pose;
+  /** Task 83: whether a scan registered at map_pose enters the map under the viewpoint gate. */
+  bool newViewpoint(const Sophus::SE3d& map_pose) const;
 
   /** Task 45: raw IMU samples accumulated since the last LiDAR scan, populated by
    *  add_imu_measurement() alongside interval_stats, replayed by integrate_dense() in

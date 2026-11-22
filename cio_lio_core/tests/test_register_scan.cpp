@@ -703,3 +703,118 @@ TEST_CASE("Task 80: the map follows map_pose_override and the estimate follows t
   REQUIRE(approx_equal(poses[2].translation(), shifted.translation(), 5e-3));
   REQUIRE((poses[2].so3().inverse() * shifted.so3()).log().norm() < 1e-3);
 }
+
+namespace {
+// Task 83: the largest number of scans a cell holding a point of `cloud` (placed at the identity) has received.
+int max_scan_count(LIO& lio, const Vector3dVector& cloud) {
+  auto accessor = lio.map.create_const_accessor();
+  int largest = 0;
+  for (const Eigen::Vector3d& point : cloud) {
+    double distance = 0.0;
+    const auto* cell = lio.map.get_closest_cell(accessor, point, distance);
+    if (cell != nullptr) {
+      largest = std::max(largest, cell->scanCount());
+    }
+  }
+  return largest;
+}
+
+// Task 83: `scans` scans of the static cube under a constant body acceleration along x, with a map that never offers
+// a correspondence (cells never active), so that every pose is the IMU prediction. Returns the final velocity, the
+// final position in `position`.
+Eigen::Vector3d run_acceleration_case(bool end_velocity, double acceleration, int scans, Eigen::Vector3d& position) {
+  LIO::Config cfg{};
+  cfg.voxel_size = 0.5;
+  cfg.scan_voxel_size = 0.5;
+  cfg.map_min_scans = 1000;
+  cfg.max_num_threads = 1;
+  cfg.velocity_end_of_interval = end_velocity;
+  LIO lio(cfg);
+  const auto cloud = make_hollow_cube(0.1, 5.25);
+  lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
+  constexpr double scan_dt = 0.1;
+  for (int scan = 1; scan <= scans; ++scan) {
+    const double end = FIRST_SCAN_END + scan * scan_dt;
+    feed_imu(lio, end - scan_dt + 0.01, end - 0.01, 9, {acceleration, 0.0, GRAVITY_MAG}, Eigen::Vector3d::Zero());
+    lio.register_scan(cloud, instant_timestamps(cloud.size(), end));
+  }
+  position = lio.lidar_state.pose.translation();
+  return lio.lidar_state.velocity;
+}
+} // namespace
+
+TEST_CASE("Task 83: the viewpoint gate lets a scan into the map only after enough motion or rotation",
+          "[register_scan][task83]") {
+  LIO::Config cfg{};
+  cfg.voxel_size = 0.5;
+  cfg.scan_voxel_size = 0.5;
+  cfg.map_min_scans = 1;
+  cfg.map_all_points = true;
+  cfg.max_num_threads = 1;
+  cfg.map_update_min_translation = 0.1;
+  cfg.map_update_min_rotation = 2.0;
+  LIO lio(cfg);
+  const auto cloud = make_hollow_cube(0.1, 5.25);
+  lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
+  REQUIRE(lio.last_scan_mapped);
+  REQUIRE(max_scan_count(lio, cloud) == 1);
+  // Map poses (set through the Task 80 override, so the gate sees exactly these) and whether each scan enters:
+  // distances and angles are from the last scan that entered.
+  const double degree = M_PI / 180.0;
+  const std::vector<std::pair<Sophus::SE3d, bool>> steps = {
+      {Sophus::SE3d(Sophus::SO3d(), Eigen::Vector3d(0.05, 0.0, 0.0)), false},                    // 5 cm
+      {Sophus::SE3d(Sophus::SO3d(), Eigen::Vector3d(0.12, 0.0, 0.0)), true},                     // 12 cm
+      {Sophus::SE3d(Sophus::SO3d(), Eigen::Vector3d(0.20, 0.0, 0.0)), false},                    // 8 cm
+      {Sophus::SE3d(Sophus::SO3d::rotZ(3.0 * degree), Eigen::Vector3d(0.12, 0.0, 0.0)), true},   // 3 deg
+      {Sophus::SE3d(Sophus::SO3d::rotZ(4.0 * degree), Eigen::Vector3d(0.12, 0.0, 0.0)), false},  // 1 deg
+  };
+  int mapped = 1;
+  for (size_t i = 0; i < steps.size(); ++i) {
+    const double end = FIRST_SCAN_END + static_cast<double>(i + 1) * DT;
+    feed_static_imu(lio, end - DT + 0.05, end - 0.05, 10);
+    lio.map_pose_override = steps[i].first;
+    lio.register_scan(cloud, instant_timestamps(cloud.size(), end));
+    INFO("step " << i);
+    REQUIRE(lio.last_scan_mapped == steps[i].second);
+    mapped += steps[i].second ? 1 : 0;
+    REQUIRE(max_scan_count(lio, cloud) == mapped);
+  }
+}
+
+TEST_CASE("Task 83: with the gate off every registered scan enters the map", "[register_scan][task83]") {
+  LIO::Config cfg{};
+  cfg.voxel_size = 0.5;
+  cfg.scan_voxel_size = 0.5;
+  cfg.map_min_scans = 1;
+  cfg.map_all_points = true;
+  cfg.max_num_threads = 1;
+  LIO lio(cfg);
+  const auto cloud = make_hollow_cube(0.1, 5.25);
+  lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
+  for (int scan = 1; scan <= 3; ++scan) {
+    const double end = FIRST_SCAN_END + scan * DT;
+    feed_static_imu(lio, end - DT + 0.05, end - 0.05, 10);
+    lio.register_scan(cloud, instant_timestamps(cloud.size(), end));
+    REQUIRE(lio.last_scan_mapped);
+    REQUIRE(max_scan_count(lio, cloud) == scan + 1);
+  }
+}
+
+TEST_CASE("Task 83: without ICP corrections the end-of-interval velocity follows the whole acceleration",
+          "[register_scan][task83]") {
+  // 1 m/s^2 from rest for 1 s (10 scans): the IMU alone gives v = 1 m/s and x = 0.5 m. Restarting each interval
+  // from the mean velocity adds only a dt / 2 per scan: v = 0.5 m/s and x = 0.275 m.
+  Eigen::Vector3d end_position;
+  Eigen::Vector3d mean_position;
+  const Eigen::Vector3d end_velocity = run_acceleration_case(true, 1.0, 10, end_position);
+  const Eigen::Vector3d mean_velocity = run_acceleration_case(false, 1.0, 10, mean_position);
+  REQUIRE(approx_equal(end_velocity, Eigen::Vector3d(1.0, 0.0, 0.0), 1e-9));
+  REQUIRE(approx_equal(end_position, Eigen::Vector3d(0.5, 0.0, 0.0), 1e-9));
+  REQUIRE(approx_equal(mean_velocity, Eigen::Vector3d(0.5, 0.0, 0.0), 1e-9));
+  REQUIRE(approx_equal(mean_position, Eigen::Vector3d(0.275, 0.0, 0.0), 1e-9));
+  // Without acceleration the two coincide.
+  const Eigen::Vector3d still_end = run_acceleration_case(true, 0.0, 5, end_position);
+  const Eigen::Vector3d still_mean = run_acceleration_case(false, 0.0, 5, mean_position);
+  REQUIRE(approx_equal(still_end, still_mean, 1e-12));
+  REQUIRE(approx_equal(end_position, mean_position, 1e-12));
+}

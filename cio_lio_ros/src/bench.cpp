@@ -194,6 +194,9 @@ namespace {
         flag("pose_cov_icp_associations", &LIO::Config::pose_cov_icp_associations);
         flag("map_alignment_sector", &LIO::Config::map_alignment_sector);
         real("map_alignment_sector_scale", &LIO::Config::map_alignment_sector_scale);
+        real("map_update_min_translation", &LIO::Config::map_update_min_translation);
+        real("map_update_min_rotation", &LIO::Config::map_update_min_rotation);
+        flag("velocity_end_of_interval", &LIO::Config::velocity_end_of_interval);
         return setters;
     }
 
@@ -353,6 +356,8 @@ int main(int argc, char** argv) {
               "map_release_ms,map_groups,map_cells,touched_inactive,touched_plane,touched_gaussian,"
               "dec_base_ms,dec_deskew_ms,dec_regroup_ms,dec_output_ms,fine_voxels,icp_voxels";
 #endif
+    // Task 83: whether the scan entered the map, and the velocity of the state after it (body frame).
+    timing << ",mapped,vel_x,vel_y,vel_z";
     timing << '\n';
     tum << std::fixed << std::setprecision(9);
 
@@ -484,6 +489,10 @@ int main(int argc, char** argv) {
             timing << std::string(26, ',');
         }
 #endif
+        {
+            const Eigen::Vector3d& v = lio.lidar_state.velocity;
+            timing << ',' << (lio.last_scan_mapped ? 1 : 0) << ',' << v.x() << ',' << v.y() << ',' << v.z();
+        }
         timing << '\n';
         if (config.pose_cov) {
             const auto& c = lio.last_pose_cov;

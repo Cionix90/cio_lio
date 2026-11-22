@@ -87,7 +87,10 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    pose_cov_debug,
                                    pose_cov_icp_associations,
                                    map_alignment_sector,
-                                   map_alignment_sector_scale)
+                                   map_alignment_sector_scale,
+                                   map_update_min_translation,
+                                   map_update_min_rotation,
+                                   velocity_end_of_interval)
 } // namespace cio_lio::core
 
 namespace cio_lio::ros {
@@ -235,6 +238,12 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
       node->declare_parameter<bool>("map_alignment_sector", lio_config.map_alignment_sector);
   lio_config.map_alignment_sector_scale =
       node->declare_parameter<double>("map_alignment_sector_scale", lio_config.map_alignment_sector_scale);
+  lio_config.map_update_min_translation =
+      node->declare_parameter<double>("map_update_min_translation", lio_config.map_update_min_translation);
+  lio_config.map_update_min_rotation =
+      node->declare_parameter<double>("map_update_min_rotation", lio_config.map_update_min_rotation);
+  lio_config.velocity_end_of_interval =
+      node->declare_parameter<bool>("velocity_end_of_interval", lio_config.velocity_end_of_interval);
   m_lidar_reliable_qos = node->declare_parameter<bool>("lidar_reliable_qos", m_lidar_reliable_qos);
   init_truth_topic = node->declare_parameter<std::string>("init_truth_topic", init_truth_topic);
   if (!init_truth_topic.empty()) {

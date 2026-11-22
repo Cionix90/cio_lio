@@ -437,6 +437,24 @@ configurable_parameters = [
         "type": "float",
         "description": "Factor on the sigma of the alignment covariance the cells receive (Task 81).",
     },
+    {
+        "name": "map_update_min_translation",
+        "default": "0.0",
+        "type": "float",
+        "description": "A scan enters the map only after moving this far [m] since the last one that did; 0 disables (Task 83).",
+    },
+    {
+        "name": "map_update_min_rotation",
+        "default": "0.0",
+        "type": "float",
+        "description": "Or after turning this much [deg] since the last one that did; 0 disables (Task 83).",
+    },
+    {
+        "name": "velocity_end_of_interval",
+        "default": "false",
+        "type": "bool",
+        "description": "The IMU integration starts from the velocity at the end of the interval, not the mean (Task 83).",
+    },
     # lidar per-point timestamp processing parameters
     {
         "name": "lidar_timestamps.multiplier_to_seconds",

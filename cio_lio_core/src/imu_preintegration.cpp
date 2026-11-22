@@ -72,10 +72,14 @@ PredictedState predict_absolute(const Sophus::SE3d& state_i_pose, const Eigen::V
 
 void integrate_dense(const ImuSampleBuffer& samples, const Sophus::SE3d& state_i_pose,
                      const Eigen::Vector3d& state_i_velocity, const Nsec& state_i_time, const Nsec& target_time,
-                     const ImuBias& bias, const Eigen::Vector3d& gravity_vec, DenseTrajectoryBuffer& out) {
+                     const ImuBias& bias, const Eigen::Vector3d& gravity_vec, DenseTrajectoryBuffer& out,
+                     Eigen::Vector3d* end_velocity) {
   out.reset();
   const double t0 = to_seconds(state_i_time);
   out.push_back(t0, state_i_pose);
+  if (end_velocity != nullptr) {
+    *end_velocity = state_i_velocity;
+  }
 
   ImuPreintegratedDelta delta;
   double last_t = t0;
@@ -94,6 +98,9 @@ void integrate_dense(const ImuSampleBuffer& samples, const Sophus::SE3d& state_i
     integrate_step(delta, sample.acceleration, sample.angular_velocity, bias, dt);
     const PredictedState predicted = predict_absolute(state_i_pose, state_i_velocity, delta, gravity_vec, t - t0);
     out.push_back(t, predicted.pose);
+    if (end_velocity != nullptr) {
+      *end_velocity = predicted.velocity;
+    }
     last_t = t;
     last_accel = sample.acceleration;
     last_gyro = sample.angular_velocity;
@@ -117,6 +124,9 @@ void integrate_dense(const ImuSampleBuffer& samples, const Sophus::SE3d& state_i
     const PredictedState predicted =
         predict_absolute(state_i_pose, state_i_velocity, delta, gravity_vec, t_target - t0);
     out.push_back(t_target, predicted.pose);
+    if (end_velocity != nullptr) {
+      *end_velocity = predicted.velocity;
+    }
   }
 }
 
