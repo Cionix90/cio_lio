@@ -63,6 +63,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    quad_n_floor,
                                    quad_n_cls,
                                    quad_n_cls_second,
+                                   quad_n_ratio,
                                    map_all_points,
                                    map_scan_weight,
                                    map_min_scans,
@@ -203,6 +204,7 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
       node->declare_parameter<double>("quad_n_cls", lio_config.quad_n_cls);
   lio_config.quad_n_cls_second =
       node->declare_parameter<double>("quad_n_cls_second", lio_config.quad_n_cls_second);
+  lio_config.quad_n_ratio = node->declare_parameter<double>("quad_n_ratio", lio_config.quad_n_ratio);
   lio_config.map_all_points =
       node->declare_parameter<bool>("map_all_points", lio_config.map_all_points);
   lio_config.map_scan_weight =

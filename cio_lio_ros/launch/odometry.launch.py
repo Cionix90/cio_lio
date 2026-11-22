@@ -273,6 +273,12 @@ configurable_parameters = [
         "description": "Map A cells (Task 85): > 0, a plane must also have lambda1 - 1e-4 > value^2 [m], else it is a gaussian; 0 disables.",
     },
     {
+        "name": "quad_n_ratio",
+        "default": "0.0",
+        "type": "float",
+        "description": "Map A cells (Task 85): > 0, relative rule, a plane must also have lambda1 > value * lambda0, else it is a gaussian; 0 disables.",
+    },
+    {
         "name": "map_all_points",
         "default": "false",
         "type": "bool",

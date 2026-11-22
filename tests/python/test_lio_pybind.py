@@ -81,6 +81,10 @@ def test_pose_covariance_exposed():
     config.quad_n_cls_second = 0.03
     cpp_config = config.to_pybind()
     assert cpp_config.quad_n_cls_second == 0.03
+    assert cpp_config.quad_n_ratio == 0.0
+    config.quad_n_ratio = 20.0
+    cpp_config = config.to_pybind()
+    assert cpp_config.quad_n_ratio == 20.0
     lio_obj = LIO(config)
     assert lio_obj.pose_covariance().shape == (6, 6)
     terms = lio_obj.last_pose_cov()

@@ -169,6 +169,7 @@ namespace {
         flag("quad_n_floor", &LIO::Config::quad_n_floor);
         real("quad_n_cls", &LIO::Config::quad_n_cls);
         real("quad_n_cls_second", &LIO::Config::quad_n_cls_second);
+        real("quad_n_ratio", &LIO::Config::quad_n_ratio);
         flag("map_all_points", &LIO::Config::map_all_points);
         flag("map_scan_weight", &LIO::Config::map_scan_weight);
         integer("map_min_scans", &LIO::Config::map_min_scans);

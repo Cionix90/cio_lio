@@ -71,6 +71,7 @@ cio_lio::map::localMapConfiguration configure_map(const LIO::Config& config) {
   cell.quad_n_floor = config.quad_n_floor;
   cell.quad_n_cls = config.quad_n_cls;
   cell.quad_n_cls_second = config.quad_n_cls_second;
+  cell.quad_n_ratio = config.quad_n_ratio;
   cell.map_min_scans = config.map_min_scans;
   cell.map_scan_weight = config.map_scan_weight;
   cell.robust_scale = config.quad_n_robust;

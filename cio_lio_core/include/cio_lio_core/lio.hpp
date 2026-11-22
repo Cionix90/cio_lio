@@ -184,6 +184,8 @@ namespace cio_lio::core  {
         double quad_n_cls = 0.03;
         /** Task 85: > 0, a plane must also have lambda1 - 1e-4 > quad_n_cls_second^2 [m], else it is a gaussian. */
         double quad_n_cls_second = 0.0;
+        /** Task 85: > 0, relative rule: a plane must also have lambda1 > quad_n_ratio * lambda0, else it is a gaussian. */
+        double quad_n_ratio = 0.0;
         /** After ICP the map receives every deskewed point in [min_range, max_range], not only keypoints. */
         bool map_all_points = false;
         /** The n points a scan puts in one cell weigh min(1, 1/n) each. */

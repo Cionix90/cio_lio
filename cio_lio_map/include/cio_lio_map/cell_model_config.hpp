@@ -24,6 +24,10 @@ namespace cio_lio::map {
         // lambda1 - 1e-4 > quad_n_cls_second^2 (lambda1 the middle eigenvalue); otherwise (a line, or a thick plane
         // with an ill-defined normal) it is a gaussian. 0 disables the test.
         double quad_n_cls_second{0.0};
+        // Task 85: > 0, relative rule: a cell thin enough to be a plane stays one only if lambda1 > quad_n_ratio *
+        // lambda0 (its second direction at least sqrt(quad_n_ratio) times wider than its thickness), otherwise it is
+        // a gaussian. lambda2 > quad_n_ratio * lambda0 follows (lambda2 >= lambda1). 0 disables the test.
+        double quad_n_ratio{0.0};
         // Scans a cell must have seen before it is an ICP correspondence.
         int map_min_scans{5};
         // The n points a scan puts in one cell weigh min(1, 1/n) each.

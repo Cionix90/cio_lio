@@ -339,6 +339,62 @@ TEST_CASE("Task 85: with quad_n_cls_second a thin cell is a plane only if it is 
     REQUIRE(feedScans(thinPlane, 8, 30).model() == CellModel::PLANE);
 }
 
+TEST_CASE("Task 85: with quad_n_ratio a thin cell is a plane only if lambda1 > ratio * lambda0",
+          "[map_a_cell][task85]") {
+    // Blobs 1 cm thick whose middle standard deviation (3-6 cm) puts lambda1 / lambda0 on both sides of 20: off,
+    // every one is a plane (thinner than the absolute 3 cm); on, those with lambda1 <= 20 lambda0 become gaussians.
+    std::mt19937 rng(31);
+    std::uniform_real_distribution<double> middle_std(0.03, 0.06);
+    std::uniform_real_distribution<double> angle(-3.0, 3.0);
+    std::normal_distribution<double> unit(0.0, 1.0);
+    std::vector<std::vector<std::vector<Eigen::Vector3d>>> blobs;
+    for (int trial = 0; trial < 300; ++trial) {
+        const Eigen::Vector3d stds(0.2, middle_std(rng), 0.01);
+        const Eigen::Matrix3d rotation = Sophus::SO3d::exp(Eigen::Vector3d(angle(rng), angle(rng), angle(rng))).matrix();
+        auto& scans = blobs.emplace_back();
+        for (int scan = 0; scan < 6; ++scan) {
+            auto& points = scans.emplace_back();
+            for (int i = 0; i < 40; ++i) {
+                points.push_back(Eigen::Vector3d(0.5, 0.5, 0.5) +
+                                 rotation * Eigen::Vector3d(stds[0] * unit(rng), stds[1] * unit(rng), stds[2] * unit(rng)));
+            }
+        }
+    }
+    const auto build = [](const std::vector<std::vector<Eigen::Vector3d>>& scans) {
+        CovarianceInformedCell cell;
+        for (const auto& points : scans) {
+            cell.addScanGroup(points);
+        }
+        return cell;
+    };
+    for (const auto& scans : blobs) {
+        REQUIRE(build(scans).model() == CellModel::PLANE);
+    }
+    CellModelConfig config;
+    config.quad_n_ratio = 20.0;
+    ScopedCellConfig guard(config);
+    int gaussians = 0;
+    int planes = 0;
+    for (const auto& scans : blobs) {
+        const auto cell = build(scans);
+        Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver;
+        solver.computeDirect(cell.covariance());
+        const double lambda0 = std::max(solver.eigenvalues()[0], 0.0);
+        const double lambda1 = solver.eigenvalues()[1];
+        if (std::abs(lambda1 - 20.0 * lambda0) < 1e-12) {
+            continue;
+        }
+        const CellModel expected = lambda1 > 20.0 * lambda0 ? CellModel::PLANE : CellModel::GAUSSIAN;
+        REQUIRE(cell.model() == expected);
+        (expected == CellModel::GAUSSIAN ? gaussians : planes) += 1;
+    }
+    REQUIRE(gaussians > 30);
+    REQUIRE(planes > 30);
+    // A wide thin plane stays a plane, a volume stays a gaussian.
+    REQUIRE(feedScans(thinPlane, 8, 30).model() == CellModel::PLANE);
+    REQUIRE(feedScans(volume, 8, 30).model() == CellModel::GAUSSIAN);
+}
+
 TEST_CASE("plane and gaussian contributions are J^T Omega J and J^T Omega r", "[map_a_cell]") {
     ScopedCellConfig guard(unweightedConfig());
     const double sigma = CellModelConfig{}.residual_sigma;

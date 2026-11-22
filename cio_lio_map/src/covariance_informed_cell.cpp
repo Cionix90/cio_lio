@@ -163,7 +163,8 @@ namespace cio_lio::map  {
     }
 
     // Model selection: inactive below map_min_scans, then gaussian if lambda0 - eps > tau^2, else plane (Task 85:
-    // with quad_n_cls_second, a plane also needs lambda1 - eps > quad_n_cls_second^2, else gaussian).
+    // with quad_n_cls_second, a plane also needs lambda1 - eps > quad_n_cls_second^2, with quad_n_ratio
+    // lambda1 > quad_n_ratio * lambda0, else gaussian).
     void CovarianceInformedCell::updateInformationModel()
     {
         if (m_scan_count < s_config.map_min_scans) {
@@ -203,6 +204,11 @@ namespace cio_lio::map  {
         // defined; a cell narrow along lambda1 too is a gaussian.
         if (s_config.quad_n_cls_second > 0.0 &&
             solver.eigenvalues()[1] - THICKNESS_EPSILON <= s_config.quad_n_cls_second * s_config.quad_n_cls_second) {
+            set_gaussian();
+            return;
+        }
+        // Task 85, relative rule: the second direction must be quad_n_ratio times the thickness in variance.
+        if (s_config.quad_n_ratio > 0.0 && !(solver.eigenvalues()[1] > s_config.quad_n_ratio * lambda0)) {
             set_gaussian();
             return;
         }
