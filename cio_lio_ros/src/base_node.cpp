@@ -93,7 +93,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    map_update_min_translation,
                                    map_update_min_rotation,
                                    velocity_end_of_interval,
-                                   velocity_filter_gain)
+                                   velocity_filter_gain,
+                                   map_update_warmup_scans)
 } // namespace cio_lio::core
 
 namespace cio_lio::ros {
@@ -252,6 +253,8 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
       node->declare_parameter<bool>("velocity_end_of_interval", lio_config.velocity_end_of_interval);
   lio_config.velocity_filter_gain =
       node->declare_parameter<double>("velocity_filter_gain", lio_config.velocity_filter_gain);
+  lio_config.map_update_warmup_scans =
+      node->declare_parameter<int>("map_update_warmup_scans", lio_config.map_update_warmup_scans);
   m_lidar_reliable_qos = node->declare_parameter<bool>("lidar_reliable_qos", m_lidar_reliable_qos);
   init_truth_topic = node->declare_parameter<std::string>("init_truth_topic", init_truth_topic);
   if (!init_truth_topic.empty()) {

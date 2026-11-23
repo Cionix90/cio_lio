@@ -200,6 +200,7 @@ namespace {
         real("map_update_min_rotation", &LIO::Config::map_update_min_rotation);
         flag("velocity_end_of_interval", &LIO::Config::velocity_end_of_interval);
         real("velocity_filter_gain", &LIO::Config::velocity_filter_gain);
+        integer("map_update_warmup_scans", &LIO::Config::map_update_warmup_scans);
         return setters;
     }
 

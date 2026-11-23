@@ -781,6 +781,36 @@ TEST_CASE("Task 83: the viewpoint gate lets a scan into the map only after enoug
   }
 }
 
+TEST_CASE("Task 87: during the map warm-up the viewpoint gate lets every registered scan in",
+          "[register_scan][task87]") {
+  LIO::Config cfg{};
+  cfg.voxel_size = 0.5;
+  cfg.scan_voxel_size = 0.5;
+  cfg.map_min_scans = 1;
+  cfg.map_all_points = true;
+  cfg.max_num_threads = 1;
+  cfg.map_update_min_translation = 0.1;
+  cfg.map_update_min_rotation = 2.0;
+  cfg.map_update_warmup_scans = 3;
+  LIO lio(cfg);
+  const auto cloud = make_hollow_cube(0.1, 5.25);
+  lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
+  REQUIRE(lio.last_scan_mapped);
+  // The sensor does not move: the first scan and two more enter (warm-up of 3), then the gate holds them back.
+  const std::vector<bool> enters = {true, true, false, false};
+  int mapped = 1;
+  for (size_t i = 0; i < enters.size(); ++i) {
+    const double end = FIRST_SCAN_END + static_cast<double>(i + 1) * DT;
+    feed_static_imu(lio, end - DT + 0.05, end - 0.05, 10);
+    lio.map_pose_override = Sophus::SE3d();
+    lio.register_scan(cloud, instant_timestamps(cloud.size(), end));
+    INFO("scan " << i + 1);
+    REQUIRE(lio.last_scan_mapped == enters[i]);
+    mapped += enters[i] ? 1 : 0;
+    REQUIRE(max_scan_count(lio, cloud) == mapped);
+  }
+}
+
 TEST_CASE("Task 83: with the gate off every registered scan enters the map", "[register_scan][task83]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.5;

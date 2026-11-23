@@ -473,6 +473,12 @@ configurable_parameters = [
         "type": "float",
         "description": "Velocity filter gain K: v = v_IMU + K (v_registered - v_IMU); 1 keeps the registered velocity (Task 87).",
     },
+    {
+        "name": "map_update_warmup_scans",
+        "default": "0",
+        "type": "int",
+        "description": "The first N scans that enter the map ignore the viewpoint gate; set it to map_min_scans (Task 87).",
+    },
     # lidar per-point timestamp processing parameters
     {
         "name": "lidar_timestamps.multiplier_to_seconds",

@@ -80,6 +80,9 @@ def test_pose_covariance_exposed():
     assert cpp_config.velocity_filter_gain == 1.0
     config.velocity_filter_gain = 0.3
     assert config.to_pybind().velocity_filter_gain == 0.3
+    assert cpp_config.map_update_warmup_scans == 0
+    config.map_update_warmup_scans = 5
+    assert config.to_pybind().map_update_warmup_scans == 5
     # Task 85: second eigenvalue condition for planes, off by default.
     assert cpp_config.quad_n_cls_second == 0.0
     config.quad_n_cls_second = 0.03

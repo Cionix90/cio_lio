@@ -311,6 +311,7 @@ namespace cio_lio::core {
     last_scan_mapped = !config.initialization_phase;
     if (last_scan_mapped) {
         m_last_map_pose = map_pose;
+        ++m_mapped_scans;
     }
 
     if (_decoupled_indexer.has_value()) {
@@ -881,6 +882,7 @@ namespace cio_lio::core {
     last_scan_mapped = map_is_empty || (accept_icp_update && newViewpoint(map_pose));
     if (last_scan_mapped) {
         m_last_map_pose = map_pose;
+        ++m_mapped_scans;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         const auto map_update_start_time = std::chrono::steady_clock::now();
 #endif
@@ -920,7 +922,8 @@ namespace cio_lio::core {
 
     bool LIO::newViewpoint(const Sophus::SE3d& map_pose) const {
     const bool gated = config.map_update_min_translation > 0.0 || config.map_update_min_rotation > 0.0;
-    if (!gated || !m_last_map_pose.has_value()) {
+    // Task 87: no gate while the map is warming up.
+    if (!gated || !m_last_map_pose.has_value() || m_mapped_scans < config.map_update_warmup_scans) {
         return true;
     }
     const Sophus::SE3d step = m_last_map_pose->inverse() * map_pose;

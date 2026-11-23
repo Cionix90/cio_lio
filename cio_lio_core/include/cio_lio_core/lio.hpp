@@ -256,6 +256,11 @@ namespace cio_lio::core  {
          *  scan enters the map. */
         double map_update_min_translation = 0.0;
         double map_update_min_rotation = 0.0;
+        /** Task 87: the first map_update_warmup_scans scans that enter the map do so whatever the viewpoint gate. At a
+         *  moving start the estimate believes itself almost still (velocity 0), the gate holds the scans back, the
+         *  cells reach map_min_scans only after seconds and until then the ICP has no correspondence (the pose is
+         *  the IMU prediction alone). Set it to map_min_scans; 0 (default): the gate applies from the second scan. */
+        int map_update_warmup_scans = 0;
         /** Task 83: the velocity of the state, from which the next scan integrates the IMU, is the velocity at the end
          *  of the interval (the registered mean velocity plus the change the IMU integrated from the mean to the end
          *  of the interval) instead of the mean velocity over the interval. With the mean, a prediction the ICP does
@@ -504,6 +509,8 @@ private:
   std::vector<const CovarianceInformedCell*> m_icp_cells;
   /** Task 83: map pose of the last scan that entered the map, for the viewpoint gate. */
   std::optional<Sophus::SE3d> m_last_map_pose;
+  /** Task 87: scans that entered the map so far, for map_update_warmup_scans. */
+  int m_mapped_scans = 0;
   /** Task 83: whether a scan registered at map_pose enters the map under the viewpoint gate. */
   bool newViewpoint(const Sophus::SE3d& map_pose) const;
 
