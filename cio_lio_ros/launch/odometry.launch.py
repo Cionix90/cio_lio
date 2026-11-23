@@ -467,6 +467,12 @@ configurable_parameters = [
         "type": "bool",
         "description": "The IMU integration starts from the velocity at the end of the interval, not the mean (Task 83).",
     },
+    {
+        "name": "velocity_filter_gain",
+        "default": "1.0",
+        "type": "float",
+        "description": "Velocity filter gain K: v = v_IMU + K (v_registered - v_IMU); 1 keeps the registered velocity (Task 87).",
+    },
     # lidar per-point timestamp processing parameters
     {
         "name": "lidar_timestamps.multiplier_to_seconds",

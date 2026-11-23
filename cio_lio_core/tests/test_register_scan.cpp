@@ -818,3 +818,42 @@ TEST_CASE("Task 83: without ICP corrections the end-of-interval velocity follows
   REQUIRE(approx_equal(still_end, still_mean, 1e-12));
   REQUIRE(approx_equal(end_position, mean_position, 1e-12));
 }
+
+namespace {
+// Task 87: the state velocity after the second scan of the static cube, the IMU accelerating along x at 1 m/s^2 for
+// the interval. With map_active the cube's cells hold the pose (the registration corrects the IMU prediction);
+// without, no cell is ever a correspondence and the pose is the IMU prediction.
+Eigen::Vector3d second_scan_velocity(bool map_active, double gain, bool end_velocity) {
+  LIO::Config cfg{};
+  cfg.voxel_size = 0.5;
+  cfg.scan_voxel_size = 0.5;
+  cfg.map_min_scans = map_active ? 1 : 1000;
+  cfg.map_all_points = true;
+  cfg.max_num_threads = 1;
+  cfg.velocity_end_of_interval = end_velocity;
+  cfg.velocity_filter_gain = gain;
+  LIO lio(cfg);
+  const auto cloud = make_hollow_cube(0.1, 5.25);
+  lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
+  constexpr double scan_dt = 0.1;
+  const double end = FIRST_SCAN_END + scan_dt;
+  feed_imu(lio, end - scan_dt + 0.01, end - 0.01, 9, {1.0, 0.0, GRAVITY_MAG}, Eigen::Vector3d::Zero());
+  lio.register_scan(cloud, instant_timestamps(cloud.size(), end));
+  return lio.lidar_state.velocity;
+}
+} // namespace
+
+TEST_CASE("Task 87: the velocity filter blends the registered velocity with the IMU prediction",
+          "[register_scan][task87]") {
+  for (const bool end_velocity : {false, true}) {
+    // Without corrections the registered velocity is the IMU prediction itself.
+    const Eigen::Vector3d imu = second_scan_velocity(false, 1.0, end_velocity);
+    const Eigen::Vector3d registered = second_scan_velocity(true, 1.0, end_velocity);
+    REQUIRE((imu - registered).norm() > 0.02);
+    // Same history up to this scan, so the same prediction and the same registered pose in every run.
+    REQUIRE(approx_equal(second_scan_velocity(true, 0.5, end_velocity), imu + 0.5 * (registered - imu), 1e-9));
+    REQUIRE(approx_equal(second_scan_velocity(true, 0.0, end_velocity), imu, 1e-9));
+    // Where the registration agrees with the IMU the filter changes nothing.
+    REQUIRE(approx_equal(second_scan_velocity(false, 0.3, end_velocity), imu, 1e-12));
+  }
+}

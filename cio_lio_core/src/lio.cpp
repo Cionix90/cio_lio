@@ -470,6 +470,8 @@ namespace cio_lio::core {
     State scan_state;
     ScanImuStatistics imu_statistics;
     Eigen::Vector3d velocity_end_offset = Eigen::Vector3d::Zero();
+    Eigen::Vector3d velocity_prediction = Eigen::Vector3d::Zero();
+    bool has_velocity_prediction = false;
     {
         // Task 34: guards lidar_state/interval_stats -- the scan-to-scan state also written by
         // align_and_update() for a previous scan, possibly
@@ -517,12 +519,17 @@ namespace cio_lio::core {
                             current_lidar_time, imu_bias, gravity(), dense_traj_buffer, &imu_end_velocity);
             initial_guess = dense_traj_buffer.poses().back();
             const double interval = to_seconds(current_lidar_time - lidar_state.time);
-            if (config.velocity_end_of_interval && interval > 0.0) {
-                // Task 83: same convention as the registered velocity in align_and_update(), applied to the IMU
-                // prediction, so that a prediction the ICP keeps unchanged ends at the IMU's own end velocity.
+            if (interval > 0.0) {
                 const Eigen::Vector3d imu_mean_velocity =
                     (lidar_state.pose.inverse() * initial_guess).log().head<3>() / interval;
-                velocity_end_offset = imu_end_velocity - imu_mean_velocity;
+                if (config.velocity_end_of_interval) {
+                    // Task 83: same convention as the registered velocity in align_and_update(), applied to the IMU
+                    // prediction, so that a prediction the ICP keeps unchanged ends at the IMU's own end velocity.
+                    velocity_end_offset = imu_end_velocity - imu_mean_velocity;
+                }
+                // Task 87: the IMU prediction of the velocity the state will hold, in the same convention.
+                velocity_prediction = config.velocity_end_of_interval ? imu_end_velocity : imu_mean_velocity;
+                has_velocity_prediction = true;
             }
         }
         scan_state = lidar_state;
@@ -696,6 +703,8 @@ namespace cio_lio::core {
     pre.keypoint_times = std::move(keypoint_times);
     pre.imu_statistics = imu_statistics;
     pre.velocity_end_offset = velocity_end_offset;
+    pre.velocity_prediction = velocity_prediction;
+    pre.has_velocity_prediction = has_velocity_prediction;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
     pre.preprocess_time_ms = clip_time_ms + deskew_time_ms + downsample_time_ms;
     pre.clip_time_ms = clip_time_ms;
@@ -821,6 +830,14 @@ namespace cio_lio::core {
         if (config.velocity_end_of_interval && dt != 0.0) {
             // Task 83: end-of-interval velocity, and the acceleration between two end-of-interval velocities.
             local_velocity.head<3>() += pre.velocity_end_offset;
+            local_linear_acceleration =
+                (local_velocity.head<3>() - motion_from_prev.so3().inverse() * previous_velocity) / dt;
+        }
+        if (config.velocity_filter_gain < 1.0 && pre.has_velocity_prediction && dt != 0.0) {
+            // Task 87: the registration carries K of the velocity, the IMU prediction 1 - K.
+            const double gain = std::clamp(config.velocity_filter_gain, 0.0, 1.0);
+            local_velocity.head<3>() =
+                pre.velocity_prediction + gain * (local_velocity.head<3>() - pre.velocity_prediction);
             local_linear_acceleration =
                 (local_velocity.head<3>() - motion_from_prev.so3().inverse() * previous_velocity) / dt;
         }

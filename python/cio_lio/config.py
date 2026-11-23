@@ -207,6 +207,8 @@ class LIOConfig:
     map_update_min_translation: float = 0.0
     map_update_min_rotation: float = 0.0
     velocity_end_of_interval: bool = False
+    # Task 87: velocity filter gain (1: the registered velocity, no filter).
+    velocity_filter_gain: float = 1.0
 
     def to_pybind(self) -> _LIOConfig:
         cfg = _LIOConfig()

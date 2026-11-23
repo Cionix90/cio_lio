@@ -261,6 +261,13 @@ namespace cio_lio::core  {
          *  of the interval) instead of the mean velocity over the interval. With the mean, a prediction the ICP does
          *  not correct follows half of the acceleration. */
         bool velocity_end_of_interval = false;
+        /** Task 87: gain K in [0, 1] of a velocity filter. The velocity of the state becomes v_IMU + K (v_reg - v_IMU),
+         *  with v_reg the registered velocity (the motion between the last two ICP poses, plus the end-of-interval
+         *  offset with velocity_end_of_interval) and v_IMU the IMU prediction of the same velocity (end of the
+         *  interval with velocity_end_of_interval, else the mean over it). The registered velocity carries the noise
+         *  of two ICP poses into the next scan's initial guess and deskew; with K < 1 the IMU carries part of it.
+         *  1 (default): no filter, the registered velocity. */
+        double velocity_filter_gain = 1.0;
     };
     /** Configuration parameters. */
   Config config;
@@ -297,6 +304,10 @@ namespace cio_lio::core  {
     /** Task 83 (config.velocity_end_of_interval): IMU-integrated velocity at the end of the interval minus the mean
      *  velocity of the same IMU prediction, in the convention of State::velocity; zero otherwise. */
     Eigen::Vector3d velocity_end_offset = Eigen::Vector3d::Zero();
+    /** Task 87 (config.velocity_filter_gain): the IMU prediction of the state velocity for this interval, in the
+     *  convention of State::velocity; meaningful only if has_velocity_prediction (not on the initialization scan). */
+    Eigen::Vector3d velocity_prediction = Eigen::Vector3d::Zero();
+    bool has_velocity_prediction = false;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
     double preprocess_time_ms = 0.0;
     double clip_time_ms = 0.0;

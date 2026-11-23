@@ -101,7 +101,8 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readwrite("map_alignment_sector_scale", &LIO::Config::map_alignment_sector_scale)
       .def_readwrite("map_update_min_translation", &LIO::Config::map_update_min_translation)
       .def_readwrite("map_update_min_rotation", &LIO::Config::map_update_min_rotation)
-      .def_readwrite("velocity_end_of_interval", &LIO::Config::velocity_end_of_interval);
+      .def_readwrite("velocity_end_of_interval", &LIO::Config::velocity_end_of_interval)
+      .def_readwrite("velocity_filter_gain", &LIO::Config::velocity_filter_gain);
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
   py::class_<LIO::ICPDebugInfo>(m, "_ICPDebugInfo")

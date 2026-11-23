@@ -76,6 +76,10 @@ def test_pose_covariance_exposed():
     cpp_config = config.to_pybind()
     assert cpp_config.map_update_min_translation == 0.15 and cpp_config.map_update_min_rotation == 2.0
     assert cpp_config.velocity_end_of_interval is True
+    # Task 87: velocity filter, off (gain 1) by default.
+    assert cpp_config.velocity_filter_gain == 1.0
+    config.velocity_filter_gain = 0.3
+    assert config.to_pybind().velocity_filter_gain == 0.3
     # Task 85: second eigenvalue condition for planes, off by default.
     assert cpp_config.quad_n_cls_second == 0.0
     config.quad_n_cls_second = 0.03
