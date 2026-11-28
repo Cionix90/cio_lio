@@ -13,7 +13,7 @@ Following is for the python version, see [ROS](#ros) for that.
 This fork isn't published on PyPI, so install it from source:
 
 ```bash
-git clone https://github.com/Cionix90/cio_lio.git
+git clone --recursive https://github.com/Cionix90/cio_lio.git  # Bonxai is a git submodule
 cd cio_lio
 pip install ".[all]"
 # or the minimal set: pip install . rosbags "rerun-sdk>=0.31"
@@ -54,32 +54,33 @@ The ROS node additionally exposes frame names, publishing toggles (deskewed scan
 
 ## ROS
 
-Build from source: clone this repo, `cio_lio_msgs`, and `cio_lio_rviz` into your colcon workspace's `src/`, then
+Build from source: clone this repo (with `--recursive`, for the Bonxai submodule), `cio_lio_msgs`, and `cio_lio_rviz` into your colcon workspace's `src/`, then
 
 ```bash
 rosdep install --from-paths src --ignore-src -r -y
-colcon build --packages-select cio_lio_msgs cio_lio cio_lio_rviz  # --symlink-install --event-handlers console_direct+
+colcon build --packages-select cio_lio_msgs cio_lio_map cio_lio_core cio_lio_ros cio_lio_rviz  # --symlink-install --event-handlers console_direct+
 ```
 
-In case you cannot system install the necessary dependencies through rosdep, you can also build the dependencies while building CIO-LIO
+In case you cannot system install the necessary dependencies through rosdep, you can also build the dependencies while building CIO-LIO (one flag per package)
 
 ```bash
-colcon build --packages-select cio_lio --cmake-args -DCIO_LIO_FETCH_CONTENT_DEPS=ON
+colcon build --packages-select cio_lio_msgs cio_lio_map cio_lio_core cio_lio_ros \
+  --cmake-args -DCIO_LIO_MAP_FETCH_CONTENT_DEPS=ON -DCIO_LIO_CORE_FETCH_CONTENT_DEPS=ON -DCIO_LIO_ROS_FETCH_CONTENT_DEPS=ON
 ```
 
 A launch file is provided:
 
 ```bash
-ros2 launch cio_lio odometry.launch.py imu_topic:=<topic> lidar_topic:=<topic> base_frame:=base_link
+ros2 launch cio_lio_ros odometry.launch.py imu_topic:=<topic> lidar_topic:=<topic> base_frame:=base_link
 ```
 
 The three parameters `imu_topic`, `lidar_topic`, and `base_frame` are the minimum you need to specify for the launch file. You can specify them and other options all at once in a config file passed with `config_file:=file.yaml`.
 
-Check further launch configuration options through `ros2 launch cio_lio odometry.launch.py -s`.
+Check further launch configuration options through `ros2 launch cio_lio_ros odometry.launch.py -s`.
 
 The same note [above about extrinsics](#extrinsics-and-convention) applies here as well. Though you probably have a well defined TF tree and need not concern yourself with this.
 
-To visualize the covariance-informed local map, set `publish_local_map:=true`; `cio_lio` publishes it as a `cio_lio_msgs/Map` on `cio_lio/local_map`, which the `cio_lio_rviz` display plugin (add an "CioLioMap" display in RViz, pointed at that topic) renders as per-voxel covariance ellipsoids.
+To visualize the covariance-informed local map, set `publish_local_map:=true`; `cio_lio` then publishes the map points as a `sensor_msgs/PointCloud2` on `cio_lio/local_map` and the per-voxel covariances as a `cio_lio_msgs/Map` on `cio_lio/markers`, which the `cio_lio_rviz` display plugin (add a `cio_lio_rviz/CioLioMapDisplay` display in RViz, pointed at `cio_lio/markers`) renders as per-voxel covariance ellipsoids.
 
 ## Citation
 
