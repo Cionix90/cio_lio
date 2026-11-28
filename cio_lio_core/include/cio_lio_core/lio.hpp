@@ -37,30 +37,32 @@ namespace cio_lio::core  {
      *  the ROS node, the bench, the JSON dump and the Python bindings are generated from. Task 91 removed 26 options
      *  that the standard configuration fixed; their values are now constants in lio.cpp. */
     struct Config {
+        // Task 92: the defaults are the standard configuration (T86, TASK.md Tasks 83-86, validated on the Odyssey and
+        // Newer College benchmarks); a platform file sets only the platform level (config/platform_template.yaml).
         // --- platform: set by the sensor and the vehicle ---
         bool deskew = true;
         double min_range = 1.0;
         double max_range = 100.0;
-        bool initialization_phase = false;
-        int max_num_threads = 0;
+        bool initialization_phase = true;  // the platform starts at rest (Task 96: a moving start biases the IMU)
+        int max_num_threads = 2;           // Task 36
         double imu_gyro_noise_density = 3.5e-5;
         double imu_acc_noise_density = 2.0e-3;
         double imu_gyro_bias_sigma = 1.3e-3;
         // --- tuning: resolution, safety valve, cost ---
-        double voxel_size = 1.0;
-        double preprocess_voxel_size = 1.0;
-        int icp_voxel_multiplier = 1;
+        double voxel_size = 0.5;
+        double preprocess_voxel_size = 0.25;  // Task 44: map input; ICP keypoints at 0.25 * 4 = 1 m
+        int icp_voxel_multiplier = 4;
         double max_pose_delta = 1.0;
-        double convergence_criterion = 1e-5;
-        bool pose_cov = false;
+        double convergence_criterion = 1e-4;  // Task 59
+        bool pose_cov = true;                 // Tasks 65-74: never changes the trajectory
         // --- expert: cell model, map viewpoint gate, pose covariance model ---
         double residual_sigma = 0.01;
         double quad_n_cls = 0.03;
-        double quad_n_ratio = 0.0;
+        double quad_n_ratio = 20.0;  // Task 85
         double quad_n_robust = 3.0;
         int map_min_scans = 5;
-        double map_update_min_translation = 0.0;
-        double map_update_min_rotation = 0.0;
+        double map_update_min_translation = 0.20;  // Task 83 viewpoint gate (G20)
+        double map_update_min_rotation = 2.0;
         double pose_cov_sigma = 0.05;
         double pose_cov_dt_sigma = 0.003;
         // --- experimental: off in the standard, or read only by the bench ---
@@ -68,9 +70,9 @@ namespace cio_lio::core  {
         bool map_young_cell_fallback = false;
         int pose_cov_window_short = 10;
         int pose_cov_window_long = 50;
-        double pose_cov_drift_trans = 0.0;
+        double pose_cov_drift_trans = 1.0e-3;  // Task 75, measured on Odyssey
         double pose_cov_drift_roll = 0.0;
-        double pose_cov_drift_pitch = 0.0;
+        double pose_cov_drift_pitch = 2.618e-5;
         double pose_cov_drift_yaw = 0.0;
 
         /** Throws std::invalid_argument, naming the parameter and its value, if a field is outside the range of

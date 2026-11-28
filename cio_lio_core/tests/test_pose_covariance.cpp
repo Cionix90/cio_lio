@@ -24,6 +24,7 @@
 // IMU errors propagated by the deskew; L5 (Task 72): the drift windows; the production pass without diagnostics
 // (Task 73). The L2 coherence terms (Tasks 67-68) and the L3 sector sandwich (Task 70) were removed in Task 73.
 
+#include "unit_test_config.hpp"
 #include "cio_lio_core/lio.hpp"
 #include "cio_lio_core/pose_covariance.hpp"
 #include "synthetic_clouds.hpp"
@@ -58,6 +59,8 @@ using cio_lio::map::CovarianceInformedCell;
 using cio_lio::map::localMapConfiguration;
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
+
+using cio_lio::tests::unitTestConfig;
 
 namespace {
 
@@ -280,7 +283,7 @@ TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance"
     // Levels: 0 off, 1 on (L0 + L1 + L5 reusing the ICP's associations, the production pass), 2 the same with the
     // diagnostics, 3 the same with the windows' systematic drift (Task 75).
     const auto run = [](int level) {
-        LIO::Config config;
+        LIO::Config config = unitTestConfig();
         config.voxel_size = VOXEL;
         // ICP keypoints at VOXEL; the map receives the base pass at VOXEL / 10, i.e. every point of the 0.1 m cube,
         // so that a cell holds several points and can be a plane.

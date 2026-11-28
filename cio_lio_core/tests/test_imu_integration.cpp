@@ -20,6 +20,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#include "unit_test_config.hpp"
 #include "eigen_approx.hpp"
 #include "cio_lio_core/lio.hpp"
 #include "cio_lio_map/util.hpp"
@@ -40,9 +41,11 @@ using cio_lio::tests::approx_equal;
 using cio_lio::tests::make_hollow_cube;
 using Catch::Matchers::WithinAbs;
 
+using cio_lio::tests::unitTestConfig;
+
 namespace {
 LIO::Config default_config() {
-  LIO::Config cfg;
+  LIO::Config cfg = unitTestConfig();
   cfg.min_range = 0.5;
   cfg.max_range = 50.0;
   cfg.voxel_size = 0.5;
@@ -234,7 +237,7 @@ TEST_CASE("register_scan resets imu_state to optimized pose", "[imu_integration]
   // Mirrors the "Identity registration" test in test_register_scan.cpp: register the
   // same hollow-cube cloud twice with a static IMU between them, then assert that
   // imu_state was re-anchored to lidar_state at scan end.
-  LIO lio((LIO::Config{}));
+  LIO lio(unitTestConfig());
   const auto cloud = make_hollow_cube();
 
   constexpr double FIRST_SCAN_END = 0.1;

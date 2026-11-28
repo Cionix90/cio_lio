@@ -1,0 +1,61 @@
+# cio_lio on a new platform (TASK.md Task 92): copy this file, fill in the three required inputs, check the rest.
+#
+#   ros2 launch cio_lio_ros odometry.launch.py config_file:=<your copy>.yaml
+#
+# Only the platform parameters are here. Every other parameter keeps the standard value, the C++ default, validated
+# on the Odyssey (Ouster OS-128) and Newer College benchmarks (TASK.md Task 86); change one only after reading its
+# description in cio_lio_core/include/cio_lio_core/lio_config_fields.hpp (or `ros2 param describe
+# /cio_lio_online_node <name>` with the node running). A key the node does not know stops the start-up. Odyssey,
+# filled in: ros_default.yaml.
+
+# --- inputs (required) ---
+imu_topic: /imu/data          # sensor_msgs/Imu
+lidar_topic: /points          # sensor_msgs/PointCloud2, with per-point timestamps for the deskew
+base_frame: base_link         # frame whose motion is estimated
+
+# --- frames and extrinsics ---
+# Either the sensor frames, with the extrinsics read from TF (sensor frame -> base_frame); without them cio_lio takes
+# the frame_id of the first message:
+# imu_frame: imu_link
+# lidar_frame: lidar_link
+# or both extrinsics given here, the sensor pose in base_frame as qx, qy, qz, qw, x, y, z (both or neither):
+# extrinsic_imu2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+# extrinsic_lidar2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+odom_frame: odom              # fixed frame of the odometry; the TF odom_frame -> base_frame is published
+# invert_odom_tf: false       # publish base_frame -> odom_frame instead (when base_frame already has a parent)
+
+# --- LiDAR ---
+deskew: true                  # false if the clouds have no per-point timestamps (each point takes the message time)
+min_range: 1.0                # [m] closer returns are dropped (the vehicle itself)
+max_range: 100.0              # [m] farther returns are dropped; also the radius of the local map
+# lidar_reliable_qos: false   # true when the LiDAR publisher is reliable (e.g. ros2 bag play): a best-effort
+#                             # reader of a reliable publisher loses clouds
+# Per-point timestamps, only when the autodetection fails (the node says so at start-up):
+# lidar_timestamps:
+#   multiplier_to_seconds: 0.0  # 0 = autodetect; 1e-9 nanoseconds, 1e-6 microseconds
+#   force_absolute: false
+#   force_relative: false
+
+# --- IMU (noise of the pose covariance; the trajectory does not depend on them) ---
+# imu_gyro_noise_density: 3.5e-5   # [rad/s/sqrt(Hz)]
+# imu_acc_noise_density: 2.0e-3    # [m/s^2/sqrt(Hz)]
+# imu_gyro_bias_sigma: 1.3e-3      # [rad/s]
+
+# --- vehicle and computer ---
+# The platform starts at rest: the first scan interval estimates gravity and the IMU biases. A platform that is
+# already moving when cio_lio starts gets wrong biases from it (TASK.md Task 96); then set false (no bias estimate).
+initialization_phase: true
+max_num_threads: 2            # ICP threads; 0 = all cores
+
+# --- outputs ---
+publish_local_map: false      # cio_lio/local_map and cio_lio/markers (covariance map for cio_lio_rviz)
+publish_deskewed_scan: false  # cio_lio/frame
+# Output topics: fixed names cio_lio/odom, cio_lio/local_map, cio_lio/frame, cio_lio/markers, cio_lio/odom_at_imu_rate;
+# rename them here (default name: new name), or put the node in a namespace with namespace:=<ns>.
+# remappings:
+#   cio_lio/odom: /my_robot/odometry
+
+# --- launch options (the command line wins) ---
+# mode: online                # online (live topics) or offline (a rosbag at full speed, with bag_path)
+# odom_at_imu_rate: false     # also cio_lio/odom_at_imu_rate (online only)
+# rviz: false

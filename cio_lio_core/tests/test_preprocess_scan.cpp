@@ -20,6 +20,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#include "unit_test_config.hpp"
 #include "cio_lio_core/preprocess_scan.hpp"
 #include <algorithm>
 #include <catch2/catch_approx.hpp>
@@ -32,9 +33,11 @@ using cio_lio::core::Nsec;
 using cio_lio::core::TimestampVector;
 using cio_lio::core::Vector3dVector;
 
+using cio_lio::tests::unitTestConfig;
+
 namespace {
 LIO::Config default_config() {
-  LIO::Config cfg;
+  LIO::Config cfg = unitTestConfig();
   cfg.min_range = 0.5;
   cfg.max_range = 50.0;
   cfg.voxel_size = 0.5;

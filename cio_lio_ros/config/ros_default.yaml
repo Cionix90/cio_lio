@@ -1,69 +1,39 @@
-# PLEASE NOTE THIS FILE IS NOT USED AUTOMATICALLY BY THE ODOMETRY'S LAUNCH FILE
-# it's meant to just tell you what are the defaults for all the parameters
-# to use this config with the launch file, you will still have to pass it with
-# `config_file:=<full_or_relative_path_to>/ros_default.yaml`
-# #############################################################################
-base_frame: imu_link
+# cio_lio on the Odyssey dataset (Ouster OS-128 and its IMU): the platform parameters only (TASK.md Task 92).
+#
+#   ros2 launch cio_lio_ros odometry.launch.py config_file:=<path>/ros_default.yaml
+#
+# Every parameter not listed here takes the standard value, the C++ default since Task 92 (validated on the Odyssey
+# and Newer College benchmarks, TASK.md Task 86). The full list, with level, description and range, is in
+# cio_lio_core/include/cio_lio_core/lio_config_fields.hpp; with the node running,
+# `ros2 param describe /cio_lio_online_node <name>` prints the same. For another platform start from
+# platform_template.yaml.
+
+# --- inputs and frames ---
 imu_topic: /imu/data
-imu_frame: imu_link
 lidar_topic: /ouster/points
+base_frame: imu_link
+imu_frame: imu_link
 lidar_frame: imu_link
-extrinsic_lidar2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
-extrinsic_imu2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
 odom_frame: odom
-invert_odom_tf: false
+# The Odyssey bags give both the IMU and the clouds in imu_link.
+extrinsic_imu2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+extrinsic_lidar2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+# Task 61: ros2 bag play publishes the clouds reliable; a best-effort reader loses clouds and can stop receiving any.
+lidar_reliable_qos: true
+
+# --- sensor and vehicle (the values of the standard, written out because they belong to the platform) ---
+deskew: true                 # the Ouster clouds carry per-point timestamps
+min_range: 1.0               # [m]
+max_range: 100.0             # [m]
+initialization_phase: true   # the sequences start at rest (Task 96: a moving start biases the IMU estimate)
+max_num_threads: 2
+
+# --- live use: outputs for RViz (the benchmark preset map_A_final.yaml turns them off) ---
 publish_local_map: true
 publish_deskewed_scan: true
 # Output topics (Task 91): fixed names cio_lio/odom, cio_lio/local_map, cio_lio/frame, cio_lio/markers,
-# cio_lio/odom_at_imu_rate; rename them here, default name: new name, or put the node in a namespace:=<ns>.
+# cio_lio/odom_at_imu_rate; rename them here (default name: new name), or put the node in a namespace:=<ns>.
 # remappings:
 #   cio_lio/odom: /my_robot/odometry
-# IMU-rate seq pipeline (launched with odom_at_imu_rate:=true and mode:=online):
-# seq.tf_at_imu_rate: false
-
-# lio config
-deskew: true
-voxel_size: 0.5
-max_range: 100.0
-min_range: 1.0
-# Task 59: 1e-4 instead of 1e-5 cuts ICP iterations by about 38% at +0.2% paired meter RPE (20 bench runs).
-convergence_criterion: 0.0001
-# Task 36: matches glim_cpu's actual thread provisioning -- validated (3-bag
-# A/B) at -63% average cpu_usage_mean, +7.4% average total latency, no
-# accuracy regression vs. the previous default of 12.
-max_num_threads: 2
-initialization_phase: true
-max_pose_delta: 1.0
-# Task 44: the base pass at preprocess_voxel_size (0.25 m) feeds the map, its regroup at preprocess_voxel_size *
-# icp_voxel_multiplier (1.0 m) gives the ICP keypoints; the map's own voxel_size (0.5 m above) stays independent.
-# Validated (2026-08-09, InnerCity1/ForestRoad1/Marketplace1): -68% cpu_usage_mean vs. a single resolution.
-preprocess_voxel_size: 0.25
-icp_voxel_multiplier: 4
-# Map cell model A (Tasks 57-59, cio_lio_step.md §3), the only one since Task 64: planes and ellipsoids from 5 scans
-# per cell, Geman-McClure robust weight (scale 3) on the squared Mahalanobis residual, residual sigma 1 cm. Against
-# the previous p2d default, meter RPE -6..-10% in the official runs (Task 63). The map takes the base pass's points
-# (Task 59). Same as map_A_final.yaml apart from the live-use keys of this file.
-quad_n_cls: 0.03
-map_min_scans: 5
-quad_n_robust: 3.0
-residual_sigma: 0.01
-# Standard since Task 86 (TASK.md, Tasks 83 and 85): a scan enters the map only after 0.20 m or 2 deg of motion (the
-# velocity is always the one at the end of the scan interval since Task 91), and a thin cell is a plane only if its
-# second direction has more than 20 times its thickness variance (lambda1 > 20 lambda0), otherwise a gaussian. Same as
-# map_A_final.yaml.
-map_update_min_translation: 0.20
-map_update_min_rotation: 2.0
-quad_n_ratio: 20.0
-# Pose covariance (Tasks 65-74): pose_cov turns on L0 registration + L1 IMU of the deskew + L5 drift windows, reusing
-# the ICP's last associations (I3, Task 73). It never changes the trajectory; /cio_lio/odom carries it in
-# pose.covariance (odom frame), the drift windows over 10 and 50 scans are in LIO::last_pose_cov. It costs ~0.9 ms of
-# CPU per scan (1.8 ms at p99) on InnerCity1, single thread. Same as map_A_final.yaml.
-pose_cov: true
-# Task 75: the windows also carry a systematic drift per metre travelled (translation 1 mm/m, pitch 1.5 mdeg/m), as
-# measured on Odyssey; it changes only the windows. Same as map_A_final.yaml.
-pose_cov_drift_trans: 1.0e-3
-pose_cov_drift_pitch: 2.618e-5
-# Lidar per-point timestamp processing - set when the heuristic fails.
-# lidar_timestamps.multiplier_to_seconds: 0.0   # 0.0 = autodetect; e.g. 1e-6 for microseconds
-# lidar_timestamps.force_absolute: false
-# lidar_timestamps.force_relative: false
+# Launch options can be written here too (Task 92), the command line wins:
+# rviz: true

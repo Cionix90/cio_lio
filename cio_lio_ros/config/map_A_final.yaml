@@ -1,55 +1,28 @@
-# Final map A (Tasks 57-59), the benchmark preset: old cio_lio map parameters, cell model A with the Task 63 RPE
-# refinement, plus the two approximations accepted in Task 59: map input from the decoupled pass only and a looser ICP
-# convergence threshold (-31% CPU per scan on the bench, +0.25% paired meter RPE over 20 runs, no lost run).
-# Since Task 64 map A is the only cell model; the other presets (p2d, A variants, B, C, C6) were removed.
-base_frame: imu_link
+# Odyssey benchmark preset (TASK.md Task 92): ros_default.yaml without the live outputs. Read by the benchmark
+# scripts (cio_lio_bench, benchmark/scripts/task86_run.sh) since the map A tasks (57-59).
+#
+# Since Task 92 the standard configuration is the C++ default, so this file holds only the platform parameters of
+# Odyssey; before Task 92 it listed the whole standard (git history). Same trajectory as ros_default.yaml.
+
+# --- inputs and frames ---
 imu_topic: /imu/data
-imu_frame: imu_link
 lidar_topic: /ouster/points
+base_frame: imu_link
+imu_frame: imu_link
 lidar_frame: imu_link
-extrinsic_lidar2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
-extrinsic_imu2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
 odom_frame: odom
-invert_odom_tf: false
+extrinsic_imu2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+extrinsic_lidar2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+# Task 61: ros2 bag play publishes the clouds reliable; a best-effort reader loses clouds and can stop receiving any.
+lidar_reliable_qos: true
+
+# --- sensor and vehicle ---
+deskew: true
+min_range: 1.0
+max_range: 100.0
+initialization_phase: true
+max_num_threads: 2
+
+# --- outputs: off, the benchmark records only the odometry ---
 publish_local_map: false
 publish_deskewed_scan: false
-
-# old cio_lio map parameters (ros_default.yaml)
-deskew: true
-voxel_size: 0.5
-max_range: 100.0
-min_range: 1.0
-convergence_criterion: 0.0001  # Task 59 (map_A_rpe: 1e-5)
-max_num_threads: 2
-initialization_phase: true
-max_pose_delta: 1.0
-preprocess_voxel_size: 0.25
-icp_voxel_multiplier: 4
-
-# cell model A (cio_lio_step.md 2.5)
-quad_n_cls: 0.03
-map_min_scans: 5
-
-# Task 63 RPE refinement (best of 4 rounds, 20 bench runs each version): Geman-McClure robust weight with
-# scale 3 on the squared Mahalanobis residual, residual sigma 1 cm (cio_lio_step.md uses 5 cm).
-quad_n_robust: 3.0
-residual_sigma: 0.01
-
-# Standard since Task 86 (TASK.md, Tasks 83 and 85): a scan enters the map only after 0.20 m or 2 deg of motion, the
-# velocity is the one at the end of the scan interval (G20V), and a thin cell is a plane only if its second direction
-# has more than 20 times its thickness variance (lambda1 > 20 lambda0), otherwise a gaussian.
-map_update_min_translation: 0.20
-map_update_min_rotation: 2.0
-quad_n_ratio: 20.0
-
-# Pose covariance (Tasks 65-74): L0 registration + L1 IMU of the deskew + L5 drift windows, reusing the ICP's last
-# associations (I3, Task 73); the trajectory does not change.
-pose_cov: true
-# Task 75: systematic drift per metre travelled in the windows (unknown body-frame bias): translation 1 mm/m and
-# pitch 1.5 mdeg/m (2.618e-5 rad/m), from the Odyssey 128-ring sequences (pitch -3.3 to -4.6 mdeg/m). Only the
-# windows change; re-estimate on another platform with benchmark/scripts/drift_bias_fit.py.
-pose_cov_drift_trans: 1.0e-3
-pose_cov_drift_pitch: 2.618e-5
-
-# Task 61: ros2 bag play publishes reliable; a best-effort LiDAR reader loses clouds and can stop receiving any.
-lidar_reliable_qos: true

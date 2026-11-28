@@ -20,6 +20,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#include "unit_test_config.hpp"
 #include "eigen_approx.hpp"
 #include "cio_lio_core/lio.hpp"
 #include "synthetic_clouds.hpp"
@@ -42,6 +43,8 @@ using cio_lio::core::Vector3dVector;
 using cio_lio::tests::approx_equal;
 using cio_lio::tests::make_hollow_cube;
 using Catch::Matchers::WithinAbs;
+
+using cio_lio::tests::unitTestConfig;
 
 namespace {
 inline Nsec ns_from_seconds(double s) { return Nsec(static_cast<int64_t>(std::llround(s * 1e9))); }
@@ -141,7 +144,7 @@ Sophus::SE3d run_full_se3_case(LIO::Config cfg) {
 } // namespace
 
 TEST_CASE("First scan: empty map -> populated, single pose at lidar_state.time", "[register_scan]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
   cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
@@ -161,7 +164,7 @@ TEST_CASE("First scan: empty map -> populated, single pose at lidar_state.time",
 }
 
 TEST_CASE("Identity registration: same cloud twice -> pose ~= identity", "[register_scan]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
   cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
@@ -177,7 +180,7 @@ TEST_CASE("Identity registration: same cloud twice -> pose ~= identity", "[regis
 }
 
 TEST_CASE("deskew = false: register_scan still produces a valid pose", "[register_scan]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
   cfg.preprocess_voxel_size = 0.3;
   cfg.deskew = false;
@@ -194,7 +197,7 @@ TEST_CASE("deskew = false: register_scan still produces a valid pose", "[registe
 }
 
 TEST_CASE("Pure translation: recover +1m in x", "[register_scan]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
   cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
@@ -222,7 +225,7 @@ TEST_CASE("Pure translation: recover +1m in x", "[register_scan]") {
 }
 
 TEST_CASE("Rejected ICP update falls back to the IMU-based prior state", "[register_scan]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.3;
   cfg.preprocess_voxel_size = 0.3;
   cfg.max_pose_delta = 0.0;
@@ -249,7 +252,7 @@ TEST_CASE("Rejected ICP update falls back to the IMU-based prior state", "[regis
 }
 
 TEST_CASE("Pure rotation: recover 5 deg yaw", "[register_scan]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
   cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
@@ -282,7 +285,7 @@ TEST_CASE("Pure rotation: recover 5 deg yaw", "[register_scan]") {
 }
 
 TEST_CASE("Full SE(3): translation + rotation combined", "[register_scan]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
   cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
@@ -317,7 +320,7 @@ TEST_CASE("Full SE(3): translation + rotation combined", "[register_scan]") {
 // ===========================================================================
 
 TEST_CASE("Task 44: ICP and map at the same resolution recover Full SE(3)", "[register_scan][task44]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.preprocess_voxel_size = 0.3;
   const Sophus::SE3d pose = run_full_se3_case(cfg);
 
@@ -327,7 +330,7 @@ TEST_CASE("Task 44: ICP and map at the same resolution recover Full SE(3)", "[re
 
 TEST_CASE("Task 44: a denser base pass (0.1 m) with ICP keypoints at 0.3 m recovers Full SE(3)",
           "[register_scan][task44]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.preprocess_voxel_size = 0.1;
   cfg.icp_voxel_multiplier = 3;
   const Sophus::SE3d pose = run_full_se3_case(cfg);
@@ -340,7 +343,7 @@ TEST_CASE("Task 44: ICP coarser than the map's input still registers the same cl
           "[register_scan][task44]") {
   // ICP resolution 0.3 m (icp_voxel_multiplier = 3) on a base pass at 0.1 m: the map receives a much denser input
   // stream than the keypoints.
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.3;
   cfg.preprocess_voxel_size = 0.1;
   cfg.icp_voxel_multiplier = 3;
@@ -363,7 +366,7 @@ TEST_CASE("Task 44: ICP coarser than the map's input still registers the same cl
 // ===========================================================================
 
 TEST_CASE("Noisy: pure translation +1m in x", "[register_scan][!mayfail]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
   cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
@@ -391,7 +394,7 @@ TEST_CASE("Noisy: pure translation +1m in x", "[register_scan][!mayfail]") {
 }
 
 TEST_CASE("Noisy: pure rotation 5 deg yaw", "[register_scan][!mayfail]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
   cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
@@ -421,7 +424,7 @@ TEST_CASE("Noisy: pure rotation 5 deg yaw", "[register_scan][!mayfail]") {
 }
 
 TEST_CASE("Noisy: full SE(3) translation + rotation", "[register_scan][!mayfail]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
   cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
@@ -452,7 +455,7 @@ TEST_CASE("Noisy: full SE(3) translation + rotation", "[register_scan][!mayfail]
 }
 
 TEST_CASE("register_scan: empty timestamps throws instead of UB", "[register_scan]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
   cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
@@ -470,7 +473,7 @@ TEST_CASE("register_scan: empty timestamps throws instead of UB", "[register_sca
 
 TEST_CASE("Task 34: preprocess()+align_and_update() == register_scan() for the first (bootstrap) scan",
           "[register_scan][task34]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.3;
   cfg.preprocess_voxel_size = 0.3;
   const auto cloud = make_hollow_cube();
@@ -497,7 +500,7 @@ TEST_CASE("Task 34: preprocess()+align_and_update() == register_scan() for the f
 
 TEST_CASE("Task 34: preprocess()+align_and_update() == register_scan() across a steady-state scan",
           "[register_scan][task34]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.3;
   cfg.preprocess_voxel_size = 0.3;
   const auto cloud = make_hollow_cube();
@@ -546,7 +549,7 @@ namespace {
 // Task 80: three scans of the same cube, the first entering the map at first_map_pose (if set); checks that the
 // override is consumed by every scan.
 std::vector<Sophus::SE3d> run_map_override_case(const std::optional<Sophus::SE3d>& first_map_pose) {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.5;
   // ICP keypoints at 0.5 m; the base pass at 0.05 m gives the map every point of the 0.1 m cube.
   cfg.preprocess_voxel_size = 0.05;
@@ -613,7 +616,7 @@ int max_scan_count(LIO& lio, const Vector3dVector& cloud) {
 // a correspondence (cells never active), so that every pose is the IMU prediction. Returns the final velocity, the
 // final position in `position`.
 Eigen::Vector3d run_acceleration_case(double acceleration, int scans, Eigen::Vector3d& position) {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.5;
   cfg.preprocess_voxel_size = 0.5;
   cfg.map_min_scans = 1000;
@@ -634,7 +637,7 @@ Eigen::Vector3d run_acceleration_case(double acceleration, int scans, Eigen::Vec
 
 TEST_CASE("Task 83: the viewpoint gate lets a scan into the map only after enough motion or rotation",
           "[register_scan][task83]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.5;
   // ICP keypoints at 0.5 m; the base pass at 0.05 m gives the map every point of the 0.1 m cube.
   cfg.preprocess_voxel_size = 0.05;
@@ -672,7 +675,7 @@ TEST_CASE("Task 83: the viewpoint gate lets a scan into the map only after enoug
 }
 
 TEST_CASE("Task 83: with the gate off every registered scan enters the map", "[register_scan][task83]") {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.5;
   // ICP keypoints at 0.5 m; the base pass at 0.05 m gives the map every point of the 0.1 m cube.
   cfg.preprocess_voxel_size = 0.05;
@@ -710,7 +713,7 @@ namespace {
 // the interval. With map_active the cube's cells hold the pose (the registration corrects the IMU prediction);
 // without, no cell is ever a correspondence and the pose is the IMU prediction.
 Eigen::Vector3d second_scan_velocity(bool map_active, double gain) {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.5;
   cfg.preprocess_voxel_size = 0.05;
   cfg.icp_voxel_multiplier = 10;
@@ -745,7 +748,7 @@ namespace {
 // Task 97: the pose after the second scan of the cube, the sensor moved by `motion` while the IMU says it stood still,
 // with the standard map_min_scans (the first scan's cells are still young). `iterations` receives the ICP iterations.
 Sophus::SE3d young_fallback_case(bool fallback, const Sophus::SE3d& motion, int& iterations) {
-  LIO::Config cfg{};
+  LIO::Config cfg = unitTestConfig();
   cfg.voxel_size = 0.5;
   cfg.preprocess_voxel_size = 0.05;
   cfg.icp_voxel_multiplier = 10;
@@ -795,7 +798,7 @@ TEST_CASE("Task 97: with no active cell the ICP registers against the young cell
 TEST_CASE("Task 97: young cells have a model only with the fallback, and never count as active",
           "[register_scan][task97]") {
   for (const bool fallback : {false, true}) {
-    LIO::Config cfg{};
+    LIO::Config cfg = unitTestConfig();
     cfg.voxel_size = 0.5;
     cfg.preprocess_voxel_size = 0.05;
     cfg.icp_voxel_multiplier = 10;

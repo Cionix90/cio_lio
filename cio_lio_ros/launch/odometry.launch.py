@@ -19,13 +19,17 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-"""cio_lio odometry launch file (TASK.md Task 91).
+"""cio_lio odometry launch file (TASK.md Tasks 91 and 92).
 
 Parameters come from config_file and from the command line: any name:=value that is not one of the launch arguments
 below goes to the node as a parameter (the command line wins over the file). The node declares and documents every
 parameter (ros2 param describe <node> <name>) and refuses unknown ones; the LIO parameters are described in
 cio_lio_core/lio_config_fields.hpp. config_file is a cio_lio YAML (flat keys, or nested blocks such as
 lidar_timestamps:) or a ROS parameter file (<node>: ros__parameters:).
+
+The launch options mode, odom_at_imu_rate, namespace, rviz, rviz_config_file and log_level can be written in
+config_file too (Task 92); given on the command line as well, the command line wins. config_file itself is a
+command-line argument only.
 
 The output topics have fixed relative names (cio_lio/odom, cio_lio/local_map, cio_lio/frame, cio_lio/markers,
 cio_lio/odom_at_imu_rate, cio_lio/lidar_acceleration): put them in a namespace with namespace:=<ns>, or rename them with
@@ -49,7 +53,8 @@ LAUNCH_ARGUMENTS = [
     ("mode", "online", "'online' (subscribe to live topics) or 'offline' (drain a rosbag at full speed)"),
     ("odom_at_imu_rate", "false",
      "With mode:=online, run the sequential node that also publishes IMU-rate odometry on cio_lio/odom_at_imu_rate"),
-    ("config_file", "", "YAML file with the parameters (cio_lio YAML, or ROS parameter file with ros__parameters)"),
+    ("config_file", "", "YAML file with the parameters (cio_lio YAML, or ROS parameter file with ros__parameters); "
+     "it may also set the other launch options, the command line wins"),
     ("namespace", "", "ROS namespace of the node and of its topics"),
     ("rviz", "false", "Launch RViz as well"),
     ("rviz_config_file", "config/default.rviz",
@@ -65,6 +70,8 @@ LAUNCH_ARGUMENTS = [
 NODE_ARGUMENTS = {"imu_topic", "lidar_topic", "base_frame", "bag_path", "skip_to_time"}
 # Keys for the launch file only, never passed to the node.
 LAUNCH_ONLY_KEYS = {"mode", "odom_at_imu_rate", "config_file", "namespace", "rviz", "rviz_config_file", "log_level"}
+# Task 92: the launch options that config_file may set as well (the command line wins).
+FILE_LAUNCH_KEYS = LAUNCH_ONLY_KEYS - {"config_file"}
 # Output-topic parameters before Task 91, now remappings of the fixed names.
 TOPIC_PARAMETERS = {
     "odom_topic": "cio_lio/odom",
@@ -154,14 +161,33 @@ def command_line_parameters(context):
     return parameters
 
 
-def build_parameters(context, mode, odom_at_imu_rate):
-    params, remappings = load_config_file(LaunchConfiguration("config_file").perform(context))
+def command_line_names(context):
+    """Names given on the command line as name:=value."""
+    return {argument.split(":=", 1)[0] for argument in getattr(context, "argv", []) if ":=" in argument}
 
-    # Keys of the file meant for the launch file: ignored (they are read from the command line only).
-    for key in sorted(key for key in params if key in LAUNCH_ONLY_KEYS):
-        if params.pop(key) not in ("", None, False):
-            warn(f"{key} in the config file is ignored: pass {key}:=<value> on the command line.")
 
+def launch_options(context, file_options):
+    """Task 92: each launch option from the command line if given there, else from config_file, else its default."""
+    given = command_line_names(context)
+    options = {}
+    for name in FILE_LAUNCH_KEYS:
+        if name not in given and name in file_options:
+            value = file_options[name]
+            options[name] = str(value).lower() if isinstance(value, bool) else str(value)
+        else:
+            options[name] = LaunchConfiguration(name).perform(context)
+    return options
+
+
+def split_launch_options(params):
+    """The launch options of config_file, taken out of its node parameters."""
+    if "config_file" in params:
+        params.pop("config_file")
+        warn("config_file in the config file is ignored: it is a command-line argument only.")
+    return {key: params.pop(key) for key in sorted(FILE_LAUNCH_KEYS & params.keys())}
+
+
+def build_parameters(context, params, remappings, mode, odom_at_imu_rate):
     params.update(command_line_parameters(context))
 
     # Output-topic parameters before Task 91: remappings of the fixed names.
@@ -239,17 +265,19 @@ def prepare_rviz_config(rviz_config_file: Path, parameters: dict) -> Path:
 
 
 def launch_setup(context, *args, **kwargs):
-    mode = LaunchConfiguration("mode").perform(context).lower()
+    file_params, remappings = load_config_file(LaunchConfiguration("config_file").perform(context))
+    options = launch_options(context, split_launch_options(file_params))
+    mode = options["mode"].lower()
     if mode not in ("online", "offline"):
         raise RuntimeError(f"Unknown mode '{mode}'. Valid: online | offline.")
-    odom_at_imu_rate = LaunchConfiguration("odom_at_imu_rate").perform(context).lower() == "true"
-    namespace = LaunchConfiguration("namespace").perform(context)
+    odom_at_imu_rate = options["odom_at_imu_rate"].lower() == "true"
+    namespace = options["namespace"]
 
-    params, remappings = build_parameters(context, mode, odom_at_imu_rate)
+    params, remappings = build_parameters(context, file_params, remappings, mode, odom_at_imu_rate)
 
-    rviz_enabled = LaunchConfiguration("rviz").perform(context).lower() == "true"
+    rviz_enabled = options["rviz"].lower() == "true"
     if rviz_enabled:
-        rviz_config_file = prepare_rviz_config(Path(LaunchConfiguration("rviz_config_file").perform(context)), params)
+        rviz_config_file = prepare_rviz_config(Path(options["rviz_config_file"]), params)
 
     print("\n" + "=" * 40 + "\n")
     print("Using Launch configuration:\n")
@@ -272,7 +300,7 @@ def launch_setup(context, *args, **kwargs):
             parameters=[params],
             remappings=list(remappings.items()),
             output="screen",
-            arguments=["--ros-args", "--log-level", LaunchConfiguration("log_level")],
+            arguments=["--ros-args", "--log-level", options["log_level"]],
             emulate_tty=True,
             **node_options,
         )
