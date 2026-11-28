@@ -48,24 +48,9 @@ The superscript on the vector indicates the frame in which the vector is express
 
 ## Parameters
 
-These are the core odometry parameters, shared by both the Python `LIOConfig` and the ROS node (same names, same defaults). In ROS they're passed as node parameters (see `config/ros_default.yaml` for a fully commented example); in Python they're fields of `cio_lio.config.LIOConfig`.
+The 30 odometry parameters are defined once, in [`cio_lio_core/include/cio_lio_core/lio_config_fields.hpp`](cio_lio_core/include/cio_lio_core/lio_config_fields.hpp): name, level (platform, tuning, expert, experimental), description and admitted range. The ROS node, the bench and the Python `cio_lio.config.LIOConfig` are generated from that table, so they share names and defaults; an unknown or out-of-range parameter stops the start-up with its name. With a running node, `ros2 param describe /cio_lio_online_node <name>` prints the description and range. `config/ros_default.yaml` holds the standard configuration (the C++ defaults are not yet the standard, TASK.md Task 92).
 
-| Parameter | Default | Description |
-|---|---|---|
-| `deskew` | `true` | Deskew the point cloud before registration, using per-point timestamps. |
-| `voxel_size` | `1.0` | Size of the local map voxels (meters). |
-| `max_points_per_voxel` | `20` | Max points stored per voxel. |
-| `max_range` | `100.0` | Max usable LiDAR range (meters); points beyond this are dropped. |
-| `min_range` | `1.0` | Min usable LiDAR range (meters); points closer than this are dropped. |
-| `max_correspondence_distance_multiplier` | `1.0` | Max distance for associating a scan point with a map point during ICP, as a multiplier of the effective ICP resolution rather than a fixed value in meters. |
-| `convergence_criterion` | `1e-5` | ICP optimization stopping threshold. |
-| `max_iterations` | `100` | Max ICP iterations per scan. |
-| `max_num_threads` | `0` | Thread count used for data association (`0` = autodetect). |
-| `initialization_phase` | `false` | Use the IMU data between the first two LiDAR frames to initialize IMU bias and system orientation. Assumes the system is at rest during those two frames — enabling this while the system starts in motion will likely give bad results. |
-| `double_downsample` | `true` | Double-downsample the incoming scan before registration. Helps with dense LiDARs; consider disabling for sparse ones. |
-| `max_pose_delta` | `1.0` | Max allowed translation delta (meters) between the IMU-based prior and the ICP result before the update is rejected and the map/pose falls back to the prior. This is the main safety valve added on top of upstream RKO-LIO to reject bad ICP registrations before they corrupt the covariance-informed map. |
-
-The ROS node additionally exposes topic/frame names, publishing toggles (deskewed scan, local map, lidar acceleration, IMU-rate odometry), per-point timestamp processing overrides (`lidar_timestamps.*`), and result-dumping options. Run `ros2 launch cio_lio odometry.launch.py -s` for the full, self-documented list, or see `config/ros_default.yaml`.
+The ROS node additionally exposes frame names, publishing toggles (deskewed scan, local map, lidar acceleration, IMU-rate odometry), per-point timestamp processing overrides (`lidar_timestamps.*`), and result-dumping options. The output topics have fixed names (`cio_lio/odom`, `cio_lio/local_map`, `cio_lio/frame`, `cio_lio/markers`): use `namespace:=<ns>` or a `remappings:` block in the YAML to rename them.
 
 ## ROS
 
