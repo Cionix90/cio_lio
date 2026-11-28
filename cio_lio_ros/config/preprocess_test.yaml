@@ -23,26 +23,14 @@ odom_at_imu_rate: false
 # lio config
 deskew: true
 voxel_size: 0.5
-scan_voxel_size: 0.5
-max_points_per_voxel: 20
 max_range: 100.0
 min_range: 1.0
-max_correspondence_distance_multiplier: 1.0
 convergence_criterion: 0.00001
 max_num_threads: 12
 initialization_phase: true
-single_cell_search: false
 max_pose_delta: 1.0
 
-# Task 30 preprocessing-optimization flags -- default off (baseline
-# behavior), overridden via CLI per pilot run. downsample_before_deskew was
-# removed (Task 41): deskew-after-downsample is no longer a choice.
-deskew_time_bucket_eps: 0.0
-use_first_wins_reduce: false
-
-# Task 44: decoupled ICP/map downsampling resolution -- default off (baseline
-# behavior), overridden via CLI per pilot run.
-use_decoupled_downsampling: false
+# Task 44: ICP/map downsampling resolution (since Task 91 the only preprocessing path).
 preprocess_voxel_size: 1.0
 icp_voxel_multiplier: 1
 

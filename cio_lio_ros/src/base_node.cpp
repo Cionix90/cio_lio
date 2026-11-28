@@ -42,59 +42,35 @@ namespace cio_lio::core {
 // necessary for serializing the config, including the namespacing
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
                                    deskew,
-                                   max_iterations,
                                    voxel_size,
-                                   scan_voxel_size,
-                                   max_points_per_voxel,
                                    max_range,
                                    min_range,
                                    convergence_criterion,
-                                   max_correspondence_distance_multiplier,
                                    max_num_threads,
                                    initialization_phase,
-                                   single_cell_search,
                                    max_pose_delta,
-                                   deskew_time_bucket_eps,
-                                   use_first_wins_reduce,
                                    preprocess_voxel_size,
                                    icp_voxel_multiplier,
-                                   use_decoupled_downsampling,
                                    residual_sigma,
-                                   quad_n_floor,
                                    quad_n_cls,
-                                   quad_n_cls_second,
                                    quad_n_ratio,
-                                   map_all_points,
-                                   map_scan_weight,
                                    map_min_scans,
-                                   icp_cycle_stop,
-                                   map_clip_every,
                                    quad_n_robust,
                                    pose_cov,
                                    pose_cov_sigma,
-                                   pose_cov_cap,
-                                   pose_cov_imu,
                                    pose_cov_dt_sigma,
-                                   pose_cov_vel_sigma,
                                    imu_gyro_noise_density,
                                    imu_acc_noise_density,
                                    imu_gyro_bias_sigma,
-                                   pose_cov_windows,
                                    pose_cov_window_short,
                                    pose_cov_window_long,
                                    pose_cov_drift_trans,
                                    pose_cov_drift_roll,
                                    pose_cov_drift_pitch,
                                    pose_cov_drift_yaw,
-                                   pose_cov_debug,
-                                   pose_cov_icp_associations,
-                                   map_alignment_sector,
-                                   map_alignment_sector_scale,
                                    map_update_min_translation,
                                    map_update_min_rotation,
-                                   velocity_end_of_interval,
-                                   velocity_filter_gain,
-                                   map_update_warmup_scans)
+                                   velocity_filter_gain)
 } // namespace cio_lio::core
 
 namespace cio_lio::ros {
@@ -168,66 +144,34 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   // lio params
   core::LIO::Config lio_config{};
   lio_config.deskew = node->declare_parameter<bool>("deskew", lio_config.deskew);
-  lio_config.max_iterations =
-      static_cast<size_t>(node->declare_parameter<int>("max_iterations", static_cast<int>(lio_config.max_iterations)));
   lio_config.voxel_size = node->declare_parameter<double>("voxel_size", lio_config.voxel_size);
-  lio_config.scan_voxel_size = node->declare_parameter<double>("scan_voxel_size", lio_config.scan_voxel_size);
-  lio_config.max_points_per_voxel =
-      static_cast<int>(node->declare_parameter<int>("max_points_per_voxel", static_cast<int>(lio_config.max_points_per_voxel)));
   lio_config.max_range = node->declare_parameter<double>("max_range", lio_config.max_range);
   lio_config.min_range = node->declare_parameter<double>("min_range", lio_config.min_range);
   lio_config.convergence_criterion =
       node->declare_parameter<double>("convergence_criterion", lio_config.convergence_criterion);
-  lio_config.max_correspondence_distance_multiplier = node->declare_parameter<double>(
-      "max_correspondence_distance_multiplier", lio_config.max_correspondence_distance_multiplier);
   lio_config.max_num_threads =
       static_cast<int>(node->declare_parameter<int>("max_num_threads", lio_config.max_num_threads));
-  lio_config.preprocess_num_threads =
-      static_cast<int>(node->declare_parameter<int>("preprocess_num_threads", lio_config.preprocess_num_threads));
   lio_config.initialization_phase =
       node->declare_parameter<bool>("initialization_phase", lio_config.initialization_phase);
-  lio_config.single_cell_search = node->declare_parameter<bool>("single_cell_search", lio_config.single_cell_search);
   lio_config.max_pose_delta = node->declare_parameter<double>("max_pose_delta", lio_config.max_pose_delta);
-  lio_config.deskew_time_bucket_eps =
-      node->declare_parameter<double>("deskew_time_bucket_eps", lio_config.deskew_time_bucket_eps);
-  lio_config.use_first_wins_reduce =
-      node->declare_parameter<bool>("use_first_wins_reduce", lio_config.use_first_wins_reduce);
   lio_config.preprocess_voxel_size =
       node->declare_parameter<double>("preprocess_voxel_size", lio_config.preprocess_voxel_size);
   lio_config.icp_voxel_multiplier =
       node->declare_parameter<int>("icp_voxel_multiplier", lio_config.icp_voxel_multiplier);
-  lio_config.use_decoupled_downsampling =
-      node->declare_parameter<bool>("use_decoupled_downsampling", lio_config.use_decoupled_downsampling);
   lio_config.residual_sigma =
       node->declare_parameter<double>("residual_sigma", lio_config.residual_sigma);
-  lio_config.quad_n_floor =
-      node->declare_parameter<bool>("quad_n_floor", lio_config.quad_n_floor);
   lio_config.quad_n_cls =
       node->declare_parameter<double>("quad_n_cls", lio_config.quad_n_cls);
-  lio_config.quad_n_cls_second =
-      node->declare_parameter<double>("quad_n_cls_second", lio_config.quad_n_cls_second);
   lio_config.quad_n_ratio = node->declare_parameter<double>("quad_n_ratio", lio_config.quad_n_ratio);
-  lio_config.map_all_points =
-      node->declare_parameter<bool>("map_all_points", lio_config.map_all_points);
-  lio_config.map_scan_weight =
-      node->declare_parameter<bool>("map_scan_weight", lio_config.map_scan_weight);
   lio_config.map_min_scans =
       node->declare_parameter<int>("map_min_scans", lio_config.map_min_scans);
-  lio_config.icp_cycle_stop =
-      node->declare_parameter<bool>("icp_cycle_stop", lio_config.icp_cycle_stop);
-  lio_config.map_clip_every =
-      node->declare_parameter<int>("map_clip_every", lio_config.map_clip_every);
   lio_config.quad_n_robust = node->declare_parameter<double>("quad_n_robust", lio_config.quad_n_robust);
   lio_config.pose_cov = node->declare_parameter<bool>("pose_cov", lio_config.pose_cov);
   lio_config.pose_cov_sigma = node->declare_parameter<double>("pose_cov_sigma", lio_config.pose_cov_sigma);
-  lio_config.pose_cov_cap = node->declare_parameter<double>("pose_cov_cap", lio_config.pose_cov_cap);
-  lio_config.pose_cov_imu = node->declare_parameter<bool>("pose_cov_imu", lio_config.pose_cov_imu);
   lio_config.pose_cov_dt_sigma = node->declare_parameter<double>("pose_cov_dt_sigma", lio_config.pose_cov_dt_sigma);
-  lio_config.pose_cov_vel_sigma = node->declare_parameter<double>("pose_cov_vel_sigma", lio_config.pose_cov_vel_sigma);
   lio_config.imu_gyro_noise_density = node->declare_parameter<double>("imu_gyro_noise_density", lio_config.imu_gyro_noise_density);
   lio_config.imu_acc_noise_density = node->declare_parameter<double>("imu_acc_noise_density", lio_config.imu_acc_noise_density);
   lio_config.imu_gyro_bias_sigma = node->declare_parameter<double>("imu_gyro_bias_sigma", lio_config.imu_gyro_bias_sigma);
-  lio_config.pose_cov_windows = node->declare_parameter<bool>("pose_cov_windows", lio_config.pose_cov_windows);
   lio_config.pose_cov_window_short =
       node->declare_parameter<int>("pose_cov_window_short", lio_config.pose_cov_window_short);
   lio_config.pose_cov_window_long =
@@ -238,23 +182,12 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   lio_config.pose_cov_drift_pitch =
       node->declare_parameter<double>("pose_cov_drift_pitch", lio_config.pose_cov_drift_pitch);
   lio_config.pose_cov_drift_yaw = node->declare_parameter<double>("pose_cov_drift_yaw", lio_config.pose_cov_drift_yaw);
-  lio_config.pose_cov_debug = node->declare_parameter<bool>("pose_cov_debug", lio_config.pose_cov_debug);
-  lio_config.pose_cov_icp_associations =
-      node->declare_parameter<bool>("pose_cov_icp_associations", lio_config.pose_cov_icp_associations);
-  lio_config.map_alignment_sector =
-      node->declare_parameter<bool>("map_alignment_sector", lio_config.map_alignment_sector);
-  lio_config.map_alignment_sector_scale =
-      node->declare_parameter<double>("map_alignment_sector_scale", lio_config.map_alignment_sector_scale);
   lio_config.map_update_min_translation =
       node->declare_parameter<double>("map_update_min_translation", lio_config.map_update_min_translation);
   lio_config.map_update_min_rotation =
       node->declare_parameter<double>("map_update_min_rotation", lio_config.map_update_min_rotation);
-  lio_config.velocity_end_of_interval =
-      node->declare_parameter<bool>("velocity_end_of_interval", lio_config.velocity_end_of_interval);
   lio_config.velocity_filter_gain =
       node->declare_parameter<double>("velocity_filter_gain", lio_config.velocity_filter_gain);
-  lio_config.map_update_warmup_scans =
-      node->declare_parameter<int>("map_update_warmup_scans", lio_config.map_update_warmup_scans);
   m_lidar_reliable_qos = node->declare_parameter<bool>("lidar_reliable_qos", m_lidar_reliable_qos);
   init_truth_topic = node->declare_parameter<std::string>("init_truth_topic", init_truth_topic);
   if (!init_truth_topic.empty()) {

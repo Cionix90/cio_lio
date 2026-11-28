@@ -24,11 +24,8 @@ odom_at_imu_rate: false
 # lio config
 deskew: true
 voxel_size: 0.5
-scan_voxel_size: 1.0
-max_points_per_voxel: 20
 max_range: 100.0
 min_range: 1.0
-max_correspondence_distance_multiplier: 1.0
 # Task 59: 1e-4 instead of 1e-5 cuts ICP iterations by about 38% at +0.2% paired meter RPE (20 bench runs).
 convergence_criterion: 0.0001
 # Task 36: matches glim_cpu's actual thread provisioning -- validated (3-bag
@@ -36,48 +33,32 @@ convergence_criterion: 0.0001
 # accuracy regression vs. the previous default of 12.
 max_num_threads: 2
 initialization_phase: true
-# Task 36: flips the shipped config to LIO::Config's own default (true),
-# which the previous false value contradicted with no measured benefit --
-# validated jointly with the max_num_threads flip above (same 3-bag A/B).
-single_cell_search: true
 max_pose_delta: 1.0
-deskew_time_bucket_eps: 0.001
-use_first_wins_reduce: false
-# Recommended flat-pipeline configuration (see LIO::Config::use_decoupled_downsampling's
-# doc comment): decouples ICP keypoint resolution (preprocess_voxel_size *
-# icp_voxel_multiplier = 1.0 m here) from the map's own voxel_size (0.5 m above).
-# Validated (2026-08-09, InnerCity1/ForestRoad1/Marketplace1): -68% cpu_usage_mean
-# vs. the coupled flat pipeline at matching ICP resolution, accuracy within noise.
-use_decoupled_downsampling: true
+# Task 44: the base pass at preprocess_voxel_size (0.25 m) feeds the map, its regroup at preprocess_voxel_size *
+# icp_voxel_multiplier (1.0 m) gives the ICP keypoints; the map's own voxel_size (0.5 m above) stays independent.
+# Validated (2026-08-09, InnerCity1/ForestRoad1/Marketplace1): -68% cpu_usage_mean vs. a single resolution.
 preprocess_voxel_size: 0.25
 icp_voxel_multiplier: 4
 # Map cell model A (Tasks 57-59, cio_lio_step.md §3), the only one since Task 64: planes and ellipsoids from 5 scans
 # per cell, Geman-McClure robust weight (scale 3) on the squared Mahalanobis residual, residual sigma 1 cm. Against
-# the previous p2d default, meter RPE -6..-10% in the official runs (Task 63). The map takes the decoupled pass's fine
-# points (map_all_points false, Task 59). Same as map_A_final.yaml apart from the live-use keys of this file.
-quad_n_floor: true
+# the previous p2d default, meter RPE -6..-10% in the official runs (Task 63). The map takes the base pass's points
+# (Task 59). Same as map_A_final.yaml apart from the live-use keys of this file.
 quad_n_cls: 0.03
-map_all_points: false
-map_scan_weight: true
 map_min_scans: 5
-icp_cycle_stop: true
 quad_n_robust: 3.0
 residual_sigma: 0.01
-# Standard since Task 86 (TASK.md, Tasks 83 and 85): a scan enters the map only after 0.20 m or 2 deg of motion, the
-# velocity is the one at the end of the scan interval (G20V), and a thin cell is a plane only if its second direction
-# has more than 20 times its thickness variance (lambda1 > 20 lambda0), otherwise a gaussian. Same as map_A_final.yaml.
+# Standard since Task 86 (TASK.md, Tasks 83 and 85): a scan enters the map only after 0.20 m or 2 deg of motion (the
+# velocity is always the one at the end of the scan interval since Task 91), and a thin cell is a plane only if its
+# second direction has more than 20 times its thickness variance (lambda1 > 20 lambda0), otherwise a gaussian. Same as
+# map_A_final.yaml.
 map_update_min_translation: 0.20
 map_update_min_rotation: 2.0
-velocity_end_of_interval: true
 quad_n_ratio: 20.0
-# Pose covariance (Tasks 65-74): L0 registration + L1 IMU of the deskew + L5 drift windows (Task 73). It never changes
-# the trajectory; /cio_lio/odom carries it in pose.covariance (odom frame), the drift windows over 10 and 50 scans are
-# in LIO::last_pose_cov. With the ICP's last associations (I3) it costs ~0.9 ms of CPU per scan (1.8 ms at p99) on
-# InnerCity1, single thread. Same as map_A_final.yaml.
+# Pose covariance (Tasks 65-74): pose_cov turns on L0 registration + L1 IMU of the deskew + L5 drift windows, reusing
+# the ICP's last associations (I3, Task 73). It never changes the trajectory; /cio_lio/odom carries it in
+# pose.covariance (odom frame), the drift windows over 10 and 50 scans are in LIO::last_pose_cov. It costs ~0.9 ms of
+# CPU per scan (1.8 ms at p99) on InnerCity1, single thread. Same as map_A_final.yaml.
 pose_cov: true
-pose_cov_imu: true
-pose_cov_windows: true
-pose_cov_icp_associations: true
 # Task 75: the windows also carry a systematic drift per metre travelled (translation 1 mm/m, pitch 1.5 mdeg/m), as
 # measured on Odyssey; it changes only the windows. Same as map_A_final.yaml.
 pose_cov_drift_trans: 1.0e-3

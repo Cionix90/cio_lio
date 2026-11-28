@@ -111,13 +111,11 @@ void feed_imu_noisy(LIO& lio, double t_start, double t_end, int n,
 constexpr double NOISY_ACCEL_STDDEV = 0.05; // m/s^2
 constexpr double NOISY_GYRO_STDDEV = 5e-3;  // rad/s
 
-// Shared body for the Task 30 preprocessing-option correctness checks below: same combined
-// translation+rotation scenario as "Full SE(3): translation + rotation combined", just
-// parameterized on cfg so each option (and their combination) can be exercised without
-// duplicating the whole scenario per flag.
+// Shared body for the preprocessing correctness checks below: same combined translation+rotation scenario as
+// "Full SE(3): translation + rotation combined", parameterized on cfg (the map voxels are 0.3 m, the caller sets
+// the preprocessing resolutions).
 Sophus::SE3d run_full_se3_case(LIO::Config cfg) {
   cfg.voxel_size = 0.3;
-  cfg.scan_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -145,7 +143,7 @@ Sophus::SE3d run_full_se3_case(LIO::Config cfg) {
 TEST_CASE("First scan: empty map -> populated, single pose at lidar_state.time", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
-  cfg.scan_voxel_size = 0.3;
+  cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
   const auto ts = linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END);
@@ -165,7 +163,7 @@ TEST_CASE("First scan: empty map -> populated, single pose at lidar_state.time",
 TEST_CASE("Identity registration: same cloud twice -> pose ~= identity", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
-  cfg.scan_voxel_size = 0.3;
+  cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -181,7 +179,7 @@ TEST_CASE("Identity registration: same cloud twice -> pose ~= identity", "[regis
 TEST_CASE("deskew = false: register_scan still produces a valid pose", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
-  cfg.scan_voxel_size = 0.3;
+  cfg.preprocess_voxel_size = 0.3;
   cfg.deskew = false;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
@@ -198,7 +196,7 @@ TEST_CASE("deskew = false: register_scan still produces a valid pose", "[registe
 TEST_CASE("Pure translation: recover +1m in x", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
-  cfg.scan_voxel_size = 0.3;
+  cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -226,7 +224,7 @@ TEST_CASE("Pure translation: recover +1m in x", "[register_scan]") {
 TEST_CASE("Rejected ICP update falls back to the IMU-based prior state", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3;
-  cfg.scan_voxel_size = 0.3;
+  cfg.preprocess_voxel_size = 0.3;
   cfg.max_pose_delta = 0.0;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
@@ -253,7 +251,7 @@ TEST_CASE("Rejected ICP update falls back to the IMU-based prior state", "[regis
 TEST_CASE("Pure rotation: recover 5 deg yaw", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
-  cfg.scan_voxel_size = 0.3;
+  cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -286,7 +284,7 @@ TEST_CASE("Pure rotation: recover 5 deg yaw", "[register_scan]") {
 TEST_CASE("Full SE(3): translation + rotation combined", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
-  cfg.scan_voxel_size = 0.3;
+  cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -313,100 +311,49 @@ TEST_CASE("Full SE(3): translation + rotation combined", "[register_scan]") {
 }
 
 // ===========================================================================
-// Task 30 preprocessing options: each must still recover the same Full SE(3)
-// pose as the baseline (within the same tolerance), individually and combined.
+// Scan preprocessing (Task 44; since Task 91 the only path): a base pass at
+// preprocess_voxel_size feeds the map, its regroup at preprocess_voxel_size *
+// icp_voxel_multiplier gives the ICP keypoints.
 // ===========================================================================
 
-TEST_CASE("Task 41: default config (deskew-after-downsample, the only ordering) still recovers Full SE(3)",
-          "[register_scan][task30]") {
+TEST_CASE("Task 44: ICP and map at the same resolution recover Full SE(3)", "[register_scan][task44]") {
   LIO::Config cfg{};
+  cfg.preprocess_voxel_size = 0.3;
   const Sophus::SE3d pose = run_full_se3_case(cfg);
 
   const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
   REQUIRE(approx_equal(pose, T_expected, 1e-2));
 }
 
-TEST_CASE("Task 30, Option 2: deskew_time_bucket_eps set still recovers Full SE(3)", "[register_scan][task30]") {
-  LIO::Config cfg{};
-  cfg.deskew_time_bucket_eps = 1e-4; // 0.1ms, glim's starting point
-  const Sophus::SE3d pose = run_full_se3_case(cfg);
-
-  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
-  REQUIRE(approx_equal(pose, T_expected, 1e-2));
-}
-
-TEST_CASE("Task 44: use_decoupled_downsampling=true still recovers Full SE(3)", "[register_scan][task44]") {
-  // run_full_se3_case() overwrites voxel_size/scan_voxel_size to 0.3 -- under
-  // use_decoupled_downsampling, effective_voxel_size() (map) still honors that override directly
-  // (voxel_size stays independent), while effective_scan_voxel_size() (ICP) is derived from
-  // preprocess_voxel_size*icp_voxel_multiplier = 0.1*3 = 0.3, matching the map resolution here for
-  // a like-for-like sanity check.
-  LIO::Config cfg{};
-  cfg.use_decoupled_downsampling = true;
-  cfg.preprocess_voxel_size = 0.1;
-  cfg.icp_voxel_multiplier = 3;
-  cfg.use_first_wins_reduce = true;
-  const Sophus::SE3d pose = run_full_se3_case(cfg);
-
-  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
-  REQUIRE(approx_equal(pose, T_expected, 1e-2));
-}
-
-TEST_CASE("Task 44: use_decoupled_downsampling=true with a genuinely coarser ICP than map still "
-          "recovers Full SE(3)",
+TEST_CASE("Task 44: a denser base pass (0.1 m) with ICP keypoints at 0.3 m recovers Full SE(3)",
           "[register_scan][task44]") {
-  // The actual motivating scenario: ICP resolution (0.3, icp_voxel_multiplier=3) coarser than the
-  // map's own voxel_size (0.3 from run_full_se3_case()'s override -- left as-is here on purpose,
-  // preprocess_voxel_size=0.1 alone gives the map a much denser input stream than keypoints).
   LIO::Config cfg{};
-  cfg.use_decoupled_downsampling = true;
   cfg.preprocess_voxel_size = 0.1;
   cfg.icp_voxel_multiplier = 3;
-  cfg.use_first_wins_reduce = true;
+  const Sophus::SE3d pose = run_full_se3_case(cfg);
+
+  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
+  REQUIRE(approx_equal(pose, T_expected, 1e-2));
+}
+
+TEST_CASE("Task 44: ICP coarser than the map's input still registers the same cloud at the identity",
+          "[register_scan][task44]") {
+  // ICP resolution 0.3 m (icp_voxel_multiplier = 3) on a base pass at 0.1 m: the map receives a much denser input
+  // stream than the keypoints.
+  LIO::Config cfg{};
+  cfg.voxel_size = 0.3;
+  cfg.preprocess_voxel_size = 0.1;
+  cfg.icp_voxel_multiplier = 3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
   lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
-  // Map should already hold more voxels than a plain ICP-resolution (0.3) downsample of the same
-  // cloud would produce, since it was fed preprocess-resolution (0.1) points, not ICP-resolution ones.
   REQUIRE_FALSE(lio.map.empty());
   feed_static_imu(lio, FIRST_SCAN_END + 0.05, SECOND_SCAN_END - 0.05, 10);
   lio.register_scan(cloud, instant_timestamps(cloud.size(), SECOND_SCAN_END));
 
   REQUIRE(lio.lidar_state.pose.translation().norm() < 1e-2);
   REQUIRE(lio.lidar_state.pose.so3().log().norm() < 1e-3);
-}
-
-TEST_CASE("Task 44: use_decoupled_downsampling=true with ClosestToCenter still recovers Full SE(3)",
-          "[register_scan][task44]") {
-  LIO::Config cfg{};
-  cfg.use_decoupled_downsampling = true;
-  cfg.preprocess_voxel_size = 0.1;
-  cfg.icp_voxel_multiplier = 3;
-  cfg.use_first_wins_reduce = false; // exercises ClosestToCenter at both levels
-  const Sophus::SE3d pose = run_full_se3_case(cfg);
-
-  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
-  REQUIRE(approx_equal(pose, T_expected, 1e-2));
-}
-
-TEST_CASE("Task 32: use_decoupled_downsampling=true + "
-          "deskew_time_bucket_eps combined still recover Full SE(3)",
-          "[register_scan][task32][task44]") {
-  // deskew_time_bucket_eps only affects deskew_scan()'s own per-point loop (the non-decoupled
-  // path); DecoupledScanIndexer's timestamp overload doesn't bucket (it's already O(P), P =
-  // occupied preprocess-voxels, not O(n)) -- this confirms setting it alongside decoupled mode is
-  // at least harmless (silently unused on this path), not a correctness hazard.
-  LIO::Config cfg{};
-  cfg.use_decoupled_downsampling = true;
-  cfg.preprocess_voxel_size = 0.1;
-  cfg.icp_voxel_multiplier = 3;
-  cfg.use_first_wins_reduce = true;
-  cfg.deskew_time_bucket_eps = 1e-4;
-  const Sophus::SE3d pose = run_full_se3_case(cfg);
-
-  const Sophus::SE3d T_expected(Sophus::SO3d::rotZ(3.0 * M_PI / 180.0), Eigen::Vector3d(0.5, 0.3, 0.0));
-  REQUIRE(approx_equal(pose, T_expected, 1e-2));
 }
 
 // ===========================================================================
@@ -418,7 +365,7 @@ TEST_CASE("Task 32: use_decoupled_downsampling=true + "
 TEST_CASE("Noisy: pure translation +1m in x", "[register_scan][!mayfail]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
-  cfg.scan_voxel_size = 0.3;
+  cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -446,7 +393,7 @@ TEST_CASE("Noisy: pure translation +1m in x", "[register_scan][!mayfail]") {
 TEST_CASE("Noisy: pure rotation 5 deg yaw", "[register_scan][!mayfail]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
-  cfg.scan_voxel_size = 0.3;
+  cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -476,7 +423,7 @@ TEST_CASE("Noisy: pure rotation 5 deg yaw", "[register_scan][!mayfail]") {
 TEST_CASE("Noisy: full SE(3) translation + rotation", "[register_scan][!mayfail]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
-  cfg.scan_voxel_size = 0.3;
+  cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
 
@@ -507,7 +454,7 @@ TEST_CASE("Noisy: full SE(3) translation + rotation", "[register_scan][!mayfail]
 TEST_CASE("register_scan: empty timestamps throws instead of UB", "[register_scan]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3; // o altro valore coerente con lo spacing di make_hollow_cube
-  cfg.scan_voxel_size = 0.3;
+  cfg.preprocess_voxel_size = 0.3;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube();
   const TimestampVector empty_timestamps;
@@ -525,7 +472,7 @@ TEST_CASE("Task 34: preprocess()+align_and_update() == register_scan() for the f
           "[register_scan][task34]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3;
-  cfg.scan_voxel_size = 0.3;
+  cfg.preprocess_voxel_size = 0.3;
   const auto cloud = make_hollow_cube();
   const auto ts = linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END);
 
@@ -552,7 +499,7 @@ TEST_CASE("Task 34: preprocess()+align_and_update() == register_scan() across a 
           "[register_scan][task34]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.3;
-  cfg.scan_voxel_size = 0.3;
+  cfg.preprocess_voxel_size = 0.3;
   const auto cloud = make_hollow_cube();
   const auto ts1 = linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END);
 
@@ -601,9 +548,10 @@ namespace {
 std::vector<Sophus::SE3d> run_map_override_case(const std::optional<Sophus::SE3d>& first_map_pose) {
   LIO::Config cfg{};
   cfg.voxel_size = 0.5;
-  cfg.scan_voxel_size = 0.5;
+  // ICP keypoints at 0.5 m; the base pass at 0.05 m gives the map every point of the 0.1 m cube.
+  cfg.preprocess_voxel_size = 0.05;
+  cfg.icp_voxel_multiplier = 10;
   cfg.map_min_scans = 1;
-  cfg.map_all_points = true;
   cfg.max_num_threads = 1;  // deterministic reductions, for the bit-for-bit comparison
   LIO lio(cfg);
   // Dense faces (several points per cell, as in the gravity tests), so that every cell has a plane model.
@@ -623,65 +571,7 @@ std::vector<Sophus::SE3d> run_map_override_case(const std::optional<Sophus::SE3d
   return poses;
 }
 
-// Task 81: registers the dense cube `scans` times and returns the largest alignment sector (trace) among the cells
-// holding its points, the poses in `poses`.
-double run_sector_case(bool pose_cov, bool sector, double scale, int scans, std::vector<Sophus::SE3d>& poses) {
-  LIO::Config cfg{};
-  cfg.voxel_size = 0.5;
-  cfg.scan_voxel_size = 0.5;
-  cfg.map_min_scans = 1;
-  cfg.map_all_points = true;
-  cfg.max_num_threads = 1;
-  cfg.pose_cov = pose_cov;
-  cfg.map_alignment_sector = sector;
-  cfg.map_alignment_sector_scale = scale;
-  LIO lio(cfg);
-  const auto cloud = make_hollow_cube(0.1, 5.25);
-  lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
-  poses.assign(1, lio.lidar_state.pose);
-  for (int scan = 1; scan < scans; ++scan) {
-    const double end = FIRST_SCAN_END + scan * DT;
-    feed_static_imu(lio, end - DT + 0.05, end - 0.05, 10);
-    lio.register_scan(cloud, instant_timestamps(cloud.size(), end));
-    poses.push_back(lio.lidar_state.pose);
-  }
-  auto accessor = lio.map.create_const_accessor();
-  double largest = 0.0;
-  for (const Eigen::Vector3d& point : cloud) {
-    double distance = 0.0;
-    const auto* cell = lio.map.get_closest_cell(accessor, lio.lidar_state.pose * point, distance);
-    if (cell != nullptr) {
-      largest = std::max(largest, cell->alignmentSector().trace());
-    }
-  }
-  return largest;
-}
 } // namespace
-
-TEST_CASE("Task 81: the cells receive the alignment sector only with pose_cov, scale^2 times the covariance",
-          "[register_scan][task81]") {
-  std::vector<Sophus::SE3d> plain;
-  std::vector<Sophus::SE3d> no_covariance;
-  std::vector<Sophus::SE3d> covariance_only;
-  REQUIRE(run_sector_case(false, false, 1.0, 3, plain) == 0.0);
-  // Without pose_cov there is no covariance to carry: same map, same trajectory.
-  REQUIRE(run_sector_case(false, true, 1.0, 3, no_covariance) == 0.0);
-  // The covariance alone never changes the trajectory.
-  REQUIRE(run_sector_case(true, false, 1.0, 3, covariance_only) == 0.0);
-  for (size_t i = 0; i < plain.size(); ++i) {
-    REQUIRE(plain[i].matrix() == no_covariance[i].matrix());
-    REQUIRE(plain[i].matrix() == covariance_only[i].matrix());
-  }
-  // The first scan (the map's origin) brings none; the second registers on a map without sectors, so its pose and
-  // covariance do not depend on the scale and its cells receive scale^2 times the same sector.
-  std::vector<Sophus::SE3d> unit;
-  std::vector<Sophus::SE3d> doubled;
-  const double unit_sector = run_sector_case(true, true, 1.0, 2, unit);
-  const double doubled_sector = run_sector_case(true, true, 2.0, 2, doubled);
-  REQUIRE(unit_sector > 0.0);
-  REQUIRE(doubled_sector == Catch::Approx(4.0 * unit_sector).epsilon(1e-5));
-  REQUIRE(unit[1].matrix() == doubled[1].matrix());
-}
 
 TEST_CASE("Task 80: map_pose_override empty or equal to the estimate changes nothing", "[register_scan][task80]") {
   // The first scan's estimate is the initial pose (identity), known in advance: overriding with it is bit-identical.
@@ -722,13 +612,12 @@ int max_scan_count(LIO& lio, const Vector3dVector& cloud) {
 // Task 83: `scans` scans of the static cube under a constant body acceleration along x, with a map that never offers
 // a correspondence (cells never active), so that every pose is the IMU prediction. Returns the final velocity, the
 // final position in `position`.
-Eigen::Vector3d run_acceleration_case(bool end_velocity, double acceleration, int scans, Eigen::Vector3d& position) {
+Eigen::Vector3d run_acceleration_case(double acceleration, int scans, Eigen::Vector3d& position) {
   LIO::Config cfg{};
   cfg.voxel_size = 0.5;
-  cfg.scan_voxel_size = 0.5;
+  cfg.preprocess_voxel_size = 0.5;
   cfg.map_min_scans = 1000;
   cfg.max_num_threads = 1;
-  cfg.velocity_end_of_interval = end_velocity;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube(0.1, 5.25);
   lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
@@ -747,9 +636,10 @@ TEST_CASE("Task 83: the viewpoint gate lets a scan into the map only after enoug
           "[register_scan][task83]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.5;
-  cfg.scan_voxel_size = 0.5;
+  // ICP keypoints at 0.5 m; the base pass at 0.05 m gives the map every point of the 0.1 m cube.
+  cfg.preprocess_voxel_size = 0.05;
+  cfg.icp_voxel_multiplier = 10;
   cfg.map_min_scans = 1;
-  cfg.map_all_points = true;
   cfg.max_num_threads = 1;
   cfg.map_update_min_translation = 0.1;
   cfg.map_update_min_rotation = 2.0;
@@ -781,42 +671,13 @@ TEST_CASE("Task 83: the viewpoint gate lets a scan into the map only after enoug
   }
 }
 
-TEST_CASE("Task 87: during the map warm-up the viewpoint gate lets every registered scan in",
-          "[register_scan][task87]") {
-  LIO::Config cfg{};
-  cfg.voxel_size = 0.5;
-  cfg.scan_voxel_size = 0.5;
-  cfg.map_min_scans = 1;
-  cfg.map_all_points = true;
-  cfg.max_num_threads = 1;
-  cfg.map_update_min_translation = 0.1;
-  cfg.map_update_min_rotation = 2.0;
-  cfg.map_update_warmup_scans = 3;
-  LIO lio(cfg);
-  const auto cloud = make_hollow_cube(0.1, 5.25);
-  lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
-  REQUIRE(lio.last_scan_mapped);
-  // The sensor does not move: the first scan and two more enter (warm-up of 3), then the gate holds them back.
-  const std::vector<bool> enters = {true, true, false, false};
-  int mapped = 1;
-  for (size_t i = 0; i < enters.size(); ++i) {
-    const double end = FIRST_SCAN_END + static_cast<double>(i + 1) * DT;
-    feed_static_imu(lio, end - DT + 0.05, end - 0.05, 10);
-    lio.map_pose_override = Sophus::SE3d();
-    lio.register_scan(cloud, instant_timestamps(cloud.size(), end));
-    INFO("scan " << i + 1);
-    REQUIRE(lio.last_scan_mapped == enters[i]);
-    mapped += enters[i] ? 1 : 0;
-    REQUIRE(max_scan_count(lio, cloud) == mapped);
-  }
-}
-
 TEST_CASE("Task 83: with the gate off every registered scan enters the map", "[register_scan][task83]") {
   LIO::Config cfg{};
   cfg.voxel_size = 0.5;
-  cfg.scan_voxel_size = 0.5;
+  // ICP keypoints at 0.5 m; the base pass at 0.05 m gives the map every point of the 0.1 m cube.
+  cfg.preprocess_voxel_size = 0.05;
+  cfg.icp_voxel_multiplier = 10;
   cfg.map_min_scans = 1;
-  cfg.map_all_points = true;
   cfg.max_num_threads = 1;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube(0.1, 5.25);
@@ -832,35 +693,29 @@ TEST_CASE("Task 83: with the gate off every registered scan enters the map", "[r
 
 TEST_CASE("Task 83: without ICP corrections the end-of-interval velocity follows the whole acceleration",
           "[register_scan][task83]") {
-  // 1 m/s^2 from rest for 1 s (10 scans): the IMU alone gives v = 1 m/s and x = 0.5 m. Restarting each interval
-  // from the mean velocity adds only a dt / 2 per scan: v = 0.5 m/s and x = 0.275 m.
-  Eigen::Vector3d end_position;
-  Eigen::Vector3d mean_position;
-  const Eigen::Vector3d end_velocity = run_acceleration_case(true, 1.0, 10, end_position);
-  const Eigen::Vector3d mean_velocity = run_acceleration_case(false, 1.0, 10, mean_position);
-  REQUIRE(approx_equal(end_velocity, Eigen::Vector3d(1.0, 0.0, 0.0), 1e-9));
-  REQUIRE(approx_equal(end_position, Eigen::Vector3d(0.5, 0.0, 0.0), 1e-9));
-  REQUIRE(approx_equal(mean_velocity, Eigen::Vector3d(0.5, 0.0, 0.0), 1e-9));
-  REQUIRE(approx_equal(mean_position, Eigen::Vector3d(0.275, 0.0, 0.0), 1e-9));
-  // Without acceleration the two coincide.
-  const Eigen::Vector3d still_end = run_acceleration_case(true, 0.0, 5, end_position);
-  const Eigen::Vector3d still_mean = run_acceleration_case(false, 0.0, 5, mean_position);
-  REQUIRE(approx_equal(still_end, still_mean, 1e-12));
-  REQUIRE(approx_equal(end_position, mean_position, 1e-12));
+  // 1 m/s^2 from rest for 1 s (10 scans): the IMU alone gives v = 1 m/s and x = 0.5 m. (Restarting each interval
+  // from the mean velocity, the convention removed in Task 91, gave only v = 0.5 m/s and x = 0.275 m.)
+  Eigen::Vector3d position;
+  const Eigen::Vector3d velocity = run_acceleration_case(1.0, 10, position);
+  REQUIRE(approx_equal(velocity, Eigen::Vector3d(1.0, 0.0, 0.0), 1e-9));
+  REQUIRE(approx_equal(position, Eigen::Vector3d(0.5, 0.0, 0.0), 1e-9));
+  // Without acceleration the platform stays at rest.
+  const Eigen::Vector3d still = run_acceleration_case(0.0, 5, position);
+  REQUIRE(approx_equal(still, Eigen::Vector3d::Zero(), 1e-12));
+  REQUIRE(approx_equal(position, Eigen::Vector3d::Zero(), 1e-12));
 }
 
 namespace {
 // Task 87: the state velocity after the second scan of the static cube, the IMU accelerating along x at 1 m/s^2 for
 // the interval. With map_active the cube's cells hold the pose (the registration corrects the IMU prediction);
 // without, no cell is ever a correspondence and the pose is the IMU prediction.
-Eigen::Vector3d second_scan_velocity(bool map_active, double gain, bool end_velocity) {
+Eigen::Vector3d second_scan_velocity(bool map_active, double gain) {
   LIO::Config cfg{};
   cfg.voxel_size = 0.5;
-  cfg.scan_voxel_size = 0.5;
+  cfg.preprocess_voxel_size = 0.05;
+  cfg.icp_voxel_multiplier = 10;
   cfg.map_min_scans = map_active ? 1 : 1000;
-  cfg.map_all_points = true;
   cfg.max_num_threads = 1;
-  cfg.velocity_end_of_interval = end_velocity;
   cfg.velocity_filter_gain = gain;
   LIO lio(cfg);
   const auto cloud = make_hollow_cube(0.1, 5.25);
@@ -875,15 +730,13 @@ Eigen::Vector3d second_scan_velocity(bool map_active, double gain, bool end_velo
 
 TEST_CASE("Task 87: the velocity filter blends the registered velocity with the IMU prediction",
           "[register_scan][task87]") {
-  for (const bool end_velocity : {false, true}) {
-    // Without corrections the registered velocity is the IMU prediction itself.
-    const Eigen::Vector3d imu = second_scan_velocity(false, 1.0, end_velocity);
-    const Eigen::Vector3d registered = second_scan_velocity(true, 1.0, end_velocity);
-    REQUIRE((imu - registered).norm() > 0.02);
-    // Same history up to this scan, so the same prediction and the same registered pose in every run.
-    REQUIRE(approx_equal(second_scan_velocity(true, 0.5, end_velocity), imu + 0.5 * (registered - imu), 1e-9));
-    REQUIRE(approx_equal(second_scan_velocity(true, 0.0, end_velocity), imu, 1e-9));
-    // Where the registration agrees with the IMU the filter changes nothing.
-    REQUIRE(approx_equal(second_scan_velocity(false, 0.3, end_velocity), imu, 1e-12));
-  }
+  // Without corrections the registered velocity is the IMU prediction itself.
+  const Eigen::Vector3d imu = second_scan_velocity(false, 1.0);
+  const Eigen::Vector3d registered = second_scan_velocity(true, 1.0);
+  REQUIRE((imu - registered).norm() > 0.02);
+  // Same history up to this scan, so the same prediction and the same registered pose in every run.
+  REQUIRE(approx_equal(second_scan_velocity(true, 0.5), imu + 0.5 * (registered - imu), 1e-9));
+  REQUIRE(approx_equal(second_scan_velocity(true, 0.0), imu, 1e-9));
+  // Where the registration agrees with the IMU the filter changes nothing.
+  REQUIRE(approx_equal(second_scan_velocity(false, 0.3), imu, 1e-12));
 }

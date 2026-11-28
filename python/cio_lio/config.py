@@ -153,63 +153,39 @@ class LIOConfig:
     """
 
     deskew: bool = True
-    max_iterations: int = 100
     voxel_size: float = 1.0
-    scan_voxel_size: float = 1.0
-    max_points_per_voxel: int = 20
     max_range: float = 100.0
     min_range: float = 1.0
     convergence_criterion: float = 1e-5
-    max_correspondence_distance_multiplier: float = 1.0
     max_num_threads: int = 0
     initialization_phase: bool = False
-    single_cell_search: bool = True
     max_pose_delta: float = 1.0
-    deskew_time_bucket_eps: float = 0.0
-    use_first_wins_reduce: bool = False
-    use_decoupled_downsampling: bool = False
     preprocess_voxel_size: float = 1.0
     icp_voxel_multiplier: int = 1
     # Map A cell model (planes and gaussians), defaults as in map_A_final.yaml; see LIO::Config.
     residual_sigma: float = 0.01
-    quad_n_floor: bool = True
     quad_n_cls: float = 0.03
-    quad_n_cls_second: float = 0.0
     quad_n_ratio: float = 0.0
-    map_all_points: bool = False
-    map_scan_weight: bool = True
     map_min_scans: int = 5
-    icp_cycle_stop: bool = False
-    map_clip_every: int = 1
     quad_n_robust: float = 3.0
     # Pose covariance (TASK.md Task 65), off by default; see LIO::Config.
     pose_cov: bool = False
     pose_cov_sigma: float = 0.05
-    pose_cov_cap: float = 100.0
-    pose_cov_imu: bool = False
     pose_cov_dt_sigma: float = 0.003
-    pose_cov_vel_sigma: float = 0.05
     imu_gyro_noise_density: float = 3.5e-5
     imu_acc_noise_density: float = 2.0e-3
     imu_gyro_bias_sigma: float = 1.3e-3
-    pose_cov_windows: bool = False
     pose_cov_window_short: int = 10
     pose_cov_window_long: int = 50
     pose_cov_drift_trans: float = 0.0
     pose_cov_drift_roll: float = 0.0
     pose_cov_drift_pitch: float = 0.0
     pose_cov_drift_yaw: float = 0.0
-    pose_cov_debug: bool = False
-    pose_cov_icp_associations: bool = False
-    map_alignment_sector: bool = False
-    map_alignment_sector_scale: float = 1.0
     # Task 83: viewpoint gate on the map update and end-of-interval velocity, off by default.
     map_update_min_translation: float = 0.0
     map_update_min_rotation: float = 0.0
-    velocity_end_of_interval: bool = False
     # Task 87: velocity filter gain (1: the registered velocity, no filter) and map warm-up without the viewpoint gate.
     velocity_filter_gain: float = 1.0
-    map_update_warmup_scans: int = 0
 
     def to_pybind(self) -> _LIOConfig:
         cfg = _LIOConfig()

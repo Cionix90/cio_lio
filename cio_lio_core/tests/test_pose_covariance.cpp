@@ -90,7 +90,7 @@ namespace {
 
     BonxaiLocalMap<CovarianceInformedCell> makeMap() {
         return BonxaiLocalMap<CovarianceInformedCell>(localMapConfiguration{
-            .voxel_size = VOXEL, .clipping_distance = 1000.0, .single_cell_search = true, .clip_every = 1});
+            .voxel_size = VOXEL, .clipping_distance = 1000.0});
     }
 
     // Square patch of the plane {p : p[axis] = offset}, the other two coordinates in [lo, hi], step apart.
@@ -277,26 +277,24 @@ TEST_CASE("Monte Carlo: the scatter of the registered pose matches Sigma_reg", "
 }
 
 TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance", "[pose_covariance]") {
-    // Levels: 0 off, 1 L0, 2 L0 + L1 + L5 with the diagnostics, 3 the same reusing the ICP's associations (I3),
-    // 4 level 2 with the windows' systematic drift (Task 75).
+    // Levels: 0 off, 1 on (L0 + L1 + L5 reusing the ICP's associations, the production pass), 2 the same with the
+    // diagnostics, 3 the same with the windows' systematic drift (Task 75).
     const auto run = [](int level) {
         LIO::Config config;
         config.voxel_size = VOXEL;
-        config.scan_voxel_size = VOXEL;
+        // ICP keypoints at VOXEL; the map receives the base pass at VOXEL / 10, i.e. every point of the 0.1 m cube,
+        // so that a cell holds several points and can be a plane.
+        config.preprocess_voxel_size = VOXEL / 10.0;
+        config.icp_voxel_multiplier = 10;
         config.map_min_scans = 1;
-        // The map needs several points per cell for a plane; keypoints alone give one per cell.
-        config.map_all_points = true;
         config.max_num_threads = 1;
         config.pose_cov = level >= 1;
-        config.pose_cov_imu = level >= 2;
-        config.pose_cov_windows = level >= 2;
-        config.pose_cov_debug = level >= 2;
-        config.pose_cov_icp_associations = level == 3;
-        if (level >= 4) {
+        if (level >= 3) {
             config.pose_cov_drift_trans = 1e-3;
             config.pose_cov_drift_pitch = 2.6e-5;
         }
         LIO lio(config);
+        lio.pose_cov_diagnostics = level == 2;
         // Faces at mid-cell (5.25 m with 0.5 m voxels): on a voxel border the ICP of this toy scene runs away.
         const Vector3dVector cloud = cio_lio::tests::make_hollow_cube(0.1, 5.25);
         std::vector<Sophus::SE3d> poses;
@@ -324,38 +322,32 @@ TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance"
     };
     const auto [poses_off, covariances_off, drifts_off] = run(0);
     const auto [poses_on, covariances_on, drifts_on] = run(1);
-    const auto [poses_all, covariances_all, drifts_all] = run(2);
-    const auto [poses_reuse, covariances_reuse, drifts_reuse] = run(3);
-    const auto [poses_bias, covariances_bias, drifts_bias] = run(4);
+    const auto [poses_diagnostics, covariances_diagnostics, drifts_diagnostics] = run(2);
+    const auto [poses_bias, covariances_bias, drifts_bias] = run(3);
     // The cell model configuration is process-wide: leave the default for the other tests.
     CovarianceInformedCell::setModelConfig(CellModelConfig{});
     for (std::size_t i = 0; i < poses_off.size(); ++i) {
         REQUIRE(poses_on[i].matrix() == poses_off[i].matrix());
-        REQUIRE(poses_all[i].matrix() == poses_off[i].matrix());
-        REQUIRE(poses_reuse[i].matrix() == poses_off[i].matrix());
+        REQUIRE(poses_diagnostics[i].matrix() == poses_off[i].matrix());
         // Task 75: the drift term only enters the windows.
         REQUIRE(poses_bias[i].matrix() == poses_off[i].matrix());
-        REQUIRE(covariances_bias[i].isApprox(covariances_all[i], 1e-12));
         REQUIRE(covariances_off[i].isZero(0.0));
-        // I3: the last ICP step is far below a cell, so the ICP's cells are the final pose's: the same covariance.
-        REQUIRE(covariances_reuse[i].isApprox(covariances_all[i], 1e-12));
+        REQUIRE(covariances_diagnostics[i].isApprox(covariances_on[i], 1e-12));
+        REQUIRE(covariances_bias[i].isApprox(covariances_on[i], 1e-12));
     }
     // From the second scan on, the scan is registered against the map: a valid, PSD covariance well below the cap.
     for (std::size_t i = 1; i < poses_on.size(); ++i) {
         REQUIRE(isSymmetricPsd(covariances_on[i]));
         REQUIRE(covariances_on[i].diagonal().maxCoeff() < 1e-2);
         REQUIRE(covariances_on[i].diagonal().minCoeff() > 0.0);
-        REQUIRE(isSymmetricPsd(covariances_all[i]));
-        REQUIRE(covariances_all[i].diagonal().maxCoeff() < 1e-2);
         // L5: the short window (D = 10) holds every registered scan so far; the first one only seeds the map.
-        REQUIRE(drifts_on[i].isZero(0.0));
         Eigen::Matrix6d drift = Eigen::Matrix6d::Zero();
         for (std::size_t m = 1; m <= i; ++m) {
-            const Eigen::Matrix6d adjoint = (poses_all[i].inverse() * poses_all[m]).Adj();
-            drift += adjoint * covariances_all[m] * adjoint.transpose();
+            const Eigen::Matrix6d adjoint = (poses_on[i].inverse() * poses_on[m]).Adj();
+            drift += adjoint * covariances_on[m] * adjoint.transpose();
         }
-        REQUIRE(drifts_all[i].isApprox(drift, 1e-12));
-        // Level 4: plus G Sigma_b G^T, G over the increments into scans 2..i (scan 1 anchors the window).
+        REQUIRE(drifts_on[i].isApprox(drift, 1e-12));
+        // Level 3: plus G Sigma_b G^T, G over the increments into scans 2..i (scan 1 anchors the window).
         Eigen::Matrix6d gain = Eigen::Matrix6d::Zero();
         for (std::size_t m = 2; m <= i; ++m) {
             const double step = (poses_bias[m].translation() - poses_bias[m - 1].translation()).norm();
@@ -366,7 +358,7 @@ TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance"
         const Eigen::Matrix6d expected = drift + gain * variances.asDiagonal() * gain.transpose();
         REQUIRE(drifts_bias[i].isApprox(expected, 1e-12));
         if (i >= 2) {
-            REQUIRE(drifts_bias[i](4, 4) > drifts_all[i](4, 4));
+            REQUIRE(drifts_bias[i](4, 4) > drifts_on[i](4, 4));
         }
     }
 }

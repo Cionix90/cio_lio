@@ -26,11 +26,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 using cio_lio::core::clip_scan;
-using cio_lio::core::downsample_scan;
 using cio_lio::core::effective_scan_voxel_size;
 using cio_lio::core::LIO;
 using cio_lio::core::Nsec;
-using cio_lio::core::preprocess_scan;
 using cio_lio::core::TimestampVector;
 using cio_lio::core::Vector3dVector;
 
@@ -40,54 +38,12 @@ LIO::Config default_config() {
   cfg.min_range = 0.5;
   cfg.max_range = 50.0;
   cfg.voxel_size = 0.5;
-  cfg.scan_voxel_size = 0.5;
   cfg.deskew = true;
   return cfg;
 }
 } // namespace
 
-TEST_CASE("preprocess_scan: clipping by min/max range", "[preprocess_scan]") {
-  LIO::Config cfg = default_config();
-  cfg.scan_voxel_size = 0.05;
-
-  Vector3dVector frame = {
-      {0.1, 0.0, 0.0},
-      {0.4, 0.0, 0.0},
-      {1.0, 0.0, 0.0},
-      {2.0, 0.0, 0.0},
-      {49.0, 0.0, 0.0},
-      {60.0, 0.0, 0.0},
-      {100.0, 0.0, 0.0},
-  };
-
-  const auto result = preprocess_scan(frame, cfg);
-
-  REQUIRE(result.filtered_frame.size() == 3);
-  for (const auto& p : result.filtered_frame) {
-    const double r = p.norm();
-    REQUIRE(r > cfg.min_range);
-    REQUIRE(r < cfg.max_range);
-  }
-}
-
-TEST_CASE("preprocess_scan: single-pass downsampling using scan_voxel_size", "[preprocess_scan]") {
-  LIO::Config cfg = default_config();
-  cfg.scan_voxel_size = 0.5;
-
-  Vector3dVector frame;
-  for (int i = 0; i < 20; ++i) {
-    for (int j = 0; j < 20; ++j) {
-      frame.emplace_back(2.0 + 0.05 * i, 2.0 + 0.05 * j, 1.0);
-    }
-  }
-
-  const auto result = preprocess_scan(frame, cfg);
-  REQUIRE(result.keypoints.size() > 0);
-  REQUIRE(result.keypoints.size() < frame.size());
-  REQUIRE(result.filtered_frame.size() == frame.size());
-}
-
-TEST_CASE("clip_scan: matches preprocess_scan's clipping behavior", "[preprocess_scan]") {
+TEST_CASE("clip_scan: keeps the points within the min/max range", "[preprocess_scan]") {
   LIO::Config cfg = default_config();
 
   Vector3dVector frame = {
@@ -143,64 +99,11 @@ TEST_CASE("clip_scan: squaredNorm reformulation preserves the exact min/max rang
   }
 }
 
-TEST_CASE("downsample_scan: without a sort-based downsampler, uses the hash-map based path",
-          "[preprocess_scan]") {
-  LIO::Config cfg = default_config();
-  cfg.scan_voxel_size = 1.0;
-
-  Vector3dVector frame = {{0.1, 0.1, 0.1}, {0.2, 0.2, 0.2}, {10.0, 10.0, 10.0}};
-  const auto keypoints = downsample_scan(frame, cfg);
-  REQUIRE(keypoints.size() == 2);
-}
-
-TEST_CASE("downsample_scan (timestamped overload): kept timestamp matches kept point's original one",
-          "[preprocess_scan]") {
-  LIO::Config cfg = default_config();
-  cfg.scan_voxel_size = 1.0;
-
-  Vector3dVector frame = {{0.1, 0.1, 0.1}, {0.2, 0.2, 0.2}};
-  TimestampVector timestamps = {Nsec(10), Nsec(20)};
-
-  const auto [downsampled_points, downsampled_timestamps] = downsample_scan(frame, timestamps, cfg);
-  REQUIRE(downsampled_points.size() == 1);
-  REQUIRE(downsampled_timestamps.size() == 1);
-  REQUIRE((downsampled_timestamps[0] == Nsec(10) || downsampled_timestamps[0] == Nsec(20)));
-}
-
-TEST_CASE("effective_scan_voxel_size: decoupled downsampling off leaves scan_voxel_size unchanged",
+TEST_CASE("effective_scan_voxel_size: the ICP resolution is preprocess_voxel_size * icp_voxel_multiplier",
           "[effective_scan_voxel_size]") {
   LIO::Config cfg = default_config();
-  cfg.scan_voxel_size = 0.3; // arbitrary
-
-  REQUIRE(effective_scan_voxel_size(cfg) == cfg.scan_voxel_size);
-}
-
-TEST_CASE("effective_scan_voxel_size: decoupled downsampling derives it from preprocess_voxel_size * "
-          "icp_voxel_multiplier",
-          "[effective_scan_voxel_size]") {
-  LIO::Config cfg = default_config();
-  cfg.use_decoupled_downsampling = true;
   cfg.preprocess_voxel_size = 0.25;
   cfg.icp_voxel_multiplier = 4;
 
   REQUIRE(effective_scan_voxel_size(cfg) == Catch::Approx(1.0));
 }
-
-TEST_CASE("downsample_scan: use_first_wins_reduce dispatches FirstWins instead of ClosestToCenter",
-          "[preprocess_scan]") {
-  LIO::Config cfg = default_config();
-  cfg.scan_voxel_size = 1.0;
-  cfg.use_first_wins_reduce = true;
-
-  // First point in the voxel is far from center; a later point is exactly centered. FirstWins must
-  // keep the first one, unlike the default ClosestToCenter strategy.
-  Vector3dVector frame = {{0.05, 0.05, 0.05}, {0.5, 0.5, 0.5}, {10.5, 10.5, 10.5}};
-  const auto keypoints = downsample_scan(frame, cfg);
-  REQUIRE(keypoints.size() == 2);
-
-  const bool kept_first_point =
-      std::any_of(keypoints.begin(), keypoints.end(),
-                  [](const Eigen::Vector3d& p) { return p.isApprox(Eigen::Vector3d(0.05, 0.05, 0.05)); });
-  REQUIRE(kept_first_point);
-}
-

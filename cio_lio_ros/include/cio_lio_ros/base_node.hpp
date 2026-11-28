@@ -113,8 +113,7 @@ public:
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_downsample_time_publisher;
   // Investigation-only: cost of map.update() after ICP.
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_map_update_time_publisher;
-  // Investigation-only: cost of DecoupledScanIndexer::compute(), only non-zero when
-  // use_decoupled_downsampling is set -- see ICPDebugInfo::decoupled_preprocess_time_ms.
+  // Investigation-only: cost of DecoupledScanIndexer::compute() -- see ICPDebugInfo::decoupled_preprocess_time_ms.
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_decoupled_preprocess_time_publisher;
   // Investigation-only, Task 44: how many points actually reach ICP/the map per scan -- directly
   // comparable to glim's fixed random_downsample_target budget (see ICPDebugInfo's fields).

@@ -79,6 +79,8 @@ namespace {
         // Task 80: TUM file of the poses (LIO world, body frame) at which each scan enters the map instead of the
         // estimated one, matched to the scan's end stamp within 2 ms (the "oracle" map built from ground truth).
         std::string map_poses;
+        // Task 73 diagnostics of the pose covariance (LIO::pose_cov_diagnostics): the regu and ms_window columns.
+        bool pose_cov_debug{false};
     };
 
     struct StampedPose {
@@ -147,60 +149,35 @@ namespace {
             setters[name] = [field](LIO::Config& c, const std::string& v) { c.*field = std::stoi(v); };
         };
         flag("deskew", &LIO::Config::deskew);
-        setters["max_iterations"] = [](LIO::Config& c, const std::string& v) { c.max_iterations = std::stoul(v); };
         real("voxel_size", &LIO::Config::voxel_size);
-        real("scan_voxel_size", &LIO::Config::scan_voxel_size);
         real("max_range", &LIO::Config::max_range);
         real("min_range", &LIO::Config::min_range);
         real("convergence_criterion", &LIO::Config::convergence_criterion);
-        real("levenberg_marquardt_damping", &LIO::Config::levenberg_marquardt_damping);
-        real("max_correspondence_distance_multiplier", &LIO::Config::max_correspondence_distance_multiplier);
         integer("max_num_threads", &LIO::Config::max_num_threads);
-        integer("preprocess_num_threads", &LIO::Config::preprocess_num_threads);
         flag("initialization_phase", &LIO::Config::initialization_phase);
-        flag("single_cell_search", &LIO::Config::single_cell_search);
         real("max_pose_delta", &LIO::Config::max_pose_delta);
-        real("deskew_time_bucket_eps", &LIO::Config::deskew_time_bucket_eps);
-        flag("use_first_wins_reduce", &LIO::Config::use_first_wins_reduce);
         real("preprocess_voxel_size", &LIO::Config::preprocess_voxel_size);
         integer("icp_voxel_multiplier", &LIO::Config::icp_voxel_multiplier);
-        flag("use_decoupled_downsampling", &LIO::Config::use_decoupled_downsampling);
         real("residual_sigma", &LIO::Config::residual_sigma);
-        flag("quad_n_floor", &LIO::Config::quad_n_floor);
         real("quad_n_cls", &LIO::Config::quad_n_cls);
-        real("quad_n_cls_second", &LIO::Config::quad_n_cls_second);
         real("quad_n_ratio", &LIO::Config::quad_n_ratio);
-        flag("map_all_points", &LIO::Config::map_all_points);
-        flag("map_scan_weight", &LIO::Config::map_scan_weight);
         integer("map_min_scans", &LIO::Config::map_min_scans);
-        flag("icp_cycle_stop", &LIO::Config::icp_cycle_stop);
-        integer("map_clip_every", &LIO::Config::map_clip_every);
         real("quad_n_robust", &LIO::Config::quad_n_robust);
         flag("pose_cov", &LIO::Config::pose_cov);
         real("pose_cov_sigma", &LIO::Config::pose_cov_sigma);
-        real("pose_cov_cap", &LIO::Config::pose_cov_cap);
-        flag("pose_cov_imu", &LIO::Config::pose_cov_imu);
         real("pose_cov_dt_sigma", &LIO::Config::pose_cov_dt_sigma);
-        real("pose_cov_vel_sigma", &LIO::Config::pose_cov_vel_sigma);
         real("imu_gyro_noise_density", &LIO::Config::imu_gyro_noise_density);
         real("imu_acc_noise_density", &LIO::Config::imu_acc_noise_density);
         real("imu_gyro_bias_sigma", &LIO::Config::imu_gyro_bias_sigma);
-        flag("pose_cov_windows", &LIO::Config::pose_cov_windows);
         integer("pose_cov_window_short", &LIO::Config::pose_cov_window_short);
         integer("pose_cov_window_long", &LIO::Config::pose_cov_window_long);
         real("pose_cov_drift_trans", &LIO::Config::pose_cov_drift_trans);
         real("pose_cov_drift_roll", &LIO::Config::pose_cov_drift_roll);
         real("pose_cov_drift_pitch", &LIO::Config::pose_cov_drift_pitch);
         real("pose_cov_drift_yaw", &LIO::Config::pose_cov_drift_yaw);
-        flag("pose_cov_debug", &LIO::Config::pose_cov_debug);
-        flag("pose_cov_icp_associations", &LIO::Config::pose_cov_icp_associations);
-        flag("map_alignment_sector", &LIO::Config::map_alignment_sector);
-        real("map_alignment_sector_scale", &LIO::Config::map_alignment_sector_scale);
         real("map_update_min_translation", &LIO::Config::map_update_min_translation);
         real("map_update_min_rotation", &LIO::Config::map_update_min_rotation);
-        flag("velocity_end_of_interval", &LIO::Config::velocity_end_of_interval);
         real("velocity_filter_gain", &LIO::Config::velocity_filter_gain);
-        integer("map_update_warmup_scans", &LIO::Config::map_update_warmup_scans);
         return setters;
     }
 
@@ -222,6 +199,8 @@ namespace {
             bench.scan_stride = std::max(1L, std::stol(value));
         } else if (key == "map_poses") {
             bench.map_poses = value;
+        } else if (key == "pose_cov_debug") {
+            bench.pose_cov_debug = parseBool(value);
         } else if (auto it = setters.find(key); it != setters.end()) {
             it->second(config, value);
         }
@@ -343,6 +322,7 @@ int main(int argc, char** argv) {
     reader.seek(start_ns);
 
     LIO lio(config);
+    lio.pose_cov_diagnostics = bench.pose_cov_debug;
     // Task 80: oracle map poses, and how many scans found one / the largest stamp gap to the scan's own state.
     const std::vector<StampedPose> map_poses =
         bench.map_poses.empty() ? std::vector<StampedPose>{} : readTum(bench.map_poses);

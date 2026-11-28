@@ -63,8 +63,7 @@ compat_target_sources(
   PUBLIC
   FILE_SET
   HEADERS
-  FILES include/cio_lio_map/alignment_sector.hpp
-    include/cio_lio_map/bonxai_local_map.hpp
+  FILES include/cio_lio_map/bonxai_local_map.hpp
     include/cio_lio_map/cell_model_config.hpp
     include/cio_lio_map/covariance_informed_cell.hpp
     include/cio_lio_map/decoupled_voxel_index.hpp

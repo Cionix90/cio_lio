@@ -127,18 +127,6 @@ configurable_parameters = [
         "description": "Voxel size for the local map (meters) used for odometry",
     },
     {
-        "name": "scan_voxel_size",
-        "default": "1.0",
-        "type": "float",
-        "description": "Voxel size used to downsample the incoming scan (meters), independent from voxel_size",
-    },
-    {
-        "name": "max_points_per_voxel",
-        "default": "20",
-        "type": "int",
-        "description": "Max points per voxel",
-    },
-    {
         "name": "max_range",
         "default": "100.0",
         "type": "float",
@@ -151,15 +139,6 @@ configurable_parameters = [
         "description": "Min valid LiDAR range (meters)",
     },
     {
-        "name": "max_correspondence_distance_multiplier",
-        "default": "1.0",
-        "type": "float",
-        "description": "ICP correspondence distance threshold, as a multiplier of the effective "
-                        "ICP resolution (preprocess_voxel_size * icp_voxel_multiplier under "
-                        "hierarchical/decoupled modes, scan_voxel_size otherwise) rather than a "
-                        "fixed value in meters",
-    },
-    {
         "name": "convergence_criterion",
         "default": "0.00001",
         "type": "float",
@@ -170,12 +149,6 @@ configurable_parameters = [
         "default": "0",
         "type": "int",
         "description": "Number of threads used for data association in ICP",
-    },
-    {
-        "name": "preprocess_num_threads",
-        "default": "0",
-        "type": "int",
-        "description": "Task 39/40: thread cap for preprocess()'s own parallel work (the decoupled scan indexer, when active), isolated into its own dedicated tbb::task_arena instead of sharing the pool align_and_update()'s ICP parallel_reduce uses. 0 disables the dedicated arena (preprocess() runs inline on the shared max_num_threads pool, the pre-existing behavior).",
     },
     {
         "name": "publish_deskewed_scan",
@@ -195,40 +168,10 @@ configurable_parameters = [
         "description": "Use the IMU data between the first two frames to initialize IMU bias and system orientation. Assumes the system is at rest between these two frames. WARNING: If this is enabled, but the odometry starts while the system is in motion, the odometry will likely not work as expected. But I highly recommended enabling this while ensuring the system starts from rest.",
     },
     {
-        "name": "max_iterations",
-        "default": "100",
-        "type": "int",
-        "description": "Max ICP iterations",
-    },
-    {
-        "name": "single_cell_search",
-        "default": "true",
-        "type": "bool",
-        "description": "Restrict ICP correspondence search to the query point's own voxel cell instead of the surrounding 27.",
-    },
-    {
         "name": "max_pose_delta",
         "default": "1.0",
         "type": "float",
         "description": "Maximum allowed translation delta from the IMU-based initial guess before skipping map updates for the current scan.",
-    },
-    {
-        "name": "deskew_time_bucket_eps",
-        "default": "0.0",
-        "type": "float",
-        "description": "Task 30, Option 2: bucket per-point timestamps within this epsilon (s) before computing the relative deskewing pose, so it's computed once per bucket instead of once per point. 0.0 disables bucketing.",
-    },
-    {
-        "name": "use_first_wins_reduce",
-        "default": "false",
-        "type": "bool",
-        "description": "Keep whichever point is encountered first per voxel instead of the one closest to the voxel center, skipping the per-point distance computation. Recommended when use_decoupled_downsampling is set, see that flag's description.",
-    },
-    {
-        "name": "use_decoupled_downsampling",
-        "default": "false",
-        "type": "bool",
-        "description": "Task 44: decouples ICP keypoint resolution from map input resolution in the flat pipeline. DecoupledScanIndexer runs one shared base pass over the scan at preprocess_voxel_size, then a cheap regroup to icp_voxel_multiplier resolution for ICP keypoints; the map is fed the denser base-pass output directly through its existing plain per-point path (voxel_size, the map's own grid resolution, stays independent). Validated (2026-08-09): -68% cpu_usage_mean vs. the coupled flat pipeline at matching ICP resolution -- the recommended flat-pipeline configuration.",
     },
     {
         "name": "preprocess_voxel_size",
@@ -255,22 +198,10 @@ configurable_parameters = [
         "description": "Map A cells: point noise sigma [m] added to the plane's smallest variance or to the gaussian's covariance.",
     },
     {
-        "name": "quad_n_floor",
-        "default": "true",
-        "type": "bool",
-        "description": "Map A cells: plane information n n'/(lambda0 + sigma^2) (noise floor).",
-    },
-    {
         "name": "quad_n_cls",
         "default": "0.03",
         "type": "float",
         "description": "Map A cells: thickness threshold tau [m]; a cell is a gaussian when lambda0 - 1e-4 > tau^2, else a plane.",
-    },
-    {
-        "name": "quad_n_cls_second",
-        "default": "0.0",
-        "type": "float",
-        "description": "Map A cells (Task 85): > 0, a plane must also have lambda1 - 1e-4 > value^2 [m], else it is a gaussian; 0 disables.",
     },
     {
         "name": "quad_n_ratio",
@@ -279,34 +210,10 @@ configurable_parameters = [
         "description": "Map A cells (Task 85): > 0, relative rule, a plane must also have lambda1 > value * lambda0, else it is a gaussian; 0 disables.",
     },
     {
-        "name": "map_all_points",
-        "default": "false",
-        "type": "bool",
-        "description": "After ICP the map receives every deskewed point, not only keypoints.",
-    },
-    {
-        "name": "map_scan_weight",
-        "default": "true",
-        "type": "bool",
-        "description": "The n points of a scan in one cell weigh min(1, 1/n) each.",
-    },
-    {
         "name": "map_min_scans",
         "default": "5",
         "type": "int",
         "description": "A cell joins ICP only after this many scans.",
-    },
-    {
-        "name": "icp_cycle_stop",
-        "default": "false",
-        "type": "bool",
-        "description": "Stop ICP half way through a 2-cycle of small opposite steps.",
-    },
-    {
-        "name": "map_clip_every",
-        "default": "1",
-        "type": "int",
-        "description": "Remove far cells every k map updates (approximate when > 1).",
     },
     {
         "name": "debug_watchdog_s",
@@ -342,28 +249,10 @@ configurable_parameters = [
         "description": "Point noise sigma [m] of the pose covariance's registration information.",
     },
     {
-        "name": "pose_cov_cap",
-        "default": "100.0",
-        "type": "float",
-        "description": "Variance of the pose directions the scan does not observe.",
-    },
-    {
-        "name": "pose_cov_imu",
-        "default": "false",
-        "type": "bool",
-        "description": "Pose covariance L1: add the IMU errors propagated by the deskew (Task 66).",
-    },
-    {
         "name": "pose_cov_dt_sigma",
         "default": "0.003",
         "type": "float",
         "description": "L1: IMU-LiDAR time offset sigma [s].",
-    },
-    {
-        "name": "pose_cov_vel_sigma",
-        "default": "0.05",
-        "type": "float",
-        "description": "L1: sigma [m/s] of the velocity the deskew integrates from.",
     },
     {
         "name": "imu_gyro_noise_density",
@@ -382,12 +271,6 @@ configurable_parameters = [
         "default": "1.3e-3",
         "type": "float",
         "description": "L1: gyroscope bias sigma [rad/s].",
-    },
-    {
-        "name": "pose_cov_windows",
-        "default": "false",
-        "type": "bool",
-        "description": "Pose covariance L5: drift covariances over the last pose_cov_window_short/_long scans (Task 72).",
     },
     {
         "name": "pose_cov_window_short",
@@ -426,30 +309,6 @@ configurable_parameters = [
         "description": "L5: sigma of the windows' systematic yaw drift per metre travelled [rad/m] (Task 75).",
     },
     {
-        "name": "pose_cov_debug",
-        "default": "false",
-        "type": "bool",
-        "description": "Pose covariance diagnostics: H0 without the robust weight and the window timer (Task 73).",
-    },
-    {
-        "name": "pose_cov_icp_associations",
-        "default": "false",
-        "type": "bool",
-        "description": "Pose covariance I3: reuse the ICP's last associations instead of a new map search (Task 73).",
-    },
-    {
-        "name": "map_alignment_sector",
-        "default": "false",
-        "type": "bool",
-        "description": "Cells receive the scan's alignment covariance, which widens their ICP spread (Task 81).",
-    },
-    {
-        "name": "map_alignment_sector_scale",
-        "default": "1.0",
-        "type": "float",
-        "description": "Factor on the sigma of the alignment covariance the cells receive (Task 81).",
-    },
-    {
         "name": "map_update_min_translation",
         "default": "0.0",
         "type": "float",
@@ -462,22 +321,10 @@ configurable_parameters = [
         "description": "Or after turning this much [deg] since the last one that did; 0 disables (Task 83).",
     },
     {
-        "name": "velocity_end_of_interval",
-        "default": "false",
-        "type": "bool",
-        "description": "The IMU integration starts from the velocity at the end of the interval, not the mean (Task 83).",
-    },
-    {
         "name": "velocity_filter_gain",
         "default": "1.0",
         "type": "float",
         "description": "Velocity filter gain K: v = v_IMU + K (v_registered - v_IMU); 1 keeps the registered velocity (Task 87).",
-    },
-    {
-        "name": "map_update_warmup_scans",
-        "default": "0",
-        "type": "int",
-        "description": "The first N scans that enter the map ignore the viewpoint gate; set it to map_min_scans (Task 87).",
     },
     # lidar per-point timestamp processing parameters
     {

@@ -48,11 +48,10 @@ std::vector<Eigen::Vector3d> random_cloud(size_t n, double extent, unsigned int 
   return points;
 }
 
-BonxaiLocalMap<CovarianceInformedCell> make_map(double voxel_size, bool single_cell_search = false) {
+BonxaiLocalMap<CovarianceInformedCell> make_map(double voxel_size) {
   return BonxaiLocalMap<CovarianceInformedCell>(localMapConfiguration{
       .voxel_size = voxel_size,
       .clipping_distance = 1000.0, // large enough that update()'s pruning never removes test points
-      .single_cell_search = single_cell_search,
   });
 }
 
@@ -86,7 +85,9 @@ TEST_CASE("BonxaiLocalMap: update() handles a single-point batch", "[bonxai_loca
 // for a coordinate outside its currently-cached node.
 TEST_CASE("BonxaiLocalMap: get_closest_neighbor() accessor-reuse overload matches fresh-accessor-per-query",
           "[bonxai_local_map][task37]") {
-  const double voxel_size = 0.3;
+  // Task 91: the search is the query's own voxel only, so the voxels are coarse enough (1000 in the cube, 2000
+  // points) that most queries land in an occupied one.
+  const double voxel_size = 0.6;
   auto map = make_map(voxel_size);
   const auto points = random_cloud(2000, 6.0, /*seed=*/37);
   // Cells become ICP correspondences once they have seen map_min_scans scans.

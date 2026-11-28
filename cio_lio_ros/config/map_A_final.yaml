@@ -20,29 +20,18 @@ rviz: false
 # old cio_lio map parameters (ros_default.yaml)
 deskew: true
 voxel_size: 0.5
-scan_voxel_size: 1.0
-max_points_per_voxel: 20
 max_range: 100.0
 min_range: 1.0
-max_correspondence_distance_multiplier: 1.0
 convergence_criterion: 0.0001  # Task 59 (map_A_rpe: 1e-5)
 max_num_threads: 2
 initialization_phase: true
-single_cell_search: true
 max_pose_delta: 1.0
-deskew_time_bucket_eps: 0.001
-use_decoupled_downsampling: true
 preprocess_voxel_size: 0.25
 icp_voxel_multiplier: 4
 
 # cell model A (cio_lio_step.md 2.5)
-quad_n_floor: true
 quad_n_cls: 0.03
-map_all_points: false  # Task 59 (map_A_rpe: true)
-map_scan_weight: true
 map_min_scans: 5
-use_first_wins_reduce: false
-icp_cycle_stop: true
 
 # Task 63 RPE refinement (best of 4 rounds, 20 bench runs each version): Geman-McClure robust weight with
 # scale 3 on the squared Mahalanobis residual, residual sigma 1 cm (cio_lio_step.md uses 5 cm).
@@ -54,15 +43,11 @@ residual_sigma: 0.01
 # has more than 20 times its thickness variance (lambda1 > 20 lambda0), otherwise a gaussian.
 map_update_min_translation: 0.20
 map_update_min_rotation: 2.0
-velocity_end_of_interval: true
 quad_n_ratio: 20.0
 
 # Pose covariance (Tasks 65-74): L0 registration + L1 IMU of the deskew + L5 drift windows, reusing the ICP's last
 # associations (I3, Task 73); the trajectory does not change.
 pose_cov: true
-pose_cov_imu: true
-pose_cov_windows: true
-pose_cov_icp_associations: true
 # Task 75: systematic drift per metre travelled in the windows (unknown body-frame bias): translation 1 mm/m and
 # pitch 1.5 mdeg/m (2.618e-5 rad/m), from the Odyssey 128-ring sequences (pitch -3.3 to -4.6 mdeg/m). Only the
 # windows change; re-estimate on another platform with benchmark/scripts/drift_bias_fit.py.

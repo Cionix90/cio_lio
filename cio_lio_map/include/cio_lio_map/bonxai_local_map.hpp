@@ -7,7 +7,6 @@
 #include <Eigen/Core>
 #include <Eigen/Eigenvalues>
 #include <sophus/se3.hpp>
-#include "cio_lio_map/alignment_sector.hpp"
 #include "cio_lio_map/voxel_cell.hpp"
 
 #include <sys/types.h>
@@ -22,13 +21,12 @@
 namespace cio_lio::map
 {
     using Voxel = Eigen::Vector3i;
+    // Task 91: the ICP searches only the query point's own cell and the far cells are removed after every update
+    // (the 27-neighbour search and the clip_every option were removed: no measured benefit, TASK.md Task 91).
     struct localMapConfiguration
     {
         double voxel_size;
         double clipping_distance;
-        bool single_cell_search = true;
-        // Far-cell removal every k updates (§6.2 #9); 1 = every scan.
-        int clip_every = 1;
     };
     // Wall-clock cost of the last BonxaiLocalMap::update(), by phase (TASK.md, Task 58). A handful of clock reads
     // per scan, so it is always collected.
@@ -67,11 +65,6 @@ namespace cio_lio::map
             /** Adds a scan (points in the sensor frame, pose to the map frame): the points are grouped by voxel
              *  and each touched cell receives its group with one CellType::addScanGroup(). */
             void update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose);
-            /** Task 81: update() whose touched cells also receive the uncertainty of the scan's alignment, the pose
-             *  and its covariance pose_covariance (body frame, [rho; phi]), as an AlignmentSector -- when CellType
-             *  takes one (addScanGroupStatistics(points, sector)); otherwise the same as update(). */
-            void update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose,
-                        const Matrix6d& pose_covariance);
             void remove_points_far_from_location(const Eigen::Vector3d& origin);
             void pointcloud(std::vector<Eigen::Vector3d>& points) const;
             void covariance_information(std::vector<visualizeInformation>& covs_info) const;
@@ -96,9 +89,8 @@ namespace cio_lio::map
                                        const Sophus::SE3d& pose, LinearSystem& ls, double& closest_distance,
                                        const CellType** cell = nullptr) const;
 
-            /** The cell the ICP associates with a world-frame point: the active cell of its voxel, or the active
-             *  cell with the nearest mean among the 27 neighbours without single_cell_search; nullptr if none.
-             *  closest_distance is the distance from that mean (max double if none). get_closest_neighbor()
+            /** The cell the ICP associates with a world-frame point: the active cell of its voxel, nullptr if none.
+             *  closest_distance is the distance from that cell's mean (max double if none). get_closest_neighbor()
              *  is this plus the cell's contribution; the pose covariance (TASK.md Task 65) uses the cell itself. */
             const CellType* get_closest_cell(ConstAccessor& accessor, const Eigen::Vector3d& query,
                                              double& closest_distance) const;
@@ -125,13 +117,8 @@ namespace cio_lio::map
             /** Cells currently in the map. */
             std::size_t cellCount() const { return voxelgrid_->activeCellsCount(); }
         private:
-            void updateWith(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose,
-                            const AlignmentSector* sector);
-            void addPointsGrouped(const std::vector<Eigen::Vector3d>& points, const AlignmentSector* sector);
+            void addPointsGrouped(const std::vector<Eigen::Vector3d>& points);
             double clipping_distance_;
-            bool single_cell_search_;
-            int m_clip_every;
-            int m_updates_since_clip{0};
             MapUpdateTiming m_last_timing;
             std::unique_ptr<Bonxai::VoxelGrid<CellType>> voxelgrid_;
             unsigned int updates_since_last_release_ = 0;

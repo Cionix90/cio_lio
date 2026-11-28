@@ -162,7 +162,7 @@ namespace cio_lio::core {
      *  Updated by increment and decrement, Q <- A Q A^T + Sigma_k - A' Sigma_{k-D-1} A'^T with
      *  A = Ad(T_{k-1,k}^-1) and A' = Ad(T_{k-D-1,k}^-1), on a ring buffer of the last D + 1 (pose, Sigma); the sum
      *  is recomputed from the buffer every D scans, and whenever the term leaving the window outweighs what stays
-     *  (a scan that was not registered carries pose_cov_cap I), which would otherwise cancel digits.
+     *  (a scan that was not registered carries the variance cap times I), which would otherwise cancel digits.
      *
      *  Systematic drift (TASK.md Task 75): the independent increments grow as sqrt(D), a bias as D. With
      *  drift_rates (sigma per metre travelled of a body-frame bias b, [translation m/m; rotation rad/m], unknown and

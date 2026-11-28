@@ -7,11 +7,6 @@
 
 namespace cio_lio::core {
 
-struct PreprocessingResult {
-  Vector3dVector filtered_frame;
-  Vector3dVector keypoints;
-};
-
 /** Range-clip only: drop points outside [config.min_range, config.max_range]. */
 Vector3dVector clip_scan(const Vector3dVector& frame, const LIO::Config& config);
 
@@ -20,17 +15,7 @@ std::pair<Vector3dVector, TimestampVector> clip_scan(const Vector3dVector& frame
                                                       const TimestampVector& timestamps,
                                                       const LIO::Config& config);
 
-/** Voxel-downsample only, at config.scan_voxel_size. */
-Vector3dVector downsample_scan(const Vector3dVector& frame, const LIO::Config& config);
-
-/** Voxel-downsample only, carrying through the timestamp of whichever raw point was kept as each
- *  voxel's representative (Task 30, Option 1). */
-std::pair<Vector3dVector, TimestampVector> downsample_scan(const Vector3dVector& frame,
-                                                            const TimestampVector& timestamps,
-                                                            const LIO::Config& config);
-
-/** clip then downsample, in that order -- used for the first-scan bootstrap path, which has no
- *  deskewing step and therefore no pipeline-order choice to make. */
-PreprocessingResult preprocess_scan(const Vector3dVector& frame, const LIO::Config& config);
+// Task 91: the voxel downsampling of the scan happens only in DecoupledScanIndexer (cio_lio_map); the single-
+// resolution downsample_scan()/preprocess_scan() of the removed use_decoupled_downsampling=false path are gone.
 
 } // namespace cio_lio::core

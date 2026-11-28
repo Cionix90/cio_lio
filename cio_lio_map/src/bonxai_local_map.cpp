@@ -30,39 +30,16 @@ double elapsedMs(const Clock::time_point& start) {
 
 } // namespace
 
-namespace {
-
-
-inline const std::array<Bonxai::CoordT, 27>& voxel_shifts() noexcept {
-  // Task 38: materialized once (thread-safe "magic static" init) instead of rebuilding this 27-entry
-  // table on every call -- this runs once per ICP query point on the default (single_cell_search=false)
-  // correspondence-search path.
-  static const std::array<Bonxai::CoordT, 27> shifts = {
-      Bonxai::CoordT(-1,-1,-1), Bonxai::CoordT(-1, -1, 0), Bonxai::CoordT(-1, -1, 1), //
-      Bonxai::CoordT(-1, 0, -1),  Bonxai::CoordT(-1, 0, 0),  Bonxai::CoordT(-1, 0, 1),  //
-      Bonxai::CoordT(-1, 1, -1),  Bonxai::CoordT(-1, 1, 0),  Bonxai::CoordT(-1, 1, 1),  //
-      Bonxai::CoordT(0,-1,-1),  Bonxai::CoordT(0, -1, 0),  Bonxai::CoordT(0, -1, 1),  //
-      Bonxai::CoordT(0, 0, -1),   Bonxai::CoordT(0, 0, 0),   Bonxai::CoordT(0, 0, 1),   //
-      Bonxai::CoordT(0, 1, -1),   Bonxai::CoordT(0, 1, 0),   Bonxai::CoordT(0, 1, 1),   //
-      Bonxai::CoordT(1, -1, -1),  Bonxai::CoordT(1, -1, 0),  Bonxai::CoordT(1, -1, 1),  //
-      Bonxai::CoordT(1, 0, -1),   Bonxai::CoordT(1, 0, 0),   Bonxai::CoordT(1, 0, 1),   //
-      Bonxai::CoordT(1, 1, -1),   Bonxai::CoordT(1, 1, 0),   Bonxai::CoordT(1, 1, 1)};
-  return shifts;
-}
-}
 namespace cio_lio::map
 {
     template <VoxelCellType CellType>
     BonxaiLocalMap<CellType>::BonxaiLocalMap(const localMapConfiguration& config):
     clipping_distance_(config.clipping_distance),
-    single_cell_search_(config.single_cell_search),
-    m_clip_every{std::max(1, config.clip_every)},
     voxelgrid_(std::make_unique<Bonxai::VoxelGrid<CellType>>(config.voxel_size))
     {}
 
     template <VoxelCellType CellType>
-    void BonxaiLocalMap<CellType>::addPointsGrouped(const std::vector<Eigen::Vector3d>& points,
-                                                    const AlignmentSector* sector)
+    void BonxaiLocalMap<CellType>::addPointsGrouped(const std::vector<Eigen::Vector3d>& points)
     {
         const std::size_t count = points.size();
         if (count == 0) {
@@ -116,14 +93,6 @@ namespace cio_lio::map
                               for (std::size_t g = range.begin(); g < range.end(); ++g) {
                                   const std::span<const Eigen::Vector3d> group(
                                       sorted_points.data() + group_starts[g], group_starts[g + 1] - group_starts[g]);
-                                  if constexpr (requires(CellType& cell, const AlignmentSector& s) {
-                                                    cell.addScanGroupStatistics(std::span<const Eigen::Vector3d>{}, s);
-                                                }) {
-                                      if (sector != nullptr) {
-                                          cells[g]->addScanGroupStatistics(group, *sector);
-                                          continue;
-                                      }
-                                  }
                                   cells[g]->addScanGroupStatistics(group);
                               }
                           });
@@ -160,21 +129,6 @@ namespace cio_lio::map
     template <VoxelCellType CellType>
     void BonxaiLocalMap<CellType>::update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose)
     {
-        updateWith(points, pose, nullptr);
-    }
-
-    template <VoxelCellType CellType>
-    void BonxaiLocalMap<CellType>::update(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose,
-                                          const Matrix6d& pose_covariance)
-    {
-        const AlignmentSector sector{pose.rotationMatrix(), pose.translation(), pose_covariance};
-        updateWith(points, pose, &sector);
-    }
-
-    template <VoxelCellType CellType>
-    void BonxaiLocalMap<CellType>::updateWith(const std::vector<Eigen::Vector3d>& points, const Sophus::SE3d& pose,
-                                              const AlignmentSector* sector)
-    {
         m_last_timing = MapUpdateTiming{};
         m_last_timing.points = points.size();
         auto phase_start = Clock::now();
@@ -192,13 +146,10 @@ namespace cio_lio::map
             }
         }
         m_last_timing.transform_ms = elapsedMs(phase_start);
-        addPointsGrouped(transformed_points, sector);
-        if (++m_updates_since_clip >= m_clip_every) {
-            phase_start = Clock::now();
-            remove_points_far_from_location(pose.translation());
-            m_last_timing.clip_ms = elapsedMs(phase_start);
-            m_updates_since_clip = 0;
-        }
+        addPointsGrouped(transformed_points);
+        phase_start = Clock::now();
+        remove_points_far_from_location(pose.translation());
+        m_last_timing.clip_ms = elapsedMs(phase_start);
         if (++updates_since_last_release_ >= kReleaseMemoryEveryNUpdates) {
             phase_start = Clock::now();
             release_unused_memory();
@@ -329,27 +280,12 @@ namespace cio_lio::map
                                                                double& closest_distance) const
     {
         closest_distance = std::numeric_limits<double>::max();
-        const CellType* closest_cell = nullptr;
-        const Bonxai::CoordT coord = voxelgrid_->posToCoord(query);
-        if (single_cell_search_) {
-            const CellType* cell = accessor.value(coord);
-            if (cell != nullptr && cell->isActive()) {
-                closest_distance = cell->get_distance(query);
-                closest_cell = cell;
-            }
-            return closest_cell;
+        const CellType* cell = accessor.value(voxelgrid_->posToCoord(query));
+        if (cell == nullptr || !cell->isActive()) {
+            return nullptr;
         }
-        for (const auto& shift : voxel_shifts()) {
-            const CellType* cell = accessor.value(coord + shift);
-            if (cell != nullptr && cell->isActive()) {
-                const double distance = cell->get_distance(query);
-                if (distance < closest_distance) {
-                    closest_distance = distance;
-                    closest_cell = cell;
-                }
-            }
-        }
-        return closest_cell;
+        closest_distance = cell->get_distance(query);
+        return cell;
     }
 
     template <VoxelCellType CellType>
