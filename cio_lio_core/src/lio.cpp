@@ -41,6 +41,8 @@
 #include <tbb/task_arena.h>
 // stl
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <functional>
 #include <iostream>
 #include <numeric>
@@ -258,6 +260,44 @@ inline Sophus::SO3d align_accel_to_z_world(const Eigen::Vector3d& accel) {
 // ==========================
 
 namespace cio_lio::core {
+    const RemovedConfigField* findRemovedConfigField(std::string_view name) {
+    const auto it = std::find_if(REMOVED_CONFIG_FIELDS.begin(), REMOVED_CONFIG_FIELDS.end(),
+                                 [name](const RemovedConfigField& field) { return field.name == name; });
+    return it == REMOVED_CONFIG_FIELDS.end() ? nullptr : &*it;
+    }
+
+    std::string removedConfigFieldError(const RemovedConfigField& field, std::string_view value, bool pose_cov) {
+    if (field.fixed_value.empty() || (field.only_with_pose_cov && !pose_cov)) {
+        return {};
+    }
+    const auto lowered = [](std::string_view text) {
+        std::string result(text);
+        std::transform(result.begin(), result.end(), result.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return result;
+    };
+    const std::string fixed = lowered(field.fixed_value);
+    const std::string given = lowered(value);
+    bool same = false;
+    if (fixed == "true" || fixed == "false") {
+        same = (fixed == "true") == (given == "true" || given == "1");
+        same = same && (given == "true" || given == "false" || given == "1" || given == "0");
+    } else {
+        // Numbers: compared as numbers (1, 1.0 and 1.000000 are the same value).
+        char* end = nullptr;
+        const double given_number = std::strtod(given.c_str(), &end);
+        same = end != given.c_str() && *end == '\0' && given_number == std::strtod(fixed.c_str(), nullptr);
+    }
+    if (same) {
+        return {};
+    }
+    std::ostringstream message;
+    message << "the option " << field.name << " was removed in Task 91 and cio_lio now always behaves as "
+            << field.name << ": " << field.fixed_value << "; the configuration asks for " << value
+            << ", which is no longer available (delete the key, or run the commit before Task 91)";
+    return message.str();
+    }
+
     void LIO::Config::validate() const {
     visitConfigFields([this](const auto& field) {
         const auto value = this->*field.member;

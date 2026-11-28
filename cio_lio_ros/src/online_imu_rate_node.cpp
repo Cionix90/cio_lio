@@ -46,7 +46,6 @@ public:
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr lidar_sub;
   core::Timer timer;
 
-  std::string odom_at_imu_rate_topic = "cio_lio/odom_at_imu_rate";
   bool tf_at_imu_rate = false;
 
   OnlineImuRateNode(const OnlineImuRateNode&) = delete;
@@ -56,16 +55,18 @@ public:
 
   explicit OnlineImuRateNode(const rclcpp::NodeOptions& options)
       : BaseNode("cio_lio_online_imu_rate_node", options), timer("cio LIO Online IMU-rate Node") {
-    odom_at_imu_rate_topic = node->declare_parameter<std::string>("seq.odom_at_imu_rate_topic", odom_at_imu_rate_topic);
     tf_at_imu_rate = node->declare_parameter<bool>("seq.tf_at_imu_rate", tf_at_imu_rate);
+    checkParameterOverrides();
 
+    // Task 91: a fixed relative name, changed with ROS remapping (was the seq.odom_at_imu_rate_topic parameter).
     const rclcpp::QoS publisher_qos((rclcpp::SystemDefaultsQoS().keep_last(1).durability_volatile()));
     odom_at_imu_rate_publisher =
-        node->create_publisher<nav_msgs::msg::Odometry>(odom_at_imu_rate_topic, publisher_qos);
+        node->create_publisher<nav_msgs::msg::Odometry>("cio_lio/odom_at_imu_rate", publisher_qos);
 
     RCLCPP_INFO_STREAM(node->get_logger(),
                        "OnlineImuRateNode publishing IMU-rate odometry to "
-                           << odom_at_imu_rate_topic << ", TF rate: " << (tf_at_imu_rate ? "imu" : "lidar"));
+                           << odom_at_imu_rate_publisher->get_topic_name()
+                           << ", TF rate: " << (tf_at_imu_rate ? "imu" : "lidar"));
 
     const auto qos_imu = rclcpp::SensorDataQoS().keep_last(100);
     const auto qos_lidar = lidarQos();

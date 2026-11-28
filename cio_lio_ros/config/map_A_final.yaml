@@ -9,13 +9,10 @@ lidar_topic: /ouster/points
 lidar_frame: imu_link
 extrinsic_lidar2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
 extrinsic_imu2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
-odom_topic: /cio_lio/odom
 odom_frame: odom
 invert_odom_tf: false
 publish_local_map: false
 publish_deskewed_scan: false
-odom_at_imu_rate: false
-rviz: false
 
 # old cio_lio map parameters (ros_default.yaml)
 deskew: true

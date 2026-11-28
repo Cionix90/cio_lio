@@ -31,10 +31,12 @@
 #include "cio_lio_msgs/msg/map.hpp"
 #include <rcl_interfaces/msg/parameter_descriptor.hpp>
 // other
+#include <algorithm>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <sstream>
 #include <stdexcept>
 #include <type_traits>
 
@@ -110,7 +112,6 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   imu_frame = node->declare_parameter<std::string>("imu_frame", imu_frame);
   lidar_frame = node->declare_parameter<std::string>("lidar_frame", lidar_frame);
   odom_frame = node->declare_parameter<std::string>("odom_frame", odom_frame);
-  odom_topic = node->declare_parameter<std::string>("odom_topic", odom_topic);
 
   // tf
   invert_odom_tf = node->declare_parameter<bool>("invert_odom_tf", invert_odom_tf);
@@ -120,7 +121,7 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
 
   // publishing
   const rclcpp::QoS publisher_qos((rclcpp::SystemDefaultsQoS().keep_last(1).durability_volatile()));
-  odom_publisher = node->create_publisher<nav_msgs::msg::Odometry>(odom_topic, publisher_qos);
+  odom_publisher = node->create_publisher<nav_msgs::msg::Odometry>("cio_lio/odom", publisher_qos);
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
   debug_initial_guess_publisher = node->create_publisher<nav_msgs::msg::Odometry>("cio_lio/debug/initial_guess", publisher_qos);
   debug_optimized_pose_publisher = node->create_publisher<nav_msgs::msg::Odometry>("cio_lio/debug/optimized_pose", publisher_qos);
@@ -144,18 +145,17 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
 
   publish_deskewed_scan = node->declare_parameter<bool>("publish_deskewed_scan", publish_deskewed_scan);
   if (publish_deskewed_scan) {
-    deskewed_scan_topic = node->declare_parameter<std::string>("deskewed_scan_topic", deskewed_scan_topic);
-    frame_publisher = node->create_publisher<sensor_msgs::msg::PointCloud2>(deskewed_scan_topic, publisher_qos);
+    frame_publisher = node->create_publisher<sensor_msgs::msg::PointCloud2>("cio_lio/frame", publisher_qos);
   }
 
   publish_local_map = node->declare_parameter<bool>("publish_local_map", publish_local_map);
+  // Declared even without publish_local_map, so that a configuration setting it is never an unknown parameter.
+  const double publish_map_after_seconds =
+      node->declare_parameter<double>("publish_map_after", core::to_seconds(publish_map_after));
   if (publish_local_map) {
-    map_topic = node->declare_parameter<std::string>("map_topic", map_topic);
-    const double publish_map_after_seconds =
-        node->declare_parameter<double>("publish_map_after", core::to_seconds(publish_map_after));
     publish_map_after = std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::duration<double>(publish_map_after_seconds));
-    map_publisher = node->create_publisher<sensor_msgs::msg::PointCloud2>(map_topic, publisher_qos);
+    map_publisher = node->create_publisher<sensor_msgs::msg::PointCloud2>("cio_lio/local_map", publisher_qos);
     viz_pub = node->create_publisher<cio_lio_msgs::msg::Map>("cio_lio/markers", publisher_qos);
     map_publish_thead = std::jthread([this]() { publish_map_loop(); });
   }
@@ -187,12 +187,11 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
                          << imu_topic << (!imu_frame.empty() ? " (frame " + imu_frame + ")" : "") << " and LiDAR: "
                          << lidar_topic << (!lidar_frame.empty() ? " (frame " + lidar_frame + ")" : "")
                          << ". Max number of threads: " << lio_config.max_num_threads << ". Publishing odometry to "
-                         << odom_topic << " ( " << odom_frame
-                         << " ) and acceleration "
-                            "estimates to cio_lio/lidar_acceleration. Deskewing is "
+                         << odom_publisher->get_topic_name() << " ( " << odom_frame << " ). Deskewing is "
                          << (lio->config.deskew ? "enabled" : "disabled") << "."
-                         << (publish_deskewed_scan ? (" Publishing deskewed_cloud to " + deskewed_scan_topic + ".")
-                                                   : ""));
+                         << (publish_deskewed_scan
+                                 ? " Publishing the deskewed scan to " + std::string(frame_publisher->get_topic_name()) + "."
+                                 : ""));
 
   // disk logging
   dump_results = node->declare_parameter<bool>("dump_results", dump_results);
@@ -210,10 +209,98 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   RCLCPP_INFO(node->get_logger(), "cio LIO Node is up!");
 }
 
+const std::vector<std::string>& nodeParameterNames() {
+  static const std::vector<std::string> names{
+      // BaseNode
+      "imu_topic", "lidar_topic", "base_frame", "imu_frame", "lidar_frame", "odom_frame", "invert_odom_tf",
+      "publish_lidar_acceleration", "publish_deskewed_scan", "publish_local_map", "publish_map_after",
+      "lidar_reliable_qos", "init_truth_topic", "lidar_timestamps.multiplier_to_seconds",
+      "lidar_timestamps.force_absolute", "lidar_timestamps.force_relative", "extrinsic_imu2base_quat_xyzw_xyz",
+      "extrinsic_lidar2base_quat_xyzw_xyz", "dump_results", "results_dir", "run_name",
+      // ThreadedNode (online and offline nodes)
+      "async.max_lidar_buffer_size", "debug_watchdog_s",
+      // OnlineImuRateNode
+      "seq.tf_at_imu_rate",
+      // OfflineNode
+      "bag_path", "skip_to_time"};
+  return names;
+}
+
+const std::vector<std::string>& launchConfigKeys() {
+  static const std::vector<std::string> keys{"mode", "odom_at_imu_rate", "config_file", "rviz", "rviz_config_file",
+                                             "log_level", "namespace", "remappings",
+                                             // output-topic parameters before Task 91, now remappings
+                                             "odom_topic", "map_topic", "deskewed_scan_topic",
+                                             "seq.odom_at_imu_rate_topic"};
+  return keys;
+}
+
+void BaseNode::checkParameterOverrides() const {
+  const auto& logger = node->get_logger();
+  std::vector<std::string> unknown;
+  for (const auto& [name, value] : node->get_node_parameters_interface()->get_parameter_overrides()) {
+    if (node->has_parameter(name)) {
+      continue;
+    }
+    if (const auto* removed = core::findRemovedConfigField(name); removed != nullptr) {
+      const std::string error = core::removedConfigFieldError(*removed, rclcpp::to_string(value), lio->config.pose_cov);
+      if (!error.empty()) {
+        RCLCPP_FATAL_STREAM(logger, "Parameter " << name << ": " << error);
+        throw std::invalid_argument("parameter " + name + ": " + error);
+      }
+      RCLCPP_WARN_STREAM(logger, "Parameter " << name << " is ignored: the option was removed in Task 91"
+                                              << (removed->fixed_value.empty()
+                                                      ? std::string(", it no longer mattered")
+                                                      : ", cio_lio always uses " + std::string(removed->fixed_value))
+                                              << ". Delete it from the configuration.");
+      continue;
+    }
+    unknown.push_back(name);
+  }
+  if (!unknown.empty()) {
+    std::ostringstream names;
+    for (std::size_t i = 0; i < unknown.size(); ++i) {
+      names << (i > 0 ? ", " : "") << unknown[i];
+    }
+    const std::string message = "unknown parameter(s) for " + std::string(node->get_name()) + ": " + names.str() +
+                                ". Check the spelling: `ros2 param list` shows the declared ones, the LIO parameters "
+                                "are described in cio_lio_core/lio_config_fields.hpp.";
+    RCLCPP_FATAL_STREAM(logger, message);
+    throw std::invalid_argument(message);
+  }
+  // Developer check: every declared parameter is a LIO::Config field, a node parameter listed in
+  // nodeParameterNames() (which the bench relies on), or one of rclcpp's own.
+  std::vector<std::string> config_names;
+  core::visitConfigFields([&](const auto& field) { config_names.emplace_back(field.name); });
+  const auto& node_names = nodeParameterNames();
+  for (const std::string& name : node->list_parameters({}, 0).names) {
+    const bool known = std::find(config_names.begin(), config_names.end(), name) != config_names.end() ||
+                       std::find(node_names.begin(), node_names.end(), name) != node_names.end() ||
+                       name == "use_sim_time" || name == "start_type_description_service" ||
+                       name.rfind("qos_overrides.", 0) == 0;
+    if (!known) {
+      RCLCPP_WARN_STREAM(logger, "Parameter " << name << " is declared but missing from nodeParameterNames(): add it "
+                                                 "there, or cio_lio_bench rejects it in a preset.");
+    }
+  }
+}
+
 void BaseNode::parse_cli_extrinsics() {
   auto parse_extrinsic = [this](const std::string& name, Sophus::SE3d& extrinsic) {
     const std::string param_name = "extrinsic_" + name + "2base_quat_xyzw_xyz";
-    const std::vector<double> vec = node->declare_parameter<std::vector<double>>(param_name, std::vector<double>{});
+    // Task 91: integers written for the doubles ([0, 0, 0, 1, 0, 0, 0]) mean those doubles.
+    std::vector<double> given;
+    const auto& overrides = node->get_node_parameters_interface()->get_parameter_overrides();
+    const auto override_it = overrides.find(param_name);
+    const bool integers = override_it != overrides.end() &&
+                          override_it->second.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER_ARRAY;
+    if (integers) {
+      for (const std::int64_t value : override_it->second.get<std::vector<std::int64_t>>()) {
+        given.push_back(static_cast<double>(value));
+      }
+    }
+    const std::vector<double> vec = node->declare_parameter<std::vector<double>>(
+        param_name, given, rcl_interfaces::msg::ParameterDescriptor{}, /*ignore_override=*/integers);
 
     if (vec.size() != 7) {
       if (!vec.empty()) {

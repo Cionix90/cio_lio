@@ -40,6 +40,7 @@ public:
 
   explicit OnlineNode(const rclcpp::NodeOptions& options)
       : ThreadedNode("cio_lio_online_node", options), timer("CIO LIO Online Node") {
+    checkParameterOverrides();
     const auto qos_imu = rclcpp::SensorDataQoS().keep_last(100);
     const auto qos_lidar = lidarQos();
 

@@ -10,15 +10,15 @@ lidar_topic: /ouster/points
 lidar_frame: imu_link
 extrinsic_lidar2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
 extrinsic_imu2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
-odom_topic: /cio_lio/odom
 odom_frame: odom
 invert_odom_tf: false
 publish_local_map: true
-map_topic: /cio_lio/local_map
 publish_deskewed_scan: true
-odom_at_imu_rate: false
-# IMU-rate seq pipeline (used when launched with odom_at_imu_rate:=true and mode:=online):
-# seq.odom_at_imu_rate_topic: cio_lio/odom_at_imu_rate
+# Output topics (Task 91): fixed names cio_lio/odom, cio_lio/local_map, cio_lio/frame, cio_lio/markers,
+# cio_lio/odom_at_imu_rate; rename them here, default name: new name, or put the node in a namespace:=<ns>.
+# remappings:
+#   cio_lio/odom: /my_robot/odometry
+# IMU-rate seq pipeline (launched with odom_at_imu_rate:=true and mode:=online):
 # seq.tf_at_imu_rate: false
 
 # lio config
@@ -63,8 +63,6 @@ pose_cov: true
 # measured on Odyssey; it changes only the windows. Same as map_A_final.yaml.
 pose_cov_drift_trans: 1.0e-3
 pose_cov_drift_pitch: 2.618e-5
-rviz: true
-rviz_config_file: config/default.rviz
 # Lidar per-point timestamp processing - set when the heuristic fails.
 # lidar_timestamps.multiplier_to_seconds: 0.0   # 0.0 = autodetect; e.g. 1e-6 for microseconds
 # lidar_timestamps.force_absolute: false

@@ -31,6 +31,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 
 using cio_lio::core::LIO;
@@ -130,6 +131,38 @@ TEST_CASE("the LIO constructor validates its configuration", "[lio_config]") {
   LIO::Config config;
   config.preprocess_voxel_size = 0.0;
   REQUIRE_THROWS_AS(LIO(config), std::invalid_argument);
+}
+
+TEST_CASE("removed options: accepted only with the value the odometry now always uses", "[lio_config]") {
+  using cio_lio::core::findRemovedConfigField;
+  using cio_lio::core::removedConfigFieldError;
+  // No removed option shares a name with a field of the table.
+  visitConfigFields([](const auto& field) { REQUIRE(findRemovedConfigField(field.name) == nullptr); });
+  REQUIRE(findRemovedConfigField("not_an_option") == nullptr);
+
+  const auto error = [](std::string_view name, std::string_view value, bool pose_cov) {
+    const auto* removed = findRemovedConfigField(name);
+    REQUIRE(removed != nullptr);
+    return removedConfigFieldError(*removed, value, pose_cov);
+  };
+  // The fixed value, written in any of the forms a YAML or ROS produces.
+  REQUIRE(error("use_decoupled_downsampling", "true", false).empty());
+  REQUIRE(error("use_decoupled_downsampling", "True", false).empty());
+  REQUIRE(error("max_iterations", "100", false).empty());
+  REQUIRE(error("max_correspondence_distance_multiplier", "1", false).empty());
+  REQUIRE(error("max_correspondence_distance_multiplier", "1.000000", false).empty());
+  // Another value: an error naming the option.
+  REQUIRE_THAT(error("use_decoupled_downsampling", "false", false), ContainsSubstring("use_decoupled_downsampling"));
+  REQUIRE_FALSE(error("max_iterations", "50", false).empty());
+  REQUIRE_FALSE(error("map_update_warmup_scans", "5", false).empty());
+  REQUIRE_FALSE(error("single_cell_search", "maybe", false).empty());
+  // Options that no longer mattered take any value.
+  REQUIRE(error("max_points_per_voxel", "20", false).empty());
+  REQUIRE(error("scan_voxel_size", "0.3", false).empty());
+  // The pose covariance's level switches count only with pose_cov.
+  REQUIRE(error("pose_cov_imu", "false", false).empty());
+  REQUIRE_FALSE(error("pose_cov_imu", "false", true).empty());
+  REQUIRE(error("pose_cov_imu", "true", true).empty());
 }
 
 TEST_CASE("the standard configuration (ros_default.yaml) is valid", "[lio_config]") {

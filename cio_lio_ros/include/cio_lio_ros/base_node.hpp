@@ -33,6 +33,7 @@
 #include <rclcpp/publisher.hpp>
 #include <string>
 #include <string_view>
+#include <vector>
 #include <thread>
 #include <tuple>
 // ros
@@ -55,6 +56,15 @@ namespace cio_lio::ros {
 // Shared helper used by both the threaded and sequential nodes.
 core::ImuControl imu_msg_to_imu_data(const sensor_msgs::msg::Imu& imu_msg);
 
+/** Task 91: the parameters of the nodes themselves (topics, frames, extrinsics, publishing, logging), i.e. every
+ *  parameter that is not a LIO::Config field (those are in cio_lio_core/lio_config_fields.hpp). The bench ignores them
+ *  in a preset; BaseNode::checkParameterOverrides() warns if a node declares one that is missing here. */
+const std::vector<std::string>& nodeParameterNames();
+
+/** Task 91: keys a cio_lio YAML may hold for the launch file rather than the node (mode, rviz, namespace,
+ *  remappings, ...), and the output-topic parameters the launch file turns into remappings. */
+const std::vector<std::string>& launchConfigKeys();
+
 class BaseNode {
 public:
   rclcpp::Node::SharedPtr node;
@@ -67,9 +77,8 @@ public:
   std::string lidar_frame = ""; // default: get from the first lidar message
   std::string base_frame;
   std::string odom_frame = "odom";
-  std::string odom_topic = "cio_lio/odom";
-  std::string map_topic = "cio_lio/local_map";
-  std::string deskewed_scan_topic = "cio_lio/frame";
+  // Task 91: the output topics have fixed relative names (cio_lio/odom, cio_lio/local_map, cio_lio/frame,
+  // cio_lio/markers, ...), changed with ROS remapping instead of parameters.
 
   bool dump_results = false;
   // Ground-truth PoseStamped topic used once at start-up (init_v_truth); empty = static start-up.
@@ -134,6 +143,12 @@ public:
 
   void parse_cli_extrinsics();
   bool check_and_set_extrinsics();
+
+  /** Task 91: called by every concrete node once all its parameters are declared. A parameter given to the node
+   *  (YAML, launch, command line) that it does not declare is an error, naming it, instead of being silently ignored;
+   *  a LIO option removed in Task 91 is accepted, with a warning, only with the value the odometry now always uses
+   *  (core::REMOVED_CONFIG_FIELDS). Also warns if the node declares a parameter missing from nodeParameterNames(). */
+  void checkParameterOverrides() const;
 
   // Parse the message's frame_id into target_frame on first sight, throw if neither header nor static extrinsics
   // are usable, and report whether extrinsics are now set. Extrinsics are assumed static; if they change, switch

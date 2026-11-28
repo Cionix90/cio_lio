@@ -61,6 +61,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -83,6 +84,9 @@ namespace {
         std::string map_poses;
         // Task 73 diagnostics of the pose covariance (LIO::pose_cov_diagnostics): the regu and ms_window columns.
         bool pose_cov_debug{false};
+        // Task 91: options removed from LIO::Config met in the preset or on the command line, (key, value), checked
+        // once every option is known (some only count with pose_cov).
+        std::vector<std::pair<std::string, std::string>> removed_options;
     };
 
     struct StampedPose {
@@ -184,8 +188,34 @@ namespace {
             bench.pose_cov_debug = parseBool(value);
         } else if (auto it = setters.find(key); it != setters.end()) {
             it->second(config, value);
+        } else if (cio_lio::core::findRemovedConfigField(key) != nullptr) {
+            bench.removed_options.emplace_back(key, value);
+        } else {
+            // Node and launch keys (frames, publishing, rviz, extrinsics, ...) are ignored: presets use identity
+            // extrinsics. Anything else is a typo (Task 91: no longer silently ignored).
+            const auto& node_keys = cio_lio::ros::nodeParameterNames();
+            const auto& launch_keys = cio_lio::ros::launchConfigKeys();
+            if (std::find(node_keys.begin(), node_keys.end(), key) == node_keys.end() &&
+                std::find(launch_keys.begin(), launch_keys.end(), key) == launch_keys.end()) {
+                throw std::invalid_argument("unknown option " + key +
+                                            " (the LIO options are in cio_lio_core/lio_config_fields.hpp)");
+            }
         }
-        // Node-only keys (frames, publishing, rviz, extrinsics) are ignored: presets use identity extrinsics.
+    }
+
+    // Task 91: a removed option is accepted only with the value the odometry now always uses.
+    void checkRemovedOptions(const BenchOptions& bench, const LIO::Config& config) {
+        for (const auto& [key, value] : bench.removed_options) {
+            const auto* removed = cio_lio::core::findRemovedConfigField(key);
+            const std::string error = cio_lio::core::removedConfigFieldError(*removed, value, config.pose_cov);
+            if (!error.empty()) {
+                throw std::invalid_argument(error);
+            }
+            std::cerr << "[bench] " << key << " ignored: removed in Task 91 (cio_lio always uses "
+                      << (removed->fixed_value.empty() ? std::string("the standard behaviour")
+                                                       : std::string(removed->fixed_value))
+                      << ")\n";
+        }
     }
 
     void loadPreset(const std::string& path, LIO::Config& config, BenchOptions& bench,
@@ -197,6 +227,11 @@ namespace {
         std::string line;
         while (std::getline(file, line)) {
             line = line.substr(0, line.find('#'));
+            // Indented lines belong to a nested block (lidar_timestamps:, remappings:, ...), which the bench does not
+            // use: only the top-level keys are options.
+            if (!line.empty() && (line.front() == ' ' || line.front() == '\t')) {
+                continue;
+            }
             const auto colon = line.find(':');
             if (colon == std::string::npos) {
                 continue;
@@ -271,6 +306,7 @@ int main(int argc, char** argv) {
         }
         applyOption(arg.substr(0, separator), arg.substr(separator + 2), config, bench, setters);
     }
+    checkRemovedOptions(bench, config);
     if (bench.init_v_truth) {
         // Attitude and velocity come from ground truth + IMU; no static initialization interval.
         config.initialization_phase = false;

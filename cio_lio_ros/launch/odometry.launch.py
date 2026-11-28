@@ -19,7 +19,21 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
+"""cio_lio odometry launch file (TASK.md Task 91).
 
+Parameters come from config_file and from the command line: any name:=value that is not one of the launch arguments
+below goes to the node as a parameter (the command line wins over the file). The node declares and documents every
+parameter (ros2 param describe <node> <name>) and refuses unknown ones; the LIO parameters are described in
+cio_lio_core/lio_config_fields.hpp. config_file is a cio_lio YAML (flat keys, or nested blocks such as
+lidar_timestamps:) or a ROS parameter file (<node>: ros__parameters:).
+
+The output topics have fixed relative names (cio_lio/odom, cio_lio/local_map, cio_lio/frame, cio_lio/markers,
+cio_lio/odom_at_imu_rate, cio_lio/lidar_acceleration): put them in a namespace with namespace:=<ns>, or rename them with
+a `remappings:` block in the YAML, default name -> new name.
+"""
+
+import re
+import sys
 from pathlib import Path
 
 import launch_ros.actions
@@ -30,587 +44,189 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 
-offline_only_parameters = [
-    {
-        "name": "bag_path",
-        "default": "",
-        "description": "[offline only] ROS bag path to process (required)",
-        "required": True,
-    },
-    {
-        "name": "skip_to_time",
-        "default": "0.0",
-        "type": "float",
-        "description": "[offline only] Skip to timestamp in the bag (seconds)",
-    },
+# (name, default, description) of the launch arguments shown by `ros2 launch cio_lio_ros odometry.launch.py -s`.
+LAUNCH_ARGUMENTS = [
+    ("mode", "online", "'online' (subscribe to live topics) or 'offline' (drain a rosbag at full speed)"),
+    ("odom_at_imu_rate", "false",
+     "With mode:=online, run the sequential node that also publishes IMU-rate odometry on cio_lio/odom_at_imu_rate"),
+    ("config_file", "", "YAML file with the parameters (cio_lio YAML, or ROS parameter file with ros__parameters)"),
+    ("namespace", "", "ROS namespace of the node and of its topics"),
+    ("rviz", "false", "Launch RViz as well"),
+    ("rviz_config_file", "config/default.rviz",
+     "RViz config file; any value other than the default is passed to rviz as is"),
+    ("log_level", "info", "ROS log level [debug|info|warn|error|fatal]"),
+    ("imu_topic", "", "IMU input topic (required, here or in config_file)"),
+    ("lidar_topic", "", "LiDAR PointCloud2 input topic (required, here or in config_file)"),
+    ("base_frame", "", "Frame of the odometry estimate (required, here or in config_file)"),
+    ("bag_path", "", "[offline only] ROS bag to process (required with mode:=offline)"),
+    ("skip_to_time", "0.0", "[offline only] Skip to this time in the bag [s]"),
 ]
-
-configurable_parameters = [
-    {
-        "name": "imu_topic",
-        "default": "",
-        "description": "IMU input topic (required)",
-        "required": True,
-    },
-    {
-        "name": "lidar_topic",
-        "default": "",
-        "description": "LiDAR pointcloud topic (required)",
-        "required": True,
-    },
-    {
-        "name": "imu_frame",
-        "default": "",
-        "description": "IMU frame, can be left empty if message frame id is to be used",
-    },
-    {
-        "name": "lidar_frame",
-        "default": "",
-        "description": "LiDAR frame, can be left empty if message frame id is to be used",
-    },
-    {
-        "name": "base_frame",
-        "default": "",
-        "description": "Robot base frame, or the frame of estimation for odometry (required)",
-        "required": True,
-    },
-    {
-        "name": "odom_frame",
-        "default": "odom",
-        "description": "Odom frame id, used for publishing the tf from base frame to odom frame",
-    },
-    {
-        "name": "odom_topic",
-        "default": "cio_lio/odom",
-        "description": "Odometry topic name",
-    },
-    {
-        "name": "invert_odom_tf",
-        "default": "False",
-        "type": "bool",
-        "description": "Invert odometry transform if required so that the base frame is the parent and odom frame is the child in the TF tree",
-    },
-    {
-        "name": "publish_local_map",
-        "default": "False",
-        "type": "bool",
-        "description": "Publish local map",
-    },
-    {
-        "name": "map_topic",
-        "default": "cio_lio/local_map",
-        "description": "Local map topic. Published if publish_local_map is true",
-    },
-    {
-        "name": "publish_map_after",
-        "default": "1.0",
-        "type": "float",
-        "description": "Seconds between each local map publishing",
-    },
-    {
-        "name": "publish_lidar_acceleration",
-        "default": "False",
-        "type": "bool",
-        "description": "Publish the linear acceleration of the `base_frame` expressed in `base_frame` coordinates. Note that this acceleration can be quite noisy, as it is essentially a double time derivative of the pose update from the lidar scan registration (similar to the twist/velocity in the odometry topic). The topic name is cio_lio/lidar_acceleration.",
-    },
-    # lio parameters
-    {
-        "name": "deskew",
-        "default": "True",
-        "type": "bool",
-        "description": "Deskew the point cloud before registration, requires timestamps in the Lidar messages",
-    },
-    {
-        "name": "voxel_size",
-        "default": "1.0",
-        "type": "float",
-        "description": "Voxel size for the local map (meters) used for odometry",
-    },
-    {
-        "name": "max_range",
-        "default": "100.0",
-        "type": "float",
-        "description": "Max valid LiDAR range (meters)",
-    },
-    {
-        "name": "min_range",
-        "default": "1.0",
-        "type": "float",
-        "description": "Min valid LiDAR range (meters)",
-    },
-    {
-        "name": "convergence_criterion",
-        "default": "0.00001",
-        "type": "float",
-        "description": "Optimization stopping condition for ICP",
-    },
-    {
-        "name": "max_num_threads",
-        "default": "0",
-        "type": "int",
-        "description": "Number of threads used for data association in ICP",
-    },
-    {
-        "name": "publish_deskewed_scan",
-        "default": "false",
-        "type": "bool",
-        "description": "Publish deskewed scan for visualization",
-    },
-    {
-        "name": "deskewed_scan_topic",
-        "default": "cio_lio/frame",
-        "description": "Deskewed scan topic. Published if publish_deskewed_scan is true",
-    },
-    {
-        "name": "initialization_phase",
-        "default": "false",
-        "type": "bool",
-        "description": "Use the IMU data between the first two frames to initialize IMU bias and system orientation. Assumes the system is at rest between these two frames. WARNING: If this is enabled, but the odometry starts while the system is in motion, the odometry will likely not work as expected. But I highly recommended enabling this while ensuring the system starts from rest.",
-    },
-    {
-        "name": "max_pose_delta",
-        "default": "1.0",
-        "type": "float",
-        "description": "Maximum allowed translation delta from the IMU-based initial guess before skipping map updates for the current scan.",
-    },
-    {
-        "name": "preprocess_voxel_size",
-        "default": "1.0",
-        "type": "float",
-        "description": "Only used when use_decoupled_downsampling is set. The finest voxel resolution, at which DecoupledScanIndexer's shared base pass runs. scan_voxel_size (ICP) becomes derived from this times icp_voxel_multiplier -- voxel_size (the map) stays independent.",
-    },
-    {
-        "name": "icp_voxel_multiplier",
-        "default": "1",
-        "type": "int",
-        "description": "Only used when use_decoupled_downsampling is set. scan_voxel_size becomes preprocess_voxel_size * icp_voxel_multiplier. Must be a positive integer.",
-    },
-    {
-        "name": "init_truth_topic",
-        "default": "",
-        "type": "string",
-        "description": "Ground-truth PoseStamped topic used once at start-up for attitude and body velocity (sequences that do not start at rest). Empty = static initialization_phase.",
-    },
-    {
-        "name": "residual_sigma",
-        "default": "0.01",
-        "type": "float",
-        "description": "Map A cells: point noise sigma [m] added to the plane's smallest variance or to the gaussian's covariance.",
-    },
-    {
-        "name": "quad_n_cls",
-        "default": "0.03",
-        "type": "float",
-        "description": "Map A cells: thickness threshold tau [m]; a cell is a gaussian when lambda0 - 1e-4 > tau^2, else a plane.",
-    },
-    {
-        "name": "quad_n_ratio",
-        "default": "0.0",
-        "type": "float",
-        "description": "Map A cells (Task 85): > 0, relative rule, a plane must also have lambda1 > value * lambda0, else it is a gaussian; 0 disables.",
-    },
-    {
-        "name": "map_min_scans",
-        "default": "5",
-        "type": "int",
-        "description": "A cell joins ICP only after this many scans.",
-    },
-    {
-        "name": "debug_watchdog_s",
-        "default": "0.0",
-        "type": "float",
-        "description": "Online node: report thread phases and held locks after this many seconds without a "
-        "finished scan (0 = off).",
-    },
-    {
-        "name": "lidar_reliable_qos",
-        "default": "false",
-        "type": "bool",
-        "description": "Online nodes: subscribe to the LiDAR with reliable instead of best-effort QoS. Lost "
-        "fragments of large clouds are then sent again (with best effort, bag replays lose a few clouds and "
-        "can stop receiving any, TASK.md Task 61), but only reliable publishers such as ros2 bag play match.",
-    },
-    {
-        "name": "quad_n_robust",
-        "default": "3.0",
-        "type": "float",
-        "description": "Geman-McClure scale k on the squared Mahalanobis residual, weight 1 / (1 + m^2/k^2)^2 (0 = off).",
-    },
-    {
-        "name": "pose_cov",
-        "default": "false",
-        "type": "bool",
-        "description": "Per-scan pose covariance in the odometry message (TASK.md Task 65; never changes the trajectory).",
-    },
-    {
-        "name": "pose_cov_sigma",
-        "default": "0.05",
-        "type": "float",
-        "description": "Point noise sigma [m] of the pose covariance's registration information.",
-    },
-    {
-        "name": "pose_cov_dt_sigma",
-        "default": "0.003",
-        "type": "float",
-        "description": "L1: IMU-LiDAR time offset sigma [s].",
-    },
-    {
-        "name": "imu_gyro_noise_density",
-        "default": "3.5e-5",
-        "type": "float",
-        "description": "L1: gyroscope white-noise density [rad/s/sqrt(Hz)].",
-    },
-    {
-        "name": "imu_acc_noise_density",
-        "default": "2.0e-3",
-        "type": "float",
-        "description": "L1: accelerometer white-noise density [m/s^2/sqrt(Hz)].",
-    },
-    {
-        "name": "imu_gyro_bias_sigma",
-        "default": "1.3e-3",
-        "type": "float",
-        "description": "L1: gyroscope bias sigma [rad/s].",
-    },
-    {
-        "name": "pose_cov_window_short",
-        "default": "10",
-        "type": "int",
-        "description": "L5: scans of the short drift window.",
-    },
-    {
-        "name": "pose_cov_window_long",
-        "default": "50",
-        "type": "int",
-        "description": "L5: scans of the long drift window.",
-    },
-    {
-        "name": "pose_cov_drift_trans",
-        "default": "0.0",
-        "type": "float",
-        "description": "L5: sigma of the windows' systematic translation drift per metre travelled [m/m] (Task 75).",
-    },
-    {
-        "name": "pose_cov_drift_roll",
-        "default": "0.0",
-        "type": "float",
-        "description": "L5: sigma of the windows' systematic roll drift per metre travelled [rad/m] (Task 75).",
-    },
-    {
-        "name": "pose_cov_drift_pitch",
-        "default": "0.0",
-        "type": "float",
-        "description": "L5: sigma of the windows' systematic pitch drift per metre travelled [rad/m] (Task 75).",
-    },
-    {
-        "name": "pose_cov_drift_yaw",
-        "default": "0.0",
-        "type": "float",
-        "description": "L5: sigma of the windows' systematic yaw drift per metre travelled [rad/m] (Task 75).",
-    },
-    {
-        "name": "map_update_min_translation",
-        "default": "0.0",
-        "type": "float",
-        "description": "A scan enters the map only after moving this far [m] since the last one that did; 0 disables (Task 83).",
-    },
-    {
-        "name": "map_update_min_rotation",
-        "default": "0.0",
-        "type": "float",
-        "description": "Or after turning this much [deg] since the last one that did; 0 disables (Task 83).",
-    },
-    {
-        "name": "velocity_filter_gain",
-        "default": "1.0",
-        "type": "float",
-        "description": "Velocity filter gain K: v = v_IMU + K (v_registered - v_IMU); 1 keeps the registered velocity (Task 87).",
-    },
-    # lidar per-point timestamp processing parameters
-    {
-        "name": "lidar_timestamps.multiplier_to_seconds",
-        "default": "0.0",
-        "type": "float",
-        "description": "Multiplier to convert per-point raw timestamps to seconds. Default 0.0 tries to automatically handle seconds or nanoseconds. Specify for any other, e.g., if timestamps are in microseconds, set to 1e-6.",
-    },
-    {
-        "name": "lidar_timestamps.force_absolute",
-        "default": "false",
-        "type": "bool",
-        "description": "Force treat per-point timestamps as absolute times (wall-clock), bypassing heuristic detection.",
-    },
-    {
-        "name": "lidar_timestamps.force_relative",
-        "default": "false",
-        "type": "bool",
-        "description": "Force treat per-point timestamps as offsets relative to each message's header time.",
-    },
-    # threaded node specific parameters
-    {
-        "name": "async.max_lidar_buffer_size",
-        "default": "50",
-        "type": "int",
-        "description": "[threaded only] Max lidar frames buffered before older frames are dropped.",
-    },
-    # seq-pipeline-specific parameters (online with odom_at_imu_rate:=true)
-    {
-        "name": "seq.odom_at_imu_rate_topic",
-        "default": "cio_lio/odom_at_imu_rate",
-        "description": "[online seq only] Topic for IMU-rate odometry. Used when odom_at_imu_rate:=true.",
-    },
-    {
-        "name": "seq.tf_at_imu_rate",
-        "default": "false",
-        "type": "bool",
-        "description": "[online seq only] Publish base->odom TF at IMU rate instead of LiDAR rate. Used when odom_at_imu_rate:=true.",
-    },
-    # ros params
-    {
-        "name": "mode",
-        "default": "online",
-        "description": "Launch mode: 'online' (subscribe to live topics) or 'offline' (drain a rosbag at full speed).",
-    },
-    {
-        "name": "odom_at_imu_rate",
-        "default": "false",
-        "type": "bool",
-        "description": "When true (and mode:=online), launch the sequential variant which additionally publishes IMU-rate odometry on seq.odom_at_imu_rate_topic. Has no effect when mode:=offline.",
-    },
-    {
-        "name": "config_file",
-        "default": "",
-        "description": "YAML config file to load parameters from",
-    },
-    {
-        "name": "dump_results",
-        "default": "false",
-        "type": "bool",
-        "description": "Dump the odometry configuration and trajectory to a <results_dir>/<run_name> folder. The folder name includes an index that is incremented automatically to prevent accidental overwrites.",
-    },
-    {
-        "name": "results_dir",
-        "default": "results",
-        "description": "When the odometry node exists, this is the folder used for dumping odometry configuration and trajectory up to that point. See `dump_results` which has to be true.",
-    },
-    {
-        "name": "run_name",
-        "default": "cio_lio_odometry_run",
-        "description": "Run name, used when saving results to <results_dir>. See `dump_results` which has to be true.",
-    },
-    {
-        "name": "rviz",
-        "default": "false",
-        "type": "bool",
-        "description": "Launch RViz simultaneously",
-    },
-    {
-        "name": "rviz_config_file",
-        "default": "config/default.rviz",
-        "description": "RViz config file path. If it's not the default value, note that it will be passed to rviz as is.",
-    },
-    {
-        "name": "log_level",
-        "default": "info",
-        "description": "ROS Log level [DEBUG|INFO|WARN|ERROR|FATAL]",
-    },
-] + offline_only_parameters
+# Launch arguments that are also node parameters: passed on when given.
+NODE_ARGUMENTS = {"imu_topic", "lidar_topic", "base_frame", "bag_path", "skip_to_time"}
+# Keys for the launch file only, never passed to the node.
+LAUNCH_ONLY_KEYS = {"mode", "odom_at_imu_rate", "config_file", "namespace", "rviz", "rviz_config_file", "log_level"}
+# Output-topic parameters before Task 91, now remappings of the fixed names.
+TOPIC_PARAMETERS = {
+    "odom_topic": "cio_lio/odom",
+    "map_topic": "cio_lio/local_map",
+    "deskewed_scan_topic": "cio_lio/frame",
+    "seq.odom_at_imu_rate_topic": "cio_lio/odom_at_imu_rate",
+}
+REQUIRED = ["imu_topic", "lidar_topic", "base_frame"]
+EXTRINSICS = ["extrinsic_lidar2base_quat_xyzw_xyz", "extrinsic_imu2base_quat_xyzw_xyz"]
+# PyYAML reads 1e-4 (an exponent without a dot) as a string.
+EXPONENT_NUMBER = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)[eE][+-]?\d+$")
 
 
-def declare_configurable_parameters(parameters):
-    return [
-        DeclareLaunchArgument(
-            param["name"],
-            default_value=param["default"],
-            description=param.get("description", ""),
-        )
-        for param in parameters
-    ]
+def fail(lines):
+    print("\n" + "=" * 40 + "\n[ERROR] " + "\n".join(lines) + "\n" + "=" * 40 + "\n")
+    sys.exit(1)
 
 
-def auto_cast_params(params, param_defs):
-    """
-    Because for some reason, I cannot use a raw bool in configurable parameters dict
-    because of how DeclareLaunchArgument seems to work, so i have to write it as a string.
-    But then my node expects a bool so I need to explicitly cast it the string to bool again...
-    There must be a simpler way to do all this...
-    """
-    out = {}
-    for p in param_defs:
-        name = p["name"]
-        if name in params:
-            v = params.get(name)
-            tp = p.get("type", None)
-            if tp == "bool":
-                out[name] = str(v).lower() == "true"
-            elif tp == "int":
-                out[name] = int(v)
-            elif tp == "float":
-                out[name] = float(v)
-            else:
-                out[name] = v
-    return out
+def warn(message):
+    print(f"[WARN] {message}")
 
 
-def get_configured_cli_parameters(configurable_parameters, context):
-    "Return only CLI parameters that were explicitly set by the user"
-    explicit_params = {
-        arg.split(":=")[0] for arg in getattr(context, "argv", []) if ":=" in arg
-    }
-    cli_params = {}
-    for param in configurable_parameters:
-        name = param["name"]
-        if name in explicit_params:
-            cli_params[name] = LaunchConfiguration(name).perform(context)
-    return auto_cast_params(cli_params, configurable_parameters)
+def coerce_cli_value(text):
+    """A command-line value as the type it reads as: bool, int, float, list, otherwise the string itself."""
+    stripped = text.strip()
+    if stripped.lower() in ("true", "false"):
+        return stripped.lower() == "true"
+    for cast in (int, float):
+        try:
+            return cast(stripped)
+        except ValueError:
+            pass
+    if stripped.startswith("["):
+        return [normalize(item) for item in yaml.safe_load(stripped)]
+    return text
 
 
-def get_config_file_parameters(context):
-    config_file = LaunchConfiguration("config_file").perform(context)
-    if config_file == "":
-        return {}
-    with open(config_file, "r") as f:
-        return yaml.safe_load(f)
+def normalize(value):
+    """YAML values with the numbers PyYAML leaves as strings (1e-4) read as numbers."""
+    if isinstance(value, str) and EXPONENT_NUMBER.match(value.strip()):
+        return float(value)
+    if isinstance(value, list):
+        return [normalize(item) for item in value]
+    return value
 
 
-def merge_and_validate_parameters(
-    cli_params: dict,
-    file_params: dict,
-    mode: str,
-    odom_at_imu_rate: bool,
-) -> dict:
-    """
-    Merge CLI and file parameters:
-      - CLI overrides file values only if non-empty
-      - Validate required params are provided (depending on mode)
-    """
-    merged = {}
+def flatten(values, prefix=""):
+    """Nested blocks (lidar_timestamps: {force_relative: true}) as the dotted names the node declares."""
+    flat = {}
+    for key, value in values.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, dict):
+            flat.update(flatten(value, f"{name}."))
+        else:
+            flat[name] = normalize(value)
+    return flat
 
-    merged.update(file_params)
 
-    # override with cli only if non-empty
-    for k, v in cli_params.items():
-        if v not in ("", None):
-            merged[k] = v
+def load_config_file(path):
+    """(parameters, remappings) of a cio_lio YAML or of a ROS parameter file."""
+    if not path:
+        return {}, {}
+    with open(path, "r") as f:
+        content = yaml.safe_load(f) or {}
+    # A ROS parameter file: <node name or /**>: {ros__parameters: {...}}.
+    if content and all(isinstance(value, dict) and "ros__parameters" in value for value in content.values()):
+        merged = {}
+        for value in content.values():
+            merged.update(value["ros__parameters"])
+        content = merged
+    remappings = content.pop("remappings", None) or {}
+    if not isinstance(remappings, dict):
+        fail(["remappings must be a mapping, default topic name: new name"])
+    return flatten(content), {str(key): str(value) for key, value in remappings.items()}
 
-    # mode + flag determines which pipeline runs
-    is_offline = mode == "offline"
-    is_seq = mode == "online" and odom_at_imu_rate
-    is_async = not is_seq  # offline + online-without-flag both run async
 
-    missing = []
-    for param in configurable_parameters:
-        name = param["name"]
-
-        # offline-only params are required only in offline mode
-        if not is_offline and param in offline_only_parameters:
+def command_line_parameters(context):
+    """name:=value pairs of the command line that are meant for the node."""
+    parameters = {}
+    for argument in getattr(context, "argv", []):
+        if ":=" not in argument:
             continue
+        name, text = argument.split(":=", 1)
+        if name in LAUNCH_ONLY_KEYS:
+            continue
+        parameters[name] = coerce_cli_value(text)
+    return parameters
 
-        if param.get("required", False):
-            if name not in merged or not merged.get(name):
-                missing.append(name)
 
-    if missing:
-        print("\n\n" + "=" * 40)
-        print("[ERROR] missing required parameter(s):")
-        print(", ".join(missing))
-        print("Please provide them via cli (param:=value) or a config file.")
-        print("=" * 40 + "\n\n")
-        import sys
+def build_parameters(context, mode, odom_at_imu_rate):
+    params, remappings = load_config_file(LaunchConfiguration("config_file").perform(context))
 
-        sys.exit(1)
+    # Keys of the file meant for the launch file: ignored (they are read from the command line only).
+    for key in sorted(key for key in params if key in LAUNCH_ONLY_KEYS):
+        if params.pop(key) not in ("", None, False):
+            warn(f"{key} in the config file is ignored: pass {key}:=<value> on the command line.")
 
-    # warn if odom_at_imu_rate=true is paired with offline (no offline seq variant)
+    params.update(command_line_parameters(context))
+
+    # Output-topic parameters before Task 91: remappings of the fixed names.
+    for key, default_name in TOPIC_PARAMETERS.items():
+        if key in params:
+            target = str(params.pop(key))
+            remappings.setdefault(default_name, target)
+            warn(f"{key} is deprecated (Task 91): remapping {default_name} -> {target}; "
+                 f"write it as `remappings: {{{default_name}: {target}}}`.")
+
+    # Parameters of the other pipelines.
+    is_offline = mode == "offline"
+    is_seq = not is_offline and odom_at_imu_rate
+    dropped = []
+    for key in list(params):
+        if (key.startswith("seq.") and not is_seq) or \
+           ((key.startswith("async.") or key == "debug_watchdog_s") and is_seq) or \
+           (key in ("bag_path", "skip_to_time") and not is_offline):
+            dropped.append(key)
+            params.pop(key)
+    if dropped:
+        warn(f"not used by the {mode}{' imu-rate' if is_seq else ''} pipeline, ignored: {dropped}")
     if is_offline and odom_at_imu_rate:
-        print(
-            "[WARN] odom_at_imu_rate:=true has no effect with mode:=offline; "
-            "running the async offline pipeline."
-        )
+        warn("odom_at_imu_rate:=true has no effect with mode:=offline; running the async offline pipeline.")
 
-    # warn about parameters that won't take effect for the chosen pipeline
-    if not is_seq:
-        leaked_seq = [p for p in merged if p.startswith("seq.")]
-        if leaked_seq:
-            print(f"[WARN] seq.* params ignored (not running seq pipeline): {leaked_seq}")
-    if not is_async:
-        leaked_async = [p for p in merged if p.startswith("async.")]
-        if leaked_async:
-            print(f"[WARN] async.* params ignored (not running async pipeline): {leaked_async}")
+    legacy = [key for key in params if key.startswith("lts_")]
+    if legacy:
+        warn(f"legacy lidar timestamp parameters {legacy} are unknown to the node: rename them to "
+             "lidar_timestamps.<suffix> (e.g. lts_force_absolute -> lidar_timestamps.force_absolute).")
 
-    # warn about legacy lts_* keys
-    legacy_lts = [p for p in merged if p.startswith("lts_")]
-    if legacy_lts:
-        print(
-            f"[WARN] Legacy lidar timestamp parameters {legacy_lts} are ignored. "
-            "Rename them to 'lidar_timestamps.<suffix>' (e.g. lts_force_absolute "
-            "-> lidar_timestamps.force_absolute)."
-        )
-
-    # Check extrinsics
-    extrinsic_params = [
-        "extrinsic_lidar2base_quat_xyzw_xyz",
-        "extrinsic_imu2base_quat_xyzw_xyz",
-    ]
-    extrinsic_set = [
-        p in merged and merged[p] not in ("", None) for p in extrinsic_params
-    ]
-    if any(extrinsic_set) and not all(extrinsic_set):
-        print("\n\n" + "=" * 40)
-        print("[ERROR] extrinsic parameters incomplete:")
-        print(
-            "If one of {} is specified, both must be provided.".format(
-                ", ".join(extrinsic_params)
-            )
-        )
-        print(
-            "Please provide them via a config file. If you only need one, then explicitly set the other to identity."
-        )
-        print("=" * 40 + "\n\n")
-        import sys
-
-        sys.exit(1)
-
-    return merged
+    missing = [name for name in REQUIRED + (["bag_path"] if is_offline else []) if not params.get(name)]
+    if missing:
+        fail([f"missing required parameter(s): {', '.join(missing)}",
+              "Provide them on the command line (name:=value) or in the config file."])
+    given = [name for name in EXTRINSICS if params.get(name) not in ("", None)]
+    if given and len(given) != len(EXTRINSICS):
+        fail([f"extrinsic parameters incomplete: if one of {', '.join(EXTRINSICS)} is set, both must be.",
+              "If you only need one, set the other explicitly to identity [0, 0, 0, 1, 0, 0, 0]."])
+    return params, remappings
 
 
 def prepare_rviz_config(rviz_config_file: Path, parameters: dict) -> Path:
-    """
-    Decide which RViz config to use.
-    If rviz_config_file is not the default, just return it.
-    Otherwise, patch the default config with base_frame.
-    """
+    """The RViz config: a custom one as is, or the default one patched with base_frame and odom_frame."""
     default_config = Path("config/default.rviz")
-
-    # If user provided a custom config, just return it unchanged
     if rviz_config_file != default_config:
         return rviz_config_file
 
     rviz_config_file = Path(get_package_share_directory("cio_lio_ros")) / rviz_config_file
-
     base_frame = parameters.get("base_frame", "")
     odom_frame = parameters.get("odom_frame", "")
     if not base_frame and not odom_frame:
-        return rviz_config_file  # no override needed
+        return rviz_config_file
 
-    # Load default config
     with open(rviz_config_file, "r") as f:
         rviz_cfg = yaml.safe_load(f)
-
     try:
-        # Patch whichever frame is specified
         if base_frame:
-            rviz_cfg["Visualization Manager"]["Views"]["Current"][
-                "Target Frame"
-            ] = base_frame
+            rviz_cfg["Visualization Manager"]["Views"]["Current"]["Target Frame"] = base_frame
         if odom_frame:
-            rviz_cfg["Visualization Manager"]["Global Options"][
-                "Fixed Frame"
-            ] = odom_frame
+            rviz_cfg["Visualization Manager"]["Global Options"]["Fixed Frame"] = odom_frame
     except Exception as e:
         raise RuntimeError(
             f"Could not patch RViz config with frames (base_frame={base_frame}, odom_frame={odom_frame}): {e}"
         )
 
-    # Write to a temp file
     import tempfile
 
     tmp = tempfile.NamedTemporaryFile(mode="w", suffix=".rviz", delete=False)
@@ -619,61 +235,48 @@ def prepare_rviz_config(rviz_config_file: Path, parameters: dict) -> Path:
     # since its the default rviz config file, we also want to viz the deskewed scan and local map
     parameters["publish_deskewed_scan"] = True
     parameters["publish_local_map"] = True
-
     return Path(tmp.name)
 
 
 def launch_setup(context, *args, **kwargs):
     mode = LaunchConfiguration("mode").perform(context).lower()
-    odom_at_imu_rate = (
-        LaunchConfiguration("odom_at_imu_rate").perform(context).lower() == "true"
-    )
+    if mode not in ("online", "offline"):
+        raise RuntimeError(f"Unknown mode '{mode}'. Valid: online | offline.")
+    odom_at_imu_rate = LaunchConfiguration("odom_at_imu_rate").perform(context).lower() == "true"
+    namespace = LaunchConfiguration("namespace").perform(context)
 
-    # Prepare parameters
-    cli_params = get_configured_cli_parameters(configurable_parameters, context=context)
-    params_from_file = get_config_file_parameters(context)
-    final_params = merge_and_validate_parameters(
-        cli_params=cli_params,
-        file_params=params_from_file,
-        mode=mode,
-        odom_at_imu_rate=odom_at_imu_rate,
-    )
+    params, remappings = build_parameters(context, mode, odom_at_imu_rate)
+
+    rviz_enabled = LaunchConfiguration("rviz").perform(context).lower() == "true"
+    if rviz_enabled:
+        rviz_config_file = prepare_rviz_config(Path(LaunchConfiguration("rviz_config_file").perform(context)), params)
 
     print("\n" + "=" * 40 + "\n")
     print("Using Launch configuration:\n")
-    print(yaml.dump(final_params, sort_keys=False, default_flow_style=False, indent=4))
+    print(yaml.dump(params, sort_keys=False, default_flow_style=False, indent=4))
+    if remappings:
+        print("Remappings:\n" + yaml.dump(remappings, default_flow_style=False, indent=4))
     print("=" * 40 + "\n")
-
-    rviz_enabled = LaunchConfiguration("rviz").perform(context).lower() == "true"
     print(f"RViz enabled: {rviz_enabled}")
-    if rviz_enabled:
-        rviz_config_file = prepare_rviz_config(
-            Path(LaunchConfiguration("rviz_config_file").perform(context)),
-            final_params,
-        )
 
     if mode == "online":
         node_executable = "online_imu_rate_node" if odom_at_imu_rate else "online_node"
-    elif mode == "offline":
-        node_executable = "cio_lio_offline_node"
     else:
-        raise RuntimeError(f"Unknown mode '{mode}'. Valid: online | offline.")
+        node_executable = "cio_lio_offline_node"
 
+    node_options = {"namespace": namespace} if namespace else {}
     nodes = [
         launch_ros.actions.Node(
             package="cio_lio_ros",
             executable=node_executable,
-            parameters=[final_params],
+            parameters=[params],
+            remappings=list(remappings.items()),
             output="screen",
-            arguments=[
-                "--ros-args",
-                "--log-level",
-                LaunchConfiguration("log_level"),
-            ],
+            arguments=["--ros-args", "--log-level", LaunchConfiguration("log_level")],
             emulate_tty=True,
+            **node_options,
         )
     ]
-
     if rviz_enabled:
         nodes.append(
             launch_ros.actions.Node(
@@ -682,14 +285,15 @@ def launch_setup(context, *args, **kwargs):
                 name="rviz2",
                 arguments=["-d", rviz_config_file.as_posix()],
                 output="screen",
+                **node_options,
             )
         )
-
     return nodes
 
 
 def generate_launch_description():
     return LaunchDescription(
-        declare_configurable_parameters(configurable_parameters)
+        [DeclareLaunchArgument(name, default_value=default, description=description)
+         for name, default, description in LAUNCH_ARGUMENTS]
         + [OpaqueFunction(function=launch_setup)]
     )

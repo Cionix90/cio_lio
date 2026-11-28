@@ -23,7 +23,9 @@
 #pragma once
 
 #include "cio_lio_core/lio.hpp"
+#include <array>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 // TASK.md Task 91: the one table of the LIO::Config parameters. The ROS node (declare_parameter with a descriptor),
@@ -179,5 +181,54 @@ void visitConfigFields(Visitor&& visit) {
   visit(ConfigField<double>{"pose_cov_drift_yaw", &Config::pose_cov_drift_yaw, EXPERIMENTAL,
                             "Systematic yaw drift per metre travelled [rad/m] in the drift windows.", 0.0, 1.0});
 }
+
+/** Task 91: a LIO::Config option removed because the standard configuration fixed it. A configuration file written
+ *  before Task 91 may still carry it: with the value the odometry now always uses it is ignored (with a warning), with
+ *  another value it is an error, since the odometry would not do what the file asks. */
+struct RemovedConfigField {
+  std::string_view name;
+  /** The value the odometry now always uses, as written in a YAML file; empty if the option no longer mattered in the
+   *  standard configuration, so that any value is accepted. */
+  std::string_view fixed_value;
+  /** Checked only when the configuration turns pose_cov on (a level switch of the pose covariance). */
+  bool only_with_pose_cov;
+};
+
+inline constexpr std::array<RemovedConfigField, 26> REMOVED_CONFIG_FIELDS{{
+    {"max_points_per_voxel", "", false},
+    {"scan_voxel_size", "", false},
+    {"use_decoupled_downsampling", "true", false},
+    {"deskew_time_bucket_eps", "", false},
+    {"max_correspondence_distance_multiplier", "1.0", false},
+    {"single_cell_search", "true", false},
+    {"map_all_points", "false", false},
+    {"map_scan_weight", "true", false},
+    {"quad_n_floor", "true", false},
+    {"levenberg_marquardt_damping", "20.0", false},
+    {"icp_cycle_stop", "true", false},
+    {"map_clip_every", "1", false},
+    {"quad_n_cls_second", "0.0", false},
+    {"velocity_end_of_interval", "true", false},
+    {"use_first_wins_reduce", "false", false},
+    {"max_iterations", "100", false},
+    {"preprocess_num_threads", "", false},
+    {"pose_cov_imu", "true", true},
+    {"pose_cov_windows", "true", true},
+    {"pose_cov_icp_associations", "true", true},
+    {"pose_cov_debug", "", false},
+    {"pose_cov_cap", "100.0", true},
+    {"pose_cov_vel_sigma", "0.05", true},
+    {"map_alignment_sector", "false", false},
+    {"map_alignment_sector_scale", "", false},
+    {"map_update_warmup_scans", "0", false},
+}};
+
+/** The removed option called name, or nullptr. */
+const RemovedConfigField* findRemovedConfigField(std::string_view name);
+
+/** What a configuration file carrying the removed option `field` with `value` (as text: true/false or a number)
+ *  means, for a configuration whose pose_cov is `pose_cov`: an empty string when it can be ignored, otherwise the
+ *  message of the error. */
+std::string removedConfigFieldError(const RemovedConfigField& field, std::string_view value, bool pose_cov);
 
 } // namespace cio_lio::core

@@ -61,6 +61,7 @@ public:
                                                      ? std::vector<std::string>{imu_topic, lidar_topic}
                                                      : std::vector<std::string>{imu_topic, lidar_topic, init_truth_topic},
                                                  skip_to_time);
+    checkParameterOverrides();
     total_bag_msgs = bag->message_count();
     bag_progress_publisher = node->create_publisher<std_msgs::msg::Float32MultiArray>("cio_lio/bag_progress", 10);
   }
