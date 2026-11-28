@@ -43,6 +43,7 @@ namespace cio_lio::map  {
     m_information_matrix{Eigen::Matrix3d::Identity()},
     m_scan_count{0},
     m_model{CellModel::INACTIVE},
+    m_young_model{CellModel::INACTIVE},
     m_dirty{false}
     {}
 
@@ -119,44 +120,51 @@ namespace cio_lio::map  {
     }
 
     // Model selection: inactive below map_min_scans, then gaussian if lambda0 - eps > tau^2, else plane (Task 85:
-    // with quad_n_ratio a plane also needs lambda1 > quad_n_ratio * lambda0, else gaussian).
+    // with quad_n_ratio a plane also needs lambda1 > quad_n_ratio * lambda0, else gaussian). Task 97: below
+    // map_min_scans, with young_model and enough points, the same selection gives the young model instead.
     void CovarianceInformedCell::updateInformationModel()
     {
         if (m_scan_count < s_config.map_min_scans) {
             m_model = CellModel::INACTIVE;
+            m_young_model = s_config.young_model && m_accumulated_points >= YOUNG_CELL_MIN_POINTS
+                                ? selectModel()
+                                : CellModel::INACTIVE;
             return;
         }
+        m_young_model = CellModel::INACTIVE;
+        m_model = selectModel();
+    }
+
+    CellModel CovarianceInformedCell::selectModel()
+    {
         const Eigen::Matrix3d sigma = covariance();
         const double sigma_sq = s_config.residual_sigma * s_config.residual_sigma;
         const Eigen::Matrix3d floor = s_config.information_floor_delta * Eigen::Matrix3d::Identity();
         const double tau_sq = s_config.quad_n_cls * s_config.quad_n_cls;
         const auto set_gaussian = [&]() {
-            m_model = CellModel::GAUSSIAN;
             m_information_matrix = (sigma + sigma_sq * Eigen::Matrix3d::Identity()).inverse() + floor;
+            return CellModel::GAUSSIAN;
         };
         // Task 58: lambda0 > tau^2 + eps is a positive-definiteness test of sigma - c I, decided without the
         // eigendecomposition, which only planes need (for their normal). Undecided cells take the full path below.
         if (smallestEigenvalueExceeds(sigma, tau_sq + THICKNESS_EPSILON)) {
-            set_gaussian();
-            return;
+            return set_gaussian();
         }
         Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver;
         solver.computeDirect(sigma);
         const double lambda0 = std::max(solver.eigenvalues()[0], 0.0);
         if (lambda0 - THICKNESS_EPSILON > tau_sq) {
-            set_gaussian();
-            return;
+            return set_gaussian();
         }
         // Task 85, relative rule: a plane must be thin in one direction and spread in the other two, the normal
         // being then well defined, so the second direction must be quad_n_ratio times the thickness in variance.
         if (s_config.quad_n_ratio > 0.0 && !(solver.eigenvalues()[1] > s_config.quad_n_ratio * lambda0)) {
-            set_gaussian();
-            return;
+            return set_gaussian();
         }
-        m_model = CellModel::PLANE;
         const Eigen::Vector3d normal = solver.eigenvectors().col(0);
         const double denominator = lambda0 + sigma_sq;
         m_information_matrix = normal * normal.transpose() / denominator + floor;
+        return CellModel::PLANE;
     }
 
     void CovarianceInformedCell::get_points(PointList& points) const
@@ -179,10 +187,15 @@ namespace cio_lio::map  {
         return m_model != CellModel::INACTIVE;
     }
 
+    bool CovarianceInformedCell::isYoungUsable() const
+    {
+        return m_model == CellModel::INACTIVE && m_young_model != CellModel::INACTIVE;
+    }
+
     void CovarianceInformedCell::get_contribution(const Eigen::Vector3d& point_local, const Sophus::SE3d& pose,
                                                     LinearSystem& ls) const
     {
-        if (m_model == CellModel::INACTIVE) {
+        if (m_model == CellModel::INACTIVE && m_young_model == CellModel::INACTIVE) {
             ls = std::make_tuple(Matrix6d::Zero(), Vector6d::Zero(), 0.0);
             return;
         }

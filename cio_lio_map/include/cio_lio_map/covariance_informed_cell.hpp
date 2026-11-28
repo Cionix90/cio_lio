@@ -47,9 +47,13 @@ namespace cio_lio::map {
             void get_information(visualizeInformation& info) const;
             void update_information();
             // Body-frame point plus pose; right-perturbation Jacobian J = [R, -R*hat(point_local)].
+            // Active or young cells (Task 97) only; a cell with no model contributes nothing.
             void get_contribution(const Eigen::Vector3d& point_local, const Sophus::SE3d& pose, LinearSystem& ls) const;
             double get_distance(const Eigen::Vector3d& point) const;
             bool isActive() const;
+            // Task 97: not active yet, but with a young model (CellModelConfig::young_model): an ICP correspondence
+            // only when the map selection admits young cells (CellSelection::ACTIVE_OR_YOUNG).
+            bool isYoungUsable() const;
 
             CellModel model() const { return m_model; }
             int scanCount() const { return m_scan_count; }
@@ -66,9 +70,13 @@ namespace cio_lio::map {
             CellNormal thinnestDirection() const;
 
             static constexpr std::size_t maxPointsPerVoxel = cio_lio::map::kMaxPointsPerVoxel;
+            // Task 97: points a young cell needs before it selects a model (its covariance needs a shape).
+            static constexpr int YOUNG_CELL_MIN_POINTS = 3;
         private:
             void addGroupStatistics(std::span<const Eigen::Vector3d> points, double weight);
             void updateInformationModel();
+            // Plane or gaussian from the current statistics; writes m_information_matrix.
+            CellModel selectModel();
             static double robustWeight(double squared_mahalanobis);
 
             int m_accumulated_points;
@@ -79,6 +87,8 @@ namespace cio_lio::map {
             Eigen::Matrix3d m_information_matrix;
             int m_scan_count;
             CellModel m_model;
+            // Task 97: model of a cell still younger than map_min_scans (INACTIVE without young_model).
+            CellModel m_young_model;
             bool m_dirty;
             static CellModelConfig s_config;
     };

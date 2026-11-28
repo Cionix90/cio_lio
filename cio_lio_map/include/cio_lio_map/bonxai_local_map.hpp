@@ -84,16 +84,20 @@ namespace cio_lio::map
              *  ill-conditioned LEFT (world-frame) one -- see CovarianceInformedCell::get_contribution()'s
              *  doc comment for the full derivation and root-cause.
              *  Task 73: a non-null `cell` receives the cell found (nullptr if none), so that the pose covariance can
-             *  reuse the ICP's associations; the search and the system are the same either way. */
+             *  reuse the ICP's associations; the search and the system are the same either way.
+             *  Task 97: `selection` says whether young cells are admitted too (CellSelection). */
             bool get_closest_neighbor(ConstAccessor& accessor, const Eigen::Vector3d& point_local,
                                        const Sophus::SE3d& pose, LinearSystem& ls, double& closest_distance,
-                                       const CellType** cell = nullptr) const;
+                                       const CellType** cell = nullptr,
+                                       CellSelection selection = CellSelection::ACTIVE) const;
 
-            /** The cell the ICP associates with a world-frame point: the active cell of its voxel, nullptr if none.
-             *  closest_distance is the distance from that cell's mean (max double if none). get_closest_neighbor()
-             *  is this plus the cell's contribution; the pose covariance (TASK.md Task 65) uses the cell itself. */
+            /** The cell the ICP associates with a world-frame point: the active cell of its voxel (with
+             *  CellSelection::ACTIVE_OR_YOUNG also a young one, Task 97), nullptr if none. closest_distance is the
+             *  distance from that cell's mean (max double if none). get_closest_neighbor() is this plus the cell's
+             *  contribution; the pose covariance (TASK.md Task 65) uses the cell itself. */
             const CellType* get_closest_cell(ConstAccessor& accessor, const Eigen::Vector3d& query,
-                                             double& closest_distance) const;
+                                             double& closest_distance,
+                                             CellSelection selection = CellSelection::ACTIVE) const;
 
             /** Single-query convenience overload: creates one throwaway accessor internally. Fine for
              *  occasional/isolated queries (tests, one-off lookups); prefer the accessor-taking overload

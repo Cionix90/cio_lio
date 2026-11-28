@@ -65,6 +65,7 @@ namespace cio_lio::core  {
         double pose_cov_dt_sigma = 0.003;
         // --- experimental: off in the standard, or read only by the bench ---
         double velocity_filter_gain = 1.0;
+        bool map_young_cell_fallback = false;
         int pose_cov_window_short = 10;
         int pose_cov_window_long = 50;
         double pose_cov_drift_trans = 0.0;

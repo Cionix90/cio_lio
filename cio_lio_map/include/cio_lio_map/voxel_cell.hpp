@@ -1,5 +1,6 @@
 #pragma once
 #include <concepts>
+#include <cstdint>
 #include <span>
 #include <vector>
 #include <Eigen/Core>
@@ -14,6 +15,11 @@ namespace cio_lio::map {
     using LinearSystem = std::tuple<Matrix6d, Vector6d, double>;
     using visualizeInformation = std::tuple<Eigen::Vector3d, Eigen::Matrix3d, int>;
     using PointList = std::vector<Eigen::Vector3d>;
+
+    // Task 97: cells a correspondence search admits. ACTIVE_OR_YOUNG also takes the cells that are not active yet
+    // but have a young model, for the cell types that provide one (an `isYoungUsable() const -> bool` member,
+    // optional: without it the two selections are the same).
+    enum class CellSelection : std::uint8_t { ACTIVE, ACTIVE_OR_YOUNG };
 
     template <typename T>
     concept VoxelCellType = std::default_initializable<T> &&

@@ -96,6 +96,7 @@ cio_lio::map::localMapConfiguration configure_map(const LIO::Config& config) {
   cell.quad_n_ratio = config.quad_n_ratio;
   cell.map_min_scans = config.map_min_scans;
   cell.robust_scale = config.quad_n_robust;
+  cell.young_model = config.map_young_cell_fallback;
   CovarianceInformedCell::setModelConfig(cell);
 
   return cio_lio::map::localMapConfiguration{.voxel_size = effective_voxel_size(config),
@@ -111,12 +112,14 @@ Eigen::Vector6d drift_rates(const LIO::Config& config) {
 }
 
 // Task 73 (I3): a non-null `cells` (one entry per point of `frame`) receives the cell each point was associated
-// with in this iteration, nullptr where it had none; the system is the same either way.
+// with in this iteration, nullptr where it had none; the system is the same either way. Task 97: `selection` says
+// whether young cells are correspondences too.
 CountedLinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
                                      const cio_lio::core::Vector3dVector& frame,
                                      const cio_lio::core::BonxaiLocalMap<CovarianceInformedCell>& voxel_map,
                                      const double& max_correspondence_distance,
-                                     std::vector<const CovarianceInformedCell*>* cells = nullptr) {
+                                     std::vector<const CovarianceInformedCell*>* cells = nullptr,
+                                     cio_lio::map::CellSelection selection = cio_lio::map::CellSelection::ACTIVE) {
   // Task: the correspondence count used to travel as a std::atomic<int>, incremented once per
   // in-range point from every TBB worker -- a single shared cache line contended by all threads on
   // the hot per-point path. It's folded into the reduction tuple instead: each range/thread accumulates
@@ -157,8 +160,8 @@ CountedLinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
           // perturbation Jacobian. get_closest_neighbor() still does the spatial lookup in world frame
           // internally (computing pose * point_local itself). See that method's doc comment.
           const CovarianceInformedCell* cell = nullptr;
-          const bool found =
-              voxel_map.get_closest_neighbor(accessor, point, current_pose, ls, closest_distance, cells ? &cell : nullptr);
+          const bool found = voxel_map.get_closest_neighbor(accessor, point, current_pose, ls, closest_distance,
+                                                            cells ? &cell : nullptr, selection);
           if (cells != nullptr) {
             // Written by index: no two ranges touch the same entry.
             (*cells)[static_cast<std::size_t>(&point - frame.data())] =
@@ -208,11 +211,17 @@ Sophus::SE3d icp(const Vector3dVector& frame,
 
   Sophus::SE3d current_pose = initial_guess;
   Eigen::Vector6d previous_dx = Eigen::Vector6d::Zero();
+  auto selection = cio_lio::map::CellSelection::ACTIVE;
 
   for (std::size_t i = 0; i < MAX_ICP_ITERATIONS; ++i) {
     ++iterations;
-    const auto& [H, b, chi, num_correspondences] =
-        build_icp_linear_system(current_pose, frame, voxel_map, max_correspondence_distance, cells);
+    auto system = build_icp_linear_system(current_pose, frame, voxel_map, max_correspondence_distance, cells, selection);
+    if (std::get<3>(system) == 0 && i == 0 && config.map_young_cell_fallback) {
+      // Task 97: no active cell at all (start-up) -- register against the young cells for this scan.
+      selection = cio_lio::map::CellSelection::ACTIVE_OR_YOUNG;
+      system = build_icp_linear_system(current_pose, frame, voxel_map, max_correspondence_distance, cells, selection);
+    }
+    const auto& [H, b, chi, num_correspondences] = system;
     if (num_correspondences == 0) {
       // Cells stay inactive for their first map_min_scans scans, so right after start-up the map can
       // legitimately offer no correspondence -- keep the IMU prediction.

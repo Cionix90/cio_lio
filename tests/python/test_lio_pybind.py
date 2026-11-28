@@ -28,10 +28,10 @@ def test_lio_init_with_config():
 
 
 def test_lioconfig_mirrors_the_cpp_table():
-    # Task 91: the dataclass is generated from the C++ parameter table: same 30 names in the same order, the C++
-    # defaults, and every name a property of the C++ config.
+    # Task 91: the dataclass is generated from the C++ parameter table: same 31 names in the same order (Task 97 added
+    # map_young_cell_fallback), the C++ defaults, and every name a property of the C++ config.
     names = [name for name, _level, _description in _LIOConfig.fields()]
-    assert len(names) == 30
+    assert len(names) == 31
     assert [config_field.name for config_field in dataclasses.fields(LIOConfig)] == names
     defaults = _LIOConfig()
     config = LIOConfig()

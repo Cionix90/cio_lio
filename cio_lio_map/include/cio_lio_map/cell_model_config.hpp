@@ -26,6 +26,10 @@ namespace cio_lio::map {
         double quad_n_ratio{0.0};
         // Scans a cell must have seen before it is an ICP correspondence.
         int map_min_scans{5};
+        // Task 97: a cell younger than map_min_scans with at least YOUNG_CELL_MIN_POINTS points also selects a model
+        // (same rules), kept apart from the active one: the ICP uses it only as a fallback when no cell is active
+        // (LIO::Config::map_young_cell_fallback). false: young cells have no model, as before.
+        bool young_model{false};
         // > 0: Geman-McClure weight 1 / (1 + m^2 / k^2)^2 on each contribution, m^2 the residual's squared
         // Mahalanobis norm under the cell information, k this value. 0 disables it.
         double robust_scale{3.0};

@@ -740,3 +740,85 @@ TEST_CASE("Task 87: the velocity filter blends the registered velocity with the 
   // Where the registration agrees with the IMU the filter changes nothing.
   REQUIRE(approx_equal(second_scan_velocity(false, 0.3), imu, 1e-12));
 }
+
+namespace {
+// Task 97: the pose after the second scan of the cube, the sensor moved by `motion` while the IMU says it stood still,
+// with the standard map_min_scans (the first scan's cells are still young). `iterations` receives the ICP iterations.
+Sophus::SE3d young_fallback_case(bool fallback, const Sophus::SE3d& motion, int& iterations) {
+  LIO::Config cfg{};
+  cfg.voxel_size = 0.5;
+  cfg.preprocess_voxel_size = 0.05;
+  cfg.icp_voxel_multiplier = 10;
+  cfg.map_min_scans = 5;
+  cfg.max_num_threads = 1;
+  cfg.map_young_cell_fallback = fallback;
+  LIO lio(cfg);
+  const auto cloud = make_hollow_cube(0.1, 5.25);
+  lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
+  feed_static_imu(lio, FIRST_SCAN_END + 0.05, SECOND_SCAN_END - 0.05, 10);
+  const Sophus::SE3d inverse = motion.inverse();
+  Vector3dVector moved;
+  moved.reserve(cloud.size());
+  for (const auto& point : cloud) {
+    moved.emplace_back(inverse * point);
+  }
+  lio.register_scan(moved, instant_timestamps(moved.size(), SECOND_SCAN_END));
+  iterations = -1;
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+  if (lio.last_debug_info) {
+    iterations = static_cast<int>(lio.last_debug_info->icp_iterations);
+  }
+#endif
+  return lio.lidar_state.pose;
+}
+} // namespace
+
+TEST_CASE("Task 97: with no active cell the ICP registers against the young cells", "[register_scan][task97]") {
+  const Sophus::SE3d motion(Sophus::SO3d::rotZ(1.0 * M_PI / 180.0), Eigen::Vector3d(0.08, -0.04, 0.02));
+  int iterations = 0;
+  // Without the fallback the first scan's cells (one scan, map_min_scans 5) offer nothing: the IMU prediction stays.
+  const Sophus::SE3d kept = young_fallback_case(false, motion, iterations);
+  REQUIRE(approx_equal(kept, Sophus::SE3d{}, 1e-9));
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+  REQUIRE(iterations == 1);
+#endif
+  // With it the scan registers to the young cells and the pose follows the motion.
+  const Sophus::SE3d registered = young_fallback_case(true, motion, iterations);
+  INFO("registered " << registered.translation().transpose() << " | " << registered.so3().log().transpose());
+  REQUIRE(approx_equal(registered.translation(), motion.translation(), 5e-3));
+  REQUIRE((registered.so3().inverse() * motion.so3()).log().norm() < 1e-3);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+  REQUIRE(iterations > 1);
+#endif
+}
+
+TEST_CASE("Task 97: young cells have a model only with the fallback, and never count as active",
+          "[register_scan][task97]") {
+  for (const bool fallback : {false, true}) {
+    LIO::Config cfg{};
+    cfg.voxel_size = 0.5;
+    cfg.preprocess_voxel_size = 0.05;
+    cfg.icp_voxel_multiplier = 10;
+    cfg.map_min_scans = 5;
+    cfg.max_num_threads = 1;
+    cfg.map_young_cell_fallback = fallback;
+    LIO lio(cfg);
+    const auto cloud = make_hollow_cube(0.1, 5.25);
+    lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
+    auto accessor = lio.map.create_const_accessor();
+    double distance = 0.0;
+    const Eigen::Vector3d face_point(5.25, 0.0, 0.0);
+    INFO("fallback " << fallback);
+    // Active only: nothing, with or without the fallback.
+    REQUIRE(lio.map.get_closest_cell(accessor, face_point, distance) == nullptr);
+    const auto* young =
+        lio.map.get_closest_cell(accessor, face_point, distance, cio_lio::map::CellSelection::ACTIVE_OR_YOUNG);
+    if (fallback) {
+      REQUIRE(young != nullptr);
+      REQUIRE_FALSE(young->isActive());
+      REQUIRE(young->isYoungUsable());
+    } else {
+      REQUIRE(young == nullptr);
+    }
+  }
+}

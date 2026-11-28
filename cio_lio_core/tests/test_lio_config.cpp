@@ -51,7 +51,7 @@ std::string validationError(const LIO::Config& config) {
 }
 } // namespace
 
-TEST_CASE("the table lists 30 distinct parameters, each with a description, whose defaults are in range",
+TEST_CASE("the table lists 31 distinct parameters, each with a description, whose defaults are in range",
           "[lio_config]") {
   std::set<std::string> names;
   std::set<ParameterLevel> levels;
@@ -68,7 +68,7 @@ TEST_CASE("the table lists 30 distinct parameters, each with a description, whos
       REQUIRE(defaults.*field.member <= field.max);
     }
   });
-  REQUIRE(names.size() == 30);
+  REQUIRE(names.size() == 31);
   REQUIRE(levels.size() == 4);
   REQUIRE(validationError(defaults).empty());
 }
@@ -97,7 +97,7 @@ TEST_CASE("the table points every name at its own member", "[lio_config]") {
       REQUIRE(config.*field.member == field.max);
     }
   });
-  REQUIRE(index == 30);
+  REQUIRE(index == 31);
 }
 
 TEST_CASE("validate() rejects a value outside its range, naming the parameter", "[lio_config]") {

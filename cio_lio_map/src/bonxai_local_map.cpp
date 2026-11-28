@@ -28,6 +28,19 @@ double elapsedMs(const Clock::time_point& start) {
   return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
 
+// Task 97: whether a cell is a correspondence under `selection`; young cells only for the cell types that have them.
+template <typename CellType>
+bool isSelected(const CellType& cell, cio_lio::map::CellSelection selection) {
+  if (cell.isActive()) {
+    return true;
+  }
+  if constexpr (requires { { cell.isYoungUsable() } -> std::same_as<bool>; }) {
+    return selection == cio_lio::map::CellSelection::ACTIVE_OR_YOUNG && cell.isYoungUsable();
+  } else {
+    return false;
+  }
+}
+
 } // namespace
 
 namespace cio_lio::map
@@ -257,13 +270,14 @@ namespace cio_lio::map
     template <VoxelCellType CellType>
     bool BonxaiLocalMap<CellType>::get_closest_neighbor(ConstAccessor& accessor, const Eigen::Vector3d& point_local,
                                                         const Sophus::SE3d& pose, LinearSystem& ls,
-                                                        double& closest_distance, const CellType** cell) const
+                                                        double& closest_distance, const CellType** cell,
+                                                        CellSelection selection) const
     {
         // Follow-up investigation (2026-08-23, user-requested): the spatial lookup (which voxel(s) to
         // search, distance-to-mean comparisons) is unchanged and still operates in WORLD frame -- only
         // the final get_contribution() call now takes point_local/pose instead of a pre-transformed
         // world point, see this method's doc comment in bonxai_local_map.hpp.
-        const CellType* closest_cell = get_closest_cell(accessor, pose * point_local, closest_distance);
+        const CellType* closest_cell = get_closest_cell(accessor, pose * point_local, closest_distance, selection);
         if (cell != nullptr) {
             *cell = closest_cell;
         }
@@ -277,11 +291,12 @@ namespace cio_lio::map
     template <VoxelCellType CellType>
     const CellType* BonxaiLocalMap<CellType>::get_closest_cell(ConstAccessor& accessor,
                                                                const Eigen::Vector3d& query,
-                                                               double& closest_distance) const
+                                                               double& closest_distance,
+                                                               CellSelection selection) const
     {
         closest_distance = std::numeric_limits<double>::max();
         const CellType* cell = accessor.value(voxelgrid_->posToCoord(query));
-        if (cell == nullptr || !cell->isActive()) {
+        if (cell == nullptr || !isSelected(*cell, selection)) {
             return nullptr;
         }
         closest_distance = cell->get_distance(query);

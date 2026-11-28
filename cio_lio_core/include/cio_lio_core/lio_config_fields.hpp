@@ -168,6 +168,11 @@ void visitConfigFields(Visitor&& visit) {
                             "Velocity of the state v_IMU + K (v_registered - v_IMU); 1 keeps the registered velocity "
                             "(no filter).",
                             0.0, 1.0});
+  visit(ConfigField<bool>{"map_young_cell_fallback", &Config::map_young_cell_fallback, EXPERIMENTAL,
+                          "When the ICP finds no active cell (start-up: cells younger than map_min_scans), register "
+                          "against the young cells (at least one scan and 3 points) instead of keeping the IMU "
+                          "prediction (Task 97).",
+                          false, true});
   visit(ConfigField<int>{"pose_cov_window_short", &Config::pose_cov_window_short, EXPERIMENTAL,
                          "Scans of the short drift window of the pose covariance (L5); 0 disables it.", 0, 100000});
   visit(ConfigField<int>{"pose_cov_window_long", &Config::pose_cov_window_long, EXPERIMENTAL,
