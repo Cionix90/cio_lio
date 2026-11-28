@@ -24,54 +24,73 @@
 
 #include "cio_lio_ros/base_node.hpp"
 #include "cio_lio_map/bonxai_local_map.hpp"
+#include "cio_lio_core/lio_config_fields.hpp"
 #include "cio_lio_core/process_timestamps.hpp"
 #include "cio_lio_ros/utils/utils.hpp"
 #include <cio_lio_msgs/msg/voxel_covariance.hpp>
 #include "cio_lio_msgs/msg/map.hpp"
+#include <rcl_interfaces/msg/parameter_descriptor.hpp>
 // other
+#include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
+#include <type_traits>
 
 namespace {
 using namespace std::literals;
-} // namespace
+using cio_lio::core::ConfigField;
+using cio_lio::core::LIO;
 
-namespace cio_lio::core {
-// necessary for serializing the config, including the namespacing
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
-                                   deskew,
-                                   voxel_size,
-                                   max_range,
-                                   min_range,
-                                   convergence_criterion,
-                                   max_num_threads,
-                                   initialization_phase,
-                                   max_pose_delta,
-                                   preprocess_voxel_size,
-                                   icp_voxel_multiplier,
-                                   residual_sigma,
-                                   quad_n_cls,
-                                   quad_n_ratio,
-                                   map_min_scans,
-                                   quad_n_robust,
-                                   pose_cov,
-                                   pose_cov_sigma,
-                                   pose_cov_dt_sigma,
-                                   imu_gyro_noise_density,
-                                   imu_acc_noise_density,
-                                   imu_gyro_bias_sigma,
-                                   pose_cov_window_short,
-                                   pose_cov_window_long,
-                                   pose_cov_drift_trans,
-                                   pose_cov_drift_roll,
-                                   pose_cov_drift_pitch,
-                                   pose_cov_drift_yaw,
-                                   map_update_min_translation,
-                                   map_update_min_rotation,
-                                   velocity_filter_gain)
-} // namespace cio_lio::core
+// Task 91: one LIO::Config field as a ROS parameter, from the table of lio_config_fields.hpp. Its description, level
+// and range go into the descriptor (ros2 param describe <node> <name>); read-only, since the odometry reads it once at
+// start-up. ROS rejects a value outside the range at declaration, naming the parameter.
+template <typename T>
+void declareConfigField(rclcpp::Node& node, const ConfigField<T>& field, LIO::Config& config) {
+  const std::string name(field.name);
+  rcl_interfaces::msg::ParameterDescriptor descriptor;
+  descriptor.description =
+      std::string(field.description) + " [" + std::string(cio_lio::core::toString(field.level)) + "]";
+  descriptor.read_only = true;
+  T& value = config.*field.member;
+  if constexpr (std::is_same_v<T, bool>) {
+    value = node.declare_parameter<bool>(name, value, descriptor);
+  } else if constexpr (std::is_same_v<T, int>) {
+    rcl_interfaces::msg::IntegerRange range;
+    range.from_value = field.min;
+    range.to_value = field.max;
+    range.step = 1;
+    descriptor.integer_range.push_back(range);
+    value = static_cast<int>(node.declare_parameter<std::int64_t>(name, value, descriptor));
+  } else {
+    rcl_interfaces::msg::FloatingPointRange range;
+    range.from_value = field.min;
+    range.to_value = field.max;
+    range.step = 0.0;
+    descriptor.floating_point_range.push_back(range);
+    // An integer given for a double (max_range: 100 in a YAML, max_range:=100 on the command line) means that double:
+    // declare with it, instead of failing on the parameter type.
+    const auto& overrides = node.get_node_parameters_interface()->get_parameter_overrides();
+    const auto override_it = overrides.find(name);
+    if (override_it != overrides.end() &&
+        override_it->second.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
+      const auto as_double = static_cast<double>(override_it->second.get<std::int64_t>());
+      value = node.declare_parameter<double>(name, as_double, descriptor, /*ignore_override=*/true);
+    } else {
+      value = node.declare_parameter<double>(name, value, descriptor);
+    }
+  }
+}
+
+// The config.json of dump_results: every field of the table, by name.
+nlohmann::json configToJson(const LIO::Config& config) {
+  nlohmann::json json = nlohmann::json::object();
+  cio_lio::core::visitConfigFields(
+      [&](const auto& field) { json[std::string(field.name)] = config.*field.member; });
+  return json;
+}
+} // namespace
 
 namespace cio_lio::ros {
 
@@ -141,53 +160,9 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
     map_publish_thead = std::jthread([this]() { publish_map_loop(); });
   }
 
-  // lio params
+  // lio params: every field of LIO::Config, from the one table (lio_config_fields.hpp, Task 91)
   core::LIO::Config lio_config{};
-  lio_config.deskew = node->declare_parameter<bool>("deskew", lio_config.deskew);
-  lio_config.voxel_size = node->declare_parameter<double>("voxel_size", lio_config.voxel_size);
-  lio_config.max_range = node->declare_parameter<double>("max_range", lio_config.max_range);
-  lio_config.min_range = node->declare_parameter<double>("min_range", lio_config.min_range);
-  lio_config.convergence_criterion =
-      node->declare_parameter<double>("convergence_criterion", lio_config.convergence_criterion);
-  lio_config.max_num_threads =
-      static_cast<int>(node->declare_parameter<int>("max_num_threads", lio_config.max_num_threads));
-  lio_config.initialization_phase =
-      node->declare_parameter<bool>("initialization_phase", lio_config.initialization_phase);
-  lio_config.max_pose_delta = node->declare_parameter<double>("max_pose_delta", lio_config.max_pose_delta);
-  lio_config.preprocess_voxel_size =
-      node->declare_parameter<double>("preprocess_voxel_size", lio_config.preprocess_voxel_size);
-  lio_config.icp_voxel_multiplier =
-      node->declare_parameter<int>("icp_voxel_multiplier", lio_config.icp_voxel_multiplier);
-  lio_config.residual_sigma =
-      node->declare_parameter<double>("residual_sigma", lio_config.residual_sigma);
-  lio_config.quad_n_cls =
-      node->declare_parameter<double>("quad_n_cls", lio_config.quad_n_cls);
-  lio_config.quad_n_ratio = node->declare_parameter<double>("quad_n_ratio", lio_config.quad_n_ratio);
-  lio_config.map_min_scans =
-      node->declare_parameter<int>("map_min_scans", lio_config.map_min_scans);
-  lio_config.quad_n_robust = node->declare_parameter<double>("quad_n_robust", lio_config.quad_n_robust);
-  lio_config.pose_cov = node->declare_parameter<bool>("pose_cov", lio_config.pose_cov);
-  lio_config.pose_cov_sigma = node->declare_parameter<double>("pose_cov_sigma", lio_config.pose_cov_sigma);
-  lio_config.pose_cov_dt_sigma = node->declare_parameter<double>("pose_cov_dt_sigma", lio_config.pose_cov_dt_sigma);
-  lio_config.imu_gyro_noise_density = node->declare_parameter<double>("imu_gyro_noise_density", lio_config.imu_gyro_noise_density);
-  lio_config.imu_acc_noise_density = node->declare_parameter<double>("imu_acc_noise_density", lio_config.imu_acc_noise_density);
-  lio_config.imu_gyro_bias_sigma = node->declare_parameter<double>("imu_gyro_bias_sigma", lio_config.imu_gyro_bias_sigma);
-  lio_config.pose_cov_window_short =
-      node->declare_parameter<int>("pose_cov_window_short", lio_config.pose_cov_window_short);
-  lio_config.pose_cov_window_long =
-      node->declare_parameter<int>("pose_cov_window_long", lio_config.pose_cov_window_long);
-  lio_config.pose_cov_drift_trans =
-      node->declare_parameter<double>("pose_cov_drift_trans", lio_config.pose_cov_drift_trans);
-  lio_config.pose_cov_drift_roll = node->declare_parameter<double>("pose_cov_drift_roll", lio_config.pose_cov_drift_roll);
-  lio_config.pose_cov_drift_pitch =
-      node->declare_parameter<double>("pose_cov_drift_pitch", lio_config.pose_cov_drift_pitch);
-  lio_config.pose_cov_drift_yaw = node->declare_parameter<double>("pose_cov_drift_yaw", lio_config.pose_cov_drift_yaw);
-  lio_config.map_update_min_translation =
-      node->declare_parameter<double>("map_update_min_translation", lio_config.map_update_min_translation);
-  lio_config.map_update_min_rotation =
-      node->declare_parameter<double>("map_update_min_rotation", lio_config.map_update_min_rotation);
-  lio_config.velocity_filter_gain =
-      node->declare_parameter<double>("velocity_filter_gain", lio_config.velocity_filter_gain);
+  core::visitConfigFields([&](const auto& field) { declareConfigField(*node, field, lio_config); });
   m_lidar_reliable_qos = node->declare_parameter<bool>("lidar_reliable_qos", m_lidar_reliable_qos);
   init_truth_topic = node->declare_parameter<std::string>("init_truth_topic", init_truth_topic);
   if (!init_truth_topic.empty()) {
@@ -513,7 +488,7 @@ void BaseNode::dump_results_to_disk(const std::filesystem::path& results_dir, co
       std::cout << "Poses written to " << std::filesystem::absolute(output_file) << "\n";
     }
     // dump config
-    const nlohmann::json json_config = {{"config", lio->config}};
+    const nlohmann::json json_config = {{"config", configToJson(lio->config)}};
     const std::filesystem::path config_file = output_dir / "config.json";
     if (std::ofstream file(config_file); file.is_open()) {
       file << json_config.dump(4);

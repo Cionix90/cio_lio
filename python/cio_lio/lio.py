@@ -135,13 +135,12 @@ class LIO:
 
     def pose_covariance(self) -> np.ndarray:
         """return the 6x6 covariance of the last pose: body frame, right perturbation, order
-        [translation; rotation]. Zero unless config.pose_cov; pose_cov_cap * I for a scan that was not registered."""
+        [translation; rotation]. Zero unless config.pose_cov; 100 * I for a scan that was not registered."""
         return np.array(self._impl.pose_covariance())
 
     def last_pose_cov(self):
         """return the terms of the last scan's pose covariance (config.pose_cov): total, registration, deskew_imu,
-        drift_short / drift_long (the drift windows, with pose_cov_windows) and the diagnostics of pose_cov_debug,
-        each 6x6 matrix as a numpy array."""
+        drift_short / drift_long (the drift windows), each 6x6 matrix as a numpy array."""
         return self._impl.last_pose_cov
 
     def add_imu_measurement(

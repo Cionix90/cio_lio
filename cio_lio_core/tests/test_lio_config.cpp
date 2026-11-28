@@ -1,0 +1,150 @@
+// MIT License
+//
+// Copyright (c) 2026 Jacopo Cioni.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+// TASK.md Task 91: the parameter table of LIO::Config and LIO::Config::validate().
+
+#include "cio_lio_core/lio.hpp"
+#include "cio_lio_core/lio_config_fields.hpp"
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include <cmath>
+#include <limits>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+
+using cio_lio::core::LIO;
+using cio_lio::core::ParameterLevel;
+using cio_lio::core::visitConfigFields;
+using Catch::Matchers::ContainsSubstring;
+
+namespace {
+// The validate() message for a config, empty if it passes.
+std::string validationError(const LIO::Config& config) {
+  try {
+    config.validate();
+  } catch (const std::invalid_argument& error) {
+    return error.what();
+  }
+  return {};
+}
+} // namespace
+
+TEST_CASE("the table lists 30 distinct parameters, each with a description, whose defaults are in range",
+          "[lio_config]") {
+  std::set<std::string> names;
+  std::set<ParameterLevel> levels;
+  const LIO::Config defaults;
+  visitConfigFields([&](const auto& field) {
+    INFO(field.name);
+    REQUIRE(names.insert(std::string(field.name)).second);
+    REQUIRE_FALSE(field.description.empty());
+    levels.insert(field.level);
+    using Value = std::remove_cvref_t<decltype(defaults.*field.member)>;
+    if constexpr (!std::is_same_v<Value, bool>) {
+      REQUIRE(field.min <= field.max);
+      REQUIRE(defaults.*field.member >= field.min);
+      REQUIRE(defaults.*field.member <= field.max);
+    }
+  });
+  REQUIRE(names.size() == 30);
+  REQUIRE(levels.size() == 4);
+  REQUIRE(validationError(defaults).empty());
+}
+
+TEST_CASE("the table points every name at its own member", "[lio_config]") {
+  // Setting each field through the table to a distinct in-range value and reading them back by name catches two
+  // entries sharing a member.
+  LIO::Config config;
+  int index = 0;
+  visitConfigFields([&](const auto& field) {
+    using Value = std::remove_cvref_t<decltype(config.*field.member)>;
+    if constexpr (std::is_same_v<Value, bool>) {
+      config.*field.member = !(config.*field.member);
+    } else {
+      config.*field.member = field.max;
+    }
+    ++index;
+  });
+  const LIO::Config defaults;
+  visitConfigFields([&](const auto& field) {
+    INFO(field.name);
+    using Value = std::remove_cvref_t<decltype(config.*field.member)>;
+    if constexpr (std::is_same_v<Value, bool>) {
+      REQUIRE(config.*field.member == !(defaults.*field.member));
+    } else {
+      REQUIRE(config.*field.member == field.max);
+    }
+  });
+  REQUIRE(index == 30);
+}
+
+TEST_CASE("validate() rejects a value outside its range, naming the parameter", "[lio_config]") {
+  LIO::Config config;
+  config.icp_voxel_multiplier = 0;
+  REQUIRE_THAT(validationError(config), ContainsSubstring("icp_voxel_multiplier"));
+
+  config = LIO::Config{};
+  config.velocity_filter_gain = 1.5;
+  REQUIRE_THAT(validationError(config), ContainsSubstring("velocity_filter_gain"));
+
+  config = LIO::Config{};
+  config.voxel_size = std::numeric_limits<double>::quiet_NaN();
+  REQUIRE_THAT(validationError(config), ContainsSubstring("voxel_size"));
+
+  config = LIO::Config{};
+  config.max_num_threads = -1;
+  REQUIRE_THAT(validationError(config), ContainsSubstring("max_num_threads"));
+}
+
+TEST_CASE("validate() rejects min_range >= max_range", "[lio_config]") {
+  LIO::Config config;
+  config.min_range = 10.0;
+  config.max_range = 10.0;
+  REQUIRE_THAT(validationError(config), ContainsSubstring("min_range"));
+  config.max_range = 10.5;
+  REQUIRE(validationError(config).empty());
+}
+
+TEST_CASE("the LIO constructor validates its configuration", "[lio_config]") {
+  LIO::Config config;
+  config.preprocess_voxel_size = 0.0;
+  REQUIRE_THROWS_AS(LIO(config), std::invalid_argument);
+}
+
+TEST_CASE("the standard configuration (ros_default.yaml) is valid", "[lio_config]") {
+  LIO::Config config;
+  config.voxel_size = 0.5;
+  config.convergence_criterion = 1e-4;
+  config.max_num_threads = 2;
+  config.initialization_phase = true;
+  config.preprocess_voxel_size = 0.25;
+  config.icp_voxel_multiplier = 4;
+  config.quad_n_ratio = 20.0;
+  config.map_update_min_translation = 0.2;
+  config.map_update_min_rotation = 2.0;
+  config.pose_cov = true;
+  config.pose_cov_drift_trans = 1e-3;
+  config.pose_cov_drift_pitch = 2.618e-5;
+  REQUIRE(validationError(config).empty());
+}

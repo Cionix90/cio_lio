@@ -31,6 +31,7 @@
 // enters the map at the file's pose for its stamp (LIO world and body frame) instead of the estimated one.
 
 #include "cio_lio_core/lio.hpp"
+#include "cio_lio_core/lio_config_fields.hpp"
 #include "cio_lio_core/process_timestamps.hpp"
 #include "cio_lio_ros/base_node.hpp"
 #include "cio_lio_ros/utils/point_cloud_read.hpp"
@@ -59,6 +60,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -137,47 +139,26 @@ namespace {
 
     using Setter = std::function<void(LIO::Config&, const std::string&)>;
 
+    template <typename T>
+    T parseValue(const std::string& value) {
+        if constexpr (std::is_same_v<T, bool>) {
+            return parseBool(value);
+        } else if constexpr (std::is_same_v<T, int>) {
+            return std::stoi(value);
+        } else {
+            return std::stod(value);
+        }
+    }
+
+    // Task 91: one key:=value setter per LIO::Config field, from the table of lio_config_fields.hpp.
     std::map<std::string, Setter> configSetters() {
         std::map<std::string, Setter> setters;
-        auto flag = [&](const std::string& name, bool LIO::Config::* field) {
-            setters[name] = [field](LIO::Config& c, const std::string& v) { c.*field = parseBool(v); };
-        };
-        auto real = [&](const std::string& name, double LIO::Config::* field) {
-            setters[name] = [field](LIO::Config& c, const std::string& v) { c.*field = std::stod(v); };
-        };
-        auto integer = [&](const std::string& name, int LIO::Config::* field) {
-            setters[name] = [field](LIO::Config& c, const std::string& v) { c.*field = std::stoi(v); };
-        };
-        flag("deskew", &LIO::Config::deskew);
-        real("voxel_size", &LIO::Config::voxel_size);
-        real("max_range", &LIO::Config::max_range);
-        real("min_range", &LIO::Config::min_range);
-        real("convergence_criterion", &LIO::Config::convergence_criterion);
-        integer("max_num_threads", &LIO::Config::max_num_threads);
-        flag("initialization_phase", &LIO::Config::initialization_phase);
-        real("max_pose_delta", &LIO::Config::max_pose_delta);
-        real("preprocess_voxel_size", &LIO::Config::preprocess_voxel_size);
-        integer("icp_voxel_multiplier", &LIO::Config::icp_voxel_multiplier);
-        real("residual_sigma", &LIO::Config::residual_sigma);
-        real("quad_n_cls", &LIO::Config::quad_n_cls);
-        real("quad_n_ratio", &LIO::Config::quad_n_ratio);
-        integer("map_min_scans", &LIO::Config::map_min_scans);
-        real("quad_n_robust", &LIO::Config::quad_n_robust);
-        flag("pose_cov", &LIO::Config::pose_cov);
-        real("pose_cov_sigma", &LIO::Config::pose_cov_sigma);
-        real("pose_cov_dt_sigma", &LIO::Config::pose_cov_dt_sigma);
-        real("imu_gyro_noise_density", &LIO::Config::imu_gyro_noise_density);
-        real("imu_acc_noise_density", &LIO::Config::imu_acc_noise_density);
-        real("imu_gyro_bias_sigma", &LIO::Config::imu_gyro_bias_sigma);
-        integer("pose_cov_window_short", &LIO::Config::pose_cov_window_short);
-        integer("pose_cov_window_long", &LIO::Config::pose_cov_window_long);
-        real("pose_cov_drift_trans", &LIO::Config::pose_cov_drift_trans);
-        real("pose_cov_drift_roll", &LIO::Config::pose_cov_drift_roll);
-        real("pose_cov_drift_pitch", &LIO::Config::pose_cov_drift_pitch);
-        real("pose_cov_drift_yaw", &LIO::Config::pose_cov_drift_yaw);
-        real("map_update_min_translation", &LIO::Config::map_update_min_translation);
-        real("map_update_min_rotation", &LIO::Config::map_update_min_rotation);
-        real("velocity_filter_gain", &LIO::Config::velocity_filter_gain);
+        cio_lio::core::visitConfigFields([&](const auto& field) {
+            using Value = std::remove_cvref_t<decltype(LIO::Config{}.*field.member)>;
+            setters[std::string(field.name)] = [member = field.member](LIO::Config& config, const std::string& value) {
+                config.*member = parseValue<Value>(value);
+            };
+        });
         return setters;
     }
 

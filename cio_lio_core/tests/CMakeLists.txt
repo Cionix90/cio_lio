@@ -25,6 +25,7 @@ add_executable(cio_lio_core_tests)
 compat_target_sources(
   cio_lio_core_tests
   PRIVATE test_process_timestamps.cpp
+          test_lio_config.cpp
           test_preprocess_scan.cpp
           test_imu_integration.cpp
           test_imu_preintegration.cpp

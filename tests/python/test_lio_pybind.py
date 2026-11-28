@@ -1,5 +1,8 @@
+import dataclasses
+
 import pytest
 
+from cio_lio.cio_lio_core_pybind import _LIOConfig
 from cio_lio.lio import LIO, LIOConfig
 
 
@@ -24,74 +27,48 @@ def test_lio_init_with_config():
     assert lio_obj is not None
 
 
-def test_lioconfig_use_first_wins_reduce():
-    config = LIOConfig(use_first_wins_reduce=True)
-    assert config.use_first_wins_reduce is True
+def test_lioconfig_mirrors_the_cpp_table():
+    # Task 91: the dataclass is generated from the C++ parameter table: same 30 names in the same order, the C++
+    # defaults, and every name a property of the C++ config.
+    names = [name for name, _level, _description in _LIOConfig.fields()]
+    assert len(names) == 30
+    assert [config_field.name for config_field in dataclasses.fields(LIOConfig)] == names
+    defaults = _LIOConfig()
+    config = LIOConfig()
+    for name in names:
+        assert getattr(config, name) == getattr(defaults, name)
+    levels = {level for _name, level, _description in _LIOConfig.fields()}
+    assert levels == {"platform", "tuning", "expert", "experimental"}
+    # The removed options are gone (TASK.md Task 91, step 0).
+    for removed in ("max_points_per_voxel", "use_decoupled_downsampling", "single_cell_search", "pose_cov_debug"):
+        assert removed not in names
+        with pytest.raises(TypeError):
+            LIOConfig(**{removed: True})
 
-    config.use_first_wins_reduce = False
-    assert config.use_first_wins_reduce is False
+
+def test_lioconfig_round_trip_to_pybind():
+    config = LIOConfig(preprocess_voxel_size=0.25, icp_voxel_multiplier=4, pose_cov=True, quad_n_ratio=20.0,
+                       map_update_min_translation=0.2, map_update_min_rotation=2.0, velocity_filter_gain=0.7,
+                       pose_cov_drift_trans=1e-3, pose_cov_drift_pitch=2.6e-5)
+    cpp_config = config.to_pybind()
+    for config_field in dataclasses.fields(LIOConfig):
+        assert getattr(cpp_config, config_field.name) == getattr(config, config_field.name)
 
 
-def test_lioconfig_use_decoupled_downsampling():
-    config = LIOConfig(use_decoupled_downsampling=True, preprocess_voxel_size=0.25, icp_voxel_multiplier=4)
-    assert config.use_decoupled_downsampling is True
-    assert config.preprocess_voxel_size == 0.25
-    assert config.icp_voxel_multiplier == 4
-
-    config.use_decoupled_downsampling = False
-    assert config.use_decoupled_downsampling is False
-
-
-def test_lio_init_with_decoupled_downsampling():
-    config = LIOConfig(use_decoupled_downsampling=True, preprocess_voxel_size=0.25, icp_voxel_multiplier=4,
-                        use_first_wins_reduce=True)
-    lio_obj = LIO(config)
-    assert lio_obj is not None
+def test_lioconfig_validate_rejects_out_of_range_values():
+    LIOConfig(preprocess_voxel_size=0.25, icp_voxel_multiplier=4).to_pybind().validate()
+    with pytest.raises(ValueError, match="icp_voxel_multiplier"):
+        LIOConfig(icp_voxel_multiplier=0).to_pybind().validate()
+    with pytest.raises(ValueError, match="min_range"):
+        LIOConfig(min_range=10.0, max_range=5.0).to_pybind().validate()
+    # The LIO constructor validates as well.
+    with pytest.raises(ValueError, match="velocity_filter_gain"):
+        LIO(LIOConfig(velocity_filter_gain=1.5))
 
 
 def test_pose_covariance_exposed():
-    # Task 73: the final level's options reach the C++ config, and the covariance of the last pose and its terms
-    # read as 6x6 numpy arrays (all zero before the first scan).
-    config = LIOConfig(pose_cov=True, pose_cov_imu=True, pose_cov_windows=True)
-    assert config.pose_cov_debug is False
-    # Task 75: the windows' systematic drift, off by default.
-    assert config.pose_cov_drift_trans == 0.0 and config.pose_cov_drift_pitch == 0.0
-    config.pose_cov_drift_trans = 1e-3
-    config.pose_cov_drift_pitch = 2.6e-5
-    cpp_config = config.to_pybind()
-    assert cpp_config.pose_cov_drift_trans == 1e-3 and cpp_config.pose_cov_drift_pitch == 2.6e-5
-    assert cpp_config.pose_cov_drift_roll == 0.0 and cpp_config.pose_cov_drift_yaw == 0.0
-    # Task 81: the alignment sector in the map, off by default.
-    assert cpp_config.map_alignment_sector is False and cpp_config.map_alignment_sector_scale == 1.0
-    config.map_alignment_sector = True
-    config.map_alignment_sector_scale = 5.0
-    cpp_config = config.to_pybind()
-    assert cpp_config.map_alignment_sector is True and cpp_config.map_alignment_sector_scale == 5.0
-    # Task 83: viewpoint gate on the map update and end-of-interval velocity, off by default.
-    assert cpp_config.map_update_min_translation == 0.0 and cpp_config.map_update_min_rotation == 0.0
-    assert cpp_config.velocity_end_of_interval is False
-    config.map_update_min_translation = 0.15
-    config.map_update_min_rotation = 2.0
-    config.velocity_end_of_interval = True
-    cpp_config = config.to_pybind()
-    assert cpp_config.map_update_min_translation == 0.15 and cpp_config.map_update_min_rotation == 2.0
-    assert cpp_config.velocity_end_of_interval is True
-    # Task 87: velocity filter, off (gain 1) by default.
-    assert cpp_config.velocity_filter_gain == 1.0
-    config.velocity_filter_gain = 0.3
-    assert config.to_pybind().velocity_filter_gain == 0.3
-    assert cpp_config.map_update_warmup_scans == 0
-    config.map_update_warmup_scans = 5
-    assert config.to_pybind().map_update_warmup_scans == 5
-    # Task 85: second eigenvalue condition for planes, off by default.
-    assert cpp_config.quad_n_cls_second == 0.0
-    config.quad_n_cls_second = 0.03
-    cpp_config = config.to_pybind()
-    assert cpp_config.quad_n_cls_second == 0.03
-    assert cpp_config.quad_n_ratio == 0.0
-    config.quad_n_ratio = 20.0
-    cpp_config = config.to_pybind()
-    assert cpp_config.quad_n_ratio == 20.0
+    # Task 73: the covariance of the last pose and its terms read as 6x6 numpy arrays (all zero before the first scan).
+    config = LIOConfig(pose_cov=True, preprocess_voxel_size=0.25, icp_voxel_multiplier=4)
     lio_obj = LIO(config)
     assert lio_obj.pose_covariance().shape == (6, 6)
     terms = lio_obj.last_pose_cov()

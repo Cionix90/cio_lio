@@ -23,6 +23,7 @@
  */
 
 #include "cio_lio_core/lio.hpp"
+#include "cio_lio_core/lio_config_fields.hpp"
 #include "cio_lio_core/process_timestamps.hpp"
 #include "stl_vector_eigen.hpp"
 #include <cmath>
@@ -48,38 +49,23 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
   // container types LIO's own bindings below rely on) to be registered first.
   py::module_::import("cio_lio.cio_lio_map_pybind");
 
-  py::class_<LIO::Config>(m, "_LIOConfig")
-      .def(py::init<>())
-      .def_readwrite("deskew", &LIO::Config::deskew)
-      .def_readwrite("voxel_size", &LIO::Config::voxel_size)
-      .def_readwrite("max_range", &LIO::Config::max_range)
-      .def_readwrite("min_range", &LIO::Config::min_range)
-      .def_readwrite("convergence_criterion", &LIO::Config::convergence_criterion)
-      .def_readwrite("max_num_threads", &LIO::Config::max_num_threads)
-      .def_readwrite("initialization_phase", &LIO::Config::initialization_phase)
-      .def_readwrite("max_pose_delta", &LIO::Config::max_pose_delta)
-      .def_readwrite("preprocess_voxel_size", &LIO::Config::preprocess_voxel_size)
-      .def_readwrite("icp_voxel_multiplier", &LIO::Config::icp_voxel_multiplier)
-      .def_readwrite("residual_sigma", &LIO::Config::residual_sigma)
-      .def_readwrite("quad_n_cls", &LIO::Config::quad_n_cls)
-      .def_readwrite("quad_n_ratio", &LIO::Config::quad_n_ratio)
-      .def_readwrite("map_min_scans", &LIO::Config::map_min_scans)
-      .def_readwrite("quad_n_robust", &LIO::Config::quad_n_robust)
-      .def_readwrite("pose_cov", &LIO::Config::pose_cov)
-      .def_readwrite("pose_cov_sigma", &LIO::Config::pose_cov_sigma)
-      .def_readwrite("pose_cov_dt_sigma", &LIO::Config::pose_cov_dt_sigma)
-      .def_readwrite("imu_gyro_noise_density", &LIO::Config::imu_gyro_noise_density)
-      .def_readwrite("imu_acc_noise_density", &LIO::Config::imu_acc_noise_density)
-      .def_readwrite("imu_gyro_bias_sigma", &LIO::Config::imu_gyro_bias_sigma)
-      .def_readwrite("pose_cov_window_short", &LIO::Config::pose_cov_window_short)
-      .def_readwrite("pose_cov_window_long", &LIO::Config::pose_cov_window_long)
-      .def_readwrite("pose_cov_drift_trans", &LIO::Config::pose_cov_drift_trans)
-      .def_readwrite("pose_cov_drift_roll", &LIO::Config::pose_cov_drift_roll)
-      .def_readwrite("pose_cov_drift_pitch", &LIO::Config::pose_cov_drift_pitch)
-      .def_readwrite("pose_cov_drift_yaw", &LIO::Config::pose_cov_drift_yaw)
-      .def_readwrite("map_update_min_translation", &LIO::Config::map_update_min_translation)
-      .def_readwrite("map_update_min_rotation", &LIO::Config::map_update_min_rotation)
-      .def_readwrite("velocity_filter_gain", &LIO::Config::velocity_filter_gain)
+  // Task 91: every LIO::Config field from the one table (lio_config_fields.hpp), with its description as docstring.
+  // fields() lists (name, level, description) in the table's order, for cio_lio.config.LIOConfig.
+  py::class_<LIO::Config> config_class(m, "_LIOConfig");
+  config_class.def(py::init<>());
+  visitConfigFields([&](const auto& field) {
+    // The table's strings are literals: data() is null-terminated and lives as long as the module.
+    config_class.def_readwrite(field.name.data(), field.member, field.description.data());
+  });
+  config_class.def_static("fields", [] {
+    py::list result;
+    visitConfigFields([&](const auto& field) {
+      result.append(py::make_tuple(std::string(field.name), std::string(toString(field.level)),
+                                   std::string(field.description)));
+    });
+    return result;
+  });
+  config_class.def("validate", &LIO::Config::validate);
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
   py::class_<LIO::ICPDebugInfo>(m, "_ICPDebugInfo")
@@ -103,7 +89,7 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
 #endif
 
   // Task 73: the pose covariance terms of the last scan (config.pose_cov). Body frame, right perturbation, [rho; phi]
-  // order; the matrices read as numpy arrays. registration_unweighted is filled only with pose_cov_debug.
+  // order; the matrices read as numpy arrays. registration_unweighted is filled only with LIO::pose_cov_diagnostics.
   py::class_<PoseCovarianceTerms>(m, "_PoseCovarianceTerms")
       .def_readonly("valid", &PoseCovarianceTerms::valid)
       .def_readonly("total", &PoseCovarianceTerms::total)

@@ -26,6 +26,7 @@
 #include "cio_lio_map/bonxai_local_map.hpp"
 #include "cio_lio_core/cloud_deskewing.hpp"
 #include "cio_lio_core/imu_preintegration.hpp"
+#include "cio_lio_core/lio_config_fields.hpp"
 #include "cio_lio_core/preprocess_scan.hpp"
 #include "cio_lio_core/profiler.hpp"
 #include "cio_lio_map/util.hpp"
@@ -44,7 +45,9 @@
 #include <iostream>
 #include <numeric>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_map>
 
 
@@ -75,6 +78,12 @@ inline void transform_points(const Sophus::SE3d& T, Vector3dVector& points) {
 
 using LinearSystem = std::tuple<Eigen::Matrix6d, Eigen::Vector6d, double>;
 using CountedLinearSystem = std::tuple<Eigen::Matrix6d, Eigen::Vector6d, double, int>;
+
+// The configuration, once validate() has accepted it: LIO's first member is initialized from this, before the map.
+const LIO::Config& validated(const LIO::Config& config) {
+  config.validate();
+  return config;
+}
 
 // Configures the process-wide cell model (CovarianceInformedCell::setModelConfig) and returns the map
 // configuration.
@@ -249,8 +258,28 @@ inline Sophus::SO3d align_accel_to_z_world(const Eigen::Vector3d& accel) {
 // ==========================
 
 namespace cio_lio::core {
+    void LIO::Config::validate() const {
+    visitConfigFields([this](const auto& field) {
+        const auto value = this->*field.member;
+        if constexpr (!std::is_same_v<std::remove_cv_t<decltype(value)>, bool>) {
+            // Written so that a NaN fails too.
+            if (!(value >= field.min && value <= field.max)) {
+                std::ostringstream message;
+                message << "LIO::Config: " << field.name << " = " << value << " is outside [" << field.min << ", "
+                        << field.max << "] (" << field.description << ")";
+                throw std::invalid_argument(message.str());
+            }
+        }
+    });
+    if (!(min_range < max_range)) {
+        std::ostringstream message;
+        message << "LIO::Config: min_range (" << min_range << ") must be smaller than max_range (" << max_range << ")";
+        throw std::invalid_argument(message.str());
+    }
+    }
+
     LIO::LIO(const Config& config_)
-        : config(config_), map(configure_map(config_)),
+        : config(validated(config_)), map(configure_map(config_)),
           m_drift_short{config_.pose_cov ? config_.pose_cov_window_short : 0, drift_rates(config_)},
           m_drift_long{config_.pose_cov ? config_.pose_cov_window_long : 0, drift_rates(config_)} {
     // Pin TBB's worker pool to config.max_num_threads (0 = leave at TBB default).

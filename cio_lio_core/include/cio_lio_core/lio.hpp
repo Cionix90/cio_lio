@@ -71,6 +71,11 @@ namespace cio_lio::core  {
         double pose_cov_drift_roll = 0.0;
         double pose_cov_drift_pitch = 0.0;
         double pose_cov_drift_yaw = 0.0;
+
+        /** Throws std::invalid_argument, naming the parameter and its value, if a field is outside the range of
+         *  lio_config_fields.hpp or the fields contradict each other (min_range >= max_range). LIO's constructor
+         *  calls it. */
+        void validate() const;
     };
     /** Configuration parameters. */
   Config config;
