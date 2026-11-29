@@ -169,15 +169,11 @@ Contributors to this fork: [Jacopo Cioni](https://github.com/Cionix90) ([contrib
 ## Acknowledgements
 
 <details>
-<summary>RKO-LIO, KISS-ICP, Kinematic-ICP, Bonxai, GLIM, IMU preintegration, Odyssey and Newer College datasets, PlotJuggler, Rerun</summary>
+<summary>RKO-LIO, KISS-ICP, Kinematic-ICP, Bonxai, Odyssey and Newer College datasets, PlotJuggler, Rerun</summary>
 
 This package started as a fork of [RKO-LIO](https://github.com/PRBonn/rko_lio), which is itself inspired by and would not have been possible without the work of [KISS-ICP](https://github.com/PRBonn/kiss-icp) and [Kinematic-ICP](https://github.com/PRBonn/kinematic-icp).
 
 The covariance-informed local map added in this fork is built on top of [Bonxai](https://github.com/facontidavide/Bonxai).
-
-Part of the scan preprocessing was designed after studying [GLIM](https://github.com/koide3/glim) (K. Koide et al., "GLIM: 3D Range-Inertial Localization and Mapping with GPU-Accelerated Scan Matching Factors", Robotics and Autonomous Systems, 2024, [arXiv:2407.10344](https://arxiv.org/abs/2407.10344)), for example the range clipping before the downsampling; no GLIM code is used.
-
-The IMU preintegration of the deskew follows C. Forster, L. Carlone, F. Dellaert and D. Scaramuzza, "On-Manifold Preintegration for Real-Time Visual-Inertial Odometry", IEEE Transactions on Robotics, 2017 ([arXiv:1512.02363](https://arxiv.org/abs/1512.02363)); an optional test checks it against GTSAM's `PreintegratedImuMeasurements`.
 
 The standard configuration was validated on the [Odyssey dataset](https://odyssey.uni-goettingen.de/) (A. Kurda, S. Steuernagel, L. Jung, M. Baum, [arXiv:2512.14428](https://arxiv.org/abs/2512.14428)) and on the [Newer College dataset](https://ori-drs.github.io/newer-college-dataset/) (L. Zhang, M. Camurri, D. Wisth, M. Fallon, "Multi-Camera LiDAR Inertial Extension to the Newer College Dataset", [arXiv:2112.08854](https://arxiv.org/abs/2112.08854)).
 
