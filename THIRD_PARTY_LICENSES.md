@@ -26,7 +26,7 @@ Besides the source files listed below, the parts of the repository without a lic
 License as well, together with the CIO-LIO modifications under Apache-2.0.
 
 <details>
-<summary>Source files derived from RKO-LIO (79)</summary>
+<summary>Source files derived from RKO-LIO (78)</summary>
 
 - `.cmake-format.py`
 - `cio_lio/CMakeLists.txt`
@@ -59,7 +59,6 @@ License as well, together with the CIO-LIO modifications under Apache-2.0.
 - `cio_lio_map/cmake/dependencies/eigen/eigen.cmake`
 - `cio_lio_map/cmake/dependencies/sophus/sophus.cmake`
 - `cio_lio_map/cmake/dependencies/tbb/tbb.cmake`
-- `cio_lio_map/cmake/dependencies/tsl_robin/tsl_robin.cmake`
 - `cio_lio_map/cmake/mock_find_package.cmake`
 - `cio_lio_map/include/cio_lio_map/util.hpp`
 - `cio_lio_map/tests/CMakeLists.txt`
@@ -227,7 +226,6 @@ nlohmann_json and Eigen are also kept next to their fetch scripts in `cio_lio_*/
 | [Eigen](https://eigen.tuxfamily.org) (5.0.1) | MPL-2.0 | everything: linear algebra |
 | [Sophus](https://github.com/strasdat/Sophus) (1.22.10 / 1.24.6) | MIT | everything: SE(3) / SO(3) |
 | [oneTBB](https://github.com/uxlfoundation/oneTBB) (2023.0.0) | Apache-2.0 | `cio_lio_map`, `cio_lio_core`: parallel ICP, map update, pose covariance |
-| [tsl::robin-map](https://github.com/Tessil/robin-map) (1.4.0) | MIT | Bonxai's internal grid |
 | [nlohmann/json](https://github.com/nlohmann/json) (3.12.0) | MIT | `cio_lio_ros`: configuration and results dump |
 | [Catch2](https://github.com/catchorg/Catch2) (3.6.0) | BSL-1.0 | C++ tests only |
 | [GTSAM](https://github.com/borglab/gtsam) (4.2) | BSD | optional test only (`CIO_LIO_CORE_BUILD_GTSAM_VALIDATION_TEST`, off by default) |
