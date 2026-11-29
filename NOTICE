@@ -1,0 +1,29 @@
+CIO-LIO
+Copyright (c) 2026 Jacopo Cioni
+
+Licensed under the Apache License, Version 2.0 (see the LICENSE file).
+
+This product is a fork of RKO-LIO (https://github.com/PRBonn/rko_lio), released under the
+MIT License, Copyright (c) 2025-2026 Meher V.R. Malladi. Substantial portions of its source
+code, build system, launch file, Python package, tests, CI workflows and documentation are
+derived from RKO-LIO. Those portions remain available under the MIT License: its text and
+copyright notice are reproduced in THIRD_PARTY_LICENSES.md and in the header of every derived
+source file.
+
+This product includes software derived from:
+
+  - KISS-ICP (https://github.com/PRBonn/kiss-icp), MIT License,
+    Copyright (c) 2022 Ignacio Vizzo, Tiziano Guadagnino, Benedikt Mersch, Cyrill Stachniss,
+    Copyright (c) 2024 Tiziano Guadagnino, Benedikt Mersch, Ignacio Vizzo, Cyrill Stachniss:
+    voxel downsampling, ROS point cloud writing, ROS bag reading (through RKO-LIO).
+  - Open3D (http://www.open3d.org), MIT License, Copyright (c) 2018-2021 www.open3d.org:
+    python/pybind/stl_vector_eigen.hpp (through RKO-LIO).
+
+This product uses, as a git submodule (cio_lio_map/Bonxai, not modified):
+
+  - Bonxai (https://github.com/facontidavide/Bonxai), Mozilla Public License 2.0,
+    Copyright Contributors to the Bonxai Project (with parts Copyright Contributors to the
+    OpenVDB Project). Its license is in cio_lio_map/Bonxai/LICENSE.
+
+The complete list of the components CIO-LIO uses (included code, submodule, C++, ROS 2 and
+Python dependencies, test-only dependencies), with their licenses, is in THIRD_PARTY_LICENSES.md.

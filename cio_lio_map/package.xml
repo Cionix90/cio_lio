@@ -4,7 +4,7 @@
   <version>0.2.0</version>
   <description>Bonxai-based voxel local map and cell types used by cio_lio's LiDAR-Inertial odometry.</description>
   <maintainer email="cionix90@gmail.com">Jacopo Cioni</maintainer>
-  <license>MIT</license>
+  <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 

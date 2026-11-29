@@ -1,3 +1,7 @@
+// Modifications Copyright (c) 2026 Jacopo Cioni, licensed under the Apache License, Version 2.0
+// (http://www.apache.org/licenses/LICENSE-2.0). SPDX-License-Identifier: Apache-2.0 AND MIT
+// The original code, received through RKO-LIO (https://github.com/PRBonn/rko_lio), is under its own license:
+//
 // MIT License
 //
 // Copyright (c) 2022 Ignacio Vizzo, Tiziano Guadagnino, Benedikt Mersch, Cyrill

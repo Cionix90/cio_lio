@@ -182,4 +182,10 @@ Additionally, this project uses and relies heavily on, either in the package its
 
 ## License
 
-This project is free software made available under the MIT license. For details, see the [LICENSE](LICENSE) file.
+CIO-LIO is licensed under the [Apache License 2.0](LICENSE), Copyright (c) 2026 Jacopo Cioni.
+
+It is a fork of [RKO-LIO](https://github.com/PRBonn/rko_lio) (MIT License, Copyright (c) 2025-2026 Meher V.R. Malladi), and the portions derived from it stay available under its MIT License. It also contains code from [KISS-ICP](https://github.com/PRBonn/kiss-icp) and [Open3D](http://www.open3d.org) (MIT), received through RKO-LIO, and uses [Bonxai](https://github.com/facontidavide/Bonxai) (MPL-2.0) as a git submodule.
+
+- **[NOTICE](NOTICE)** holds the attributions.
+- **[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)** lists every component (included code, submodule, C++, ROS 2 and Python dependencies), with its license and the full text of the MIT licenses of the included code.
+- **Source files:** each one states its own licenses in its header (`SPDX-License-Identifier`).
