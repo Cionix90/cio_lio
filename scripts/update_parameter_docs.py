@@ -11,11 +11,12 @@
 # on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for
 # the specific language governing permissions and limitations under the License.
 
-"""Writes the odometry parameter tables into README.md and docs/pages/config.rst.
+"""Writes the odometry parameter tables into README.md and docs/pages/config.md.
 
 The tables come from cio_lio_parameters (cio_lio_ros), which prints cio_lio_core/lio_config_fields.hpp, the one
-definition of the parameters: the documentation is never edited by hand between the markers. docs/pages/config.rst
-gets every parameter; README.md only the platform ones (the ones a new sensor setup sets), without the Level column.
+definition of the parameters, as a Markdown table: the documentation is never edited by hand between the markers.
+docs/pages/config.md gets every parameter; README.md only the platform ones (the ones a new sensor setup sets),
+without the Level column.
 
 usage: scripts/update_parameter_docs.py [--bin <path to cio_lio_parameters>] [--check]
        --bin    default: $(ros2 pkg prefix cio_lio_ros)/lib/cio_lio_ros/cio_lio_parameters
@@ -50,10 +51,10 @@ def every_row(table):
     return table
 
 
-# (file, table format, filter, begin marker, end marker)
+# (file, filter, begin marker, end marker)
 TARGETS = [
-    (ROOT / "README.md", "markdown", platform_only, "<!-- parameters:begin", "<!-- parameters:end -->"),
-    (ROOT / "docs" / "pages" / "config.rst", "rst", every_row, ".. parameters:begin", ".. parameters:end"),
+    (ROOT / "README.md", platform_only, "<!-- parameters:begin", "<!-- parameters:end -->"),
+    (ROOT / "docs" / "pages" / "config.md", every_row, "<!-- parameters:begin", "<!-- parameters:end -->"),
 ]
 
 
@@ -77,11 +78,11 @@ def main():
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     binary = args.bin or default_binary()
+    every_parameter = subprocess.run([str(binary)], check=True, capture_output=True, text=True).stdout
     stale = []
-    for path, fmt, keep, begin, end in TARGETS:
-        table = keep(subprocess.run([str(binary), fmt], check=True, capture_output=True, text=True).stdout)
+    for path, keep, begin, end in TARGETS:
         text = path.read_text()
-        updated = replace_block(text, begin, end, table, path)
+        updated = replace_block(text, begin, end, keep(every_parameter), path)
         if updated != text:
             stale.append(path)
             if not args.check:

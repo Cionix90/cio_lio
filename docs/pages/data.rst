@@ -56,5 +56,5 @@ I try to handle the different ways drivers encode per-point timestamps automatic
 The heuristic is at `cio_lio_core/src/process_timestamps.cpp <https://github.com/Cionix90/cio_lio/blob/master/cio_lio_core/src/process_timestamps.cpp>`_.
 
 If the heuristic can't classify your data, the system throws a ``Runtime Error: TimestampProcessingConfig does not cover this particular case of data``.
-You can override the behaviour via the ``timestamps:`` block in your config (Python) or the ``lidar_timestamps.*`` parameters (ROS) -- see :ref:`Configuring -> LiDAR per-point timestamps <config-lidar-timestamps>`.
+You can override the behaviour via the ``timestamps:`` block in your config (Python) or the ``lidar_timestamps.*`` parameters (ROS) -- see "LiDAR per-point timestamps" in :doc:`config`.
 And if your sensor is different and you think the heuristic should handle it, please open an issue (or a PR).

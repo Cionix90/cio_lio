@@ -103,7 +103,10 @@ pkgs_to_mock = [
     "cio_lio.dataloaders.utils",
 ]
 
-extensions = ["sphinx.ext.napoleon"]
+# The pages the README links to (pages/config.md, pages/benchmark.md) are Markdown, so that GitHub shows them whole;
+# MyST reads them here, and its heading anchors are the ones GitHub makes (#ros-node-parameters, ...).
+extensions = ["sphinx.ext.napoleon", "myst_parser"]
+myst_heading_anchors = 3
 
 import os
 import subprocess

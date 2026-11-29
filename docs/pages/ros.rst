@@ -159,7 +159,7 @@ Per-point timestamps
 ^^^^^^^^^^^^^^^^^^^^
 
 If start-up stops with ``TimestampProcessingConfig does not cover this particular case of data``, set the overrides
-of :ref:`config-lidar-timestamps` (``lidar_timestamps.multiplier_to_seconds``, ``lidar_timestamps.force_absolute``,
+of "LiDAR per-point timestamps" in :doc:`config` (``lidar_timestamps.multiplier_to_seconds``, ``lidar_timestamps.force_absolute``,
 ``lidar_timestamps.force_relative``).
 
 References
