@@ -149,9 +149,11 @@ pacing (``skip_to_time:=`` skips ahead).
 .. note::
    For benchmarks, ``cio_lio_bench <bag_dir> <config.yaml> <out_prefix> [start:=s] [scans:=n]
    [<parameter>:=<value> ...]`` replays a bag without ROS communication, one scan after the other, so that two runs
-   on the same bag give the same trajectory. It writes the trajectory (TUM), per-scan timings and covariances. When
-   replaying a bag online with ``ros2 bag play``, ``-d 3`` lets discovery complete before the first messages, which
-   could otherwise be lost.
+   on the same bag give the same trajectory. It writes the trajectory (TUM), per-scan timings and covariances. The
+   offline mode above reads every message too and gives the bench's trajectory. Replaying a bag online with
+   ``ros2 bag play`` is not repeatable: the IMU subscription is best effort (sensor-data QoS), so some IMU messages
+   can be lost, at the start and during the run. ``-d 3`` lets discovery complete before the first messages, which
+   reduces the loss at the start but does not remove it.
 
 Per-point timestamps
 ^^^^^^^^^^^^^^^^^^^^

@@ -155,7 +155,8 @@ cio_lio -v /path/to/data      # a folder of ROS 1 *.bag files or a ROS 2 bag (me
 ## Reproducibility
 
 - **Same data, same result.** Given the same input, cio_lio gives the same trajectory: two bench runs are bit-identical at 1 thread and agree to 1e-9 m at 2 threads.
-- **Online runs.** They can still differ, because of what reaches the node. `ros2 bag play` may lose the first IMU messages before discovery completes; `ros2 bag play -d 3` avoids it. A moving start makes the estimate depend on exactly which samples the first scan interval held (TASK.md Task 96 in the development workspace).
+- **Offline node.** `mode:=offline` reads every message of the bag and gives the bench's trajectory: use it to compare two versions.
+- **Online runs.** They can differ, because of what reaches the node. The IMU subscription is best effort (sensor-data QoS), so on a bag replay some IMU messages can be lost, at the start and during the run; `ros2 bag play -d 3` reduces the loss at the start but does not remove it. With a moving start, the estimate depends on which samples the first scan interval held.
 
 ## Contributing
 
