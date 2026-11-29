@@ -217,7 +217,7 @@ MPL-2.0 too. Its text is in `cio_lio_map/Bonxai/LICENSE`.
 
 ## 3. C++ dependencies
 
-Linked, not included. Found on the system (rosdep), or downloaded by CMake when built with
+Not included in the repository. Found on the system (rosdep), or downloaded by CMake when built with
 `-DCIO_LIO_*_FETCH_CONTENT_DEPS=ON` (the version fetched in parentheses). The license texts of Sophus, oneTBB,
 nlohmann_json and Eigen are also kept next to their fetch scripts in `cio_lio_*/cmake/dependencies/`.
 
@@ -230,6 +230,104 @@ nlohmann_json and Eigen are also kept next to their fetch scripts in `cio_lio_*/
 | [Catch2](https://github.com/catchorg/Catch2) (3.6.0) | BSL-1.0 | C++ tests only |
 | [GTSAM](https://github.com/borglab/gtsam) (4.2) | BSD | optional test only (`CIO_LIO_CORE_BUILD_GTSAM_VALIDATION_TEST`, off by default) |
 | [pybind11](https://github.com/pybind/pybind11) | BSD-3-Clause | Python bindings |
+
+### In the binaries
+
+The Python wheels, and any binary build of the ROS packages, contain compiled code of some of these components:
+Bonxai, Eigen, Sophus and pybind11 (header-only, compiled in), oneTBB (linked statically: the fetch script builds it
+with `BUILD_SHARED_LIBS` off) and, in the ROS node only, nlohmann/json. The wheels carry this file next to `LICENSE`
+and `NOTICE`, so the notices go with the binaries.
+
+- **MPL-2.0 (Bonxai, Eigen), not modified.** Their source code is at https://github.com/facontidavide/Bonxai (the
+  submodule, commit `9525dba`) and https://gitlab.com/libeigen/eigen (tag `5.0.1` when fetched); the license text is
+  at https://mozilla.org/MPL/2.0/.
+- **Apache-2.0 (oneTBB).** The same license text as CIO-LIO's, in `LICENSE`.
+- **MIT and BSD-3-Clause (Sophus, nlohmann/json, pybind11).** Their texts follow.
+
+#### Sophus
+
+```text
+Copyright 2011-2017 Hauke Strasdat
+          2012-2017 Steven Lovegrove
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to
+deal in the Software without restriction, including without limitation the
+rights  to use, copy, modify, merge, publish, distribute, sublicense, and/or
+sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+```
+
+#### nlohmann/json
+
+```text
+MIT License
+
+Copyright (c) 2013-2025 Niels Lohmann
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+#### pybind11
+
+```text
+Copyright (c) 2016 Wenzel Jakob <wenzel.jakob@epfl.ch>, All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Please also refer to the file .github/CONTRIBUTING.md, which clarifies licensing of
+external contributions to this project including patches, pull requests, etc.
+```
 
 ## 4. ROS 2 dependencies (`cio_lio_ros`)
 
