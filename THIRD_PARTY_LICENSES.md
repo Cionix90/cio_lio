@@ -9,8 +9,9 @@ Each source file says which licenses apply to it in its first lines (`SPDX-Licen
 - `Apache-2.0`: written for CIO-LIO;
 - `Apache-2.0 AND MIT`: derived from RKO-LIO. The modifications are under Apache-2.0, and RKO-LIO's original code stays
   under its MIT License, whose notice the header reproduces;
-- KISS-ICP and Open3D notices: code received through RKO-LIO, under its original MIT License (with an Apache-2.0 note
-  when CIO-LIO modified it).
+- KISS-ICP and Open3D notices: code received through RKO-LIO, under its original MIT License. `MIT` when only the
+  namespace and the include paths were renamed; `Apache-2.0 AND MIT`, with an Apache-2.0 note, when CIO-LIO modified
+  the code.
 
 ## 1. Code included in this repository
 
@@ -25,7 +26,7 @@ Besides the source files listed below, the parts of the repository without a lic
 License as well, together with the CIO-LIO modifications under Apache-2.0.
 
 <details>
-<summary>Source files derived from RKO-LIO (82)</summary>
+<summary>Source files derived from RKO-LIO (79)</summary>
 
 - `.cmake-format.py`
 - `cio_lio/CMakeLists.txt`
@@ -116,9 +117,9 @@ License as well, together with the CIO-LIO modifications under Apache-2.0.
   its header)
 - `cio_lio_map/include/cio_lio_map/voxel_down_sample.hpp`: KISS-ICP, modified (the modifications are under Apache-2.0)
 - `cio_lio_map/src/voxel_down_sample.cpp`: KISS-ICP, modified (the modifications are under Apache-2.0)
-- `cio_lio_ros/include/cio_lio_ros/utils/point_cloud_write.hpp`: KISS-ICP
-- `cio_lio_ros/include/cio_lio_ros/utils/rosbag.hpp`: KISS-ICP
-- `cio_lio_ros/src/utils/point_cloud_write.cpp`: KISS-ICP
+- `cio_lio_ros/include/cio_lio_ros/utils/point_cloud_write.hpp`: KISS-ICP (namespace and include paths renamed)
+- `cio_lio_ros/include/cio_lio_ros/utils/rosbag.hpp`: KISS-ICP (namespace and include paths renamed)
+- `cio_lio_ros/src/utils/point_cloud_write.cpp`: KISS-ICP (namespace and include paths renamed)
 - `cio_lio_ros/src/utils/rosbag.cpp`: KISS-ICP, modified (the modifications are under Apache-2.0)
 - `python/pybind/stl_vector_eigen.hpp`: Open3D, modified (the modifications are under Apache-2.0)
 
