@@ -6,7 +6,7 @@ CIO-LIO is a fork of [RKO-LIO](https://github.com/PRBonn/rko_lio). Its local map
 
 - **The cell model.** With enough scans, a cell is a plane or a gaussian. The ICP asks each cell for its own contribution to the linear system: point-to-plane or Mahalanobis distance, with a Geman-McClure weight.
 - **Pose covariance.** Every scan also gets a pose covariance, published with the odometry.
-- **Packages.** The repository holds the C++ libraries (`cio_lio_map`, `cio_lio_core`), the ROS 2 node (`cio_lio_ros`) and a Python package. Two more repositories carry the message and the RViz display of the covariance map (`cio_lio_msgs`, `cio_lio_rviz`).
+- **Packages.** The repository holds the C++ libraries (`cio_lio_map`, `cio_lio_core`), the ROS 2 node (`cio_lio_ros`), the `cio_lio` metapackage that depends on them and on `cio_lio_msgs`, and a Python package. Two more repositories carry the message and the RViz display of the covariance map (`cio_lio_msgs`, `cio_lio_rviz`).
 
 [![GitHub License](https://img.shields.io/github/license/Cionix90/cio_lio)](/LICENSE) [![GitHub last commit](https://img.shields.io/github/last-commit/Cionix90/cio_lio)](/)
 
@@ -51,7 +51,7 @@ Every parameter has a default, and the defaults are the standard configuration, 
 - **Start-up.** `initialization_phase` (default true) estimates gravity and the IMU biases from the first scan interval, which assumes **the platform starts at rest**. Started while moving, the estimated biases are wrong and stay wrong; then set it false.
 - **Computer.** `max_num_threads` (default 2).
 
-A key the node does not know stops the start-up with its name, and so does a value out of range. With the node running, `ros2 param describe /cio_lio_online_node <name>` prints a parameter's description, level and range.
+A key the node does not know stops the start-up with its name, and so does a value out of range. With the node running, `ros2 param describe /cio_lio_online_node <name>` prints a parameter's description, level and range (the node is `/cio_lio_online_imu_rate_node` with `odom_at_imu_rate:=true`, `/cio_lio_offline_node` with `mode:=offline`).
 
 Transformations are written `transform_<from>2<to>`: they take a vector expressed in `<from>` to `<to>`, $\mathbf{v}^{\mathrm{to}} = {}^{\mathrm{to}}\mathbf{T}_{\mathrm{from}} \mathbf{v}^{\mathrm{from}}$.
 
@@ -66,7 +66,8 @@ Transformations are written `transform_<from>2<to>`: they take a vector expresse
 | `odom_at_imu_rate` | `false` | with `mode:=online`, also publish IMU-rate odometry on `cio_lio/odom_at_imu_rate` |
 | `use_composition` | `false` | with `mode:=online`, load the node as a component (`cio_lio::ros::OnlineNode`) in a `component_container` |
 | `namespace` | | ROS namespace of the node and its topics |
-| `rviz`, `rviz_config_file` | `false` | also start RViz (`rviz2`, not a package dependency) |
+| `rviz` | `false` | also start RViz (`rviz2`, not a package dependency) |
+| `rviz_config_file` | `config/default.rviz` | the RViz configuration; the default one is filled in with `base_frame` and `odom_frame`, any other file is used as is |
 | `log_level` | `info` | |
 
 Any other `name:=value` on the command line goes to the node as a parameter, over the value in the file.
@@ -82,6 +83,7 @@ Any other `name:=value` on the command line goes to the node as a parameter, ove
 | `cio_lio/markers` | `cio_lio_msgs/Map` | with the local map: the covariance of each cell, drawn by the `cio_lio_rviz/CioLioMapDisplay` RViz display |
 | `cio_lio/lidar_acceleration` | `geometry_msgs/AccelStamped` | `publish_lidar_acceleration: true` |
 | `cio_lio/odom_at_imu_rate` | `nav_msgs/Odometry` | `odom_at_imu_rate:=true` |
+| `cio_lio/bag_progress` | `std_msgs/Float32MultiArray` | `mode:=offline`: percent of the bag processed and seconds remaining |
 
 The names are fixed. To rename them, put the node in a namespace (`namespace:=<ns>`) or add a `remappings:` block to the YAML (`cio_lio/odom: /my_robot/odometry`).
 
@@ -132,13 +134,13 @@ The 31 odometry parameters are defined once, in [`cio_lio_core/include/cio_lio_c
 
 <!-- parameters:end -->
 
-The node also has its own parameters: inputs, frames and extrinsics (above), publishing toggles, `async.max_lidar_buffer_size`, `seq.tf_at_imu_rate`, and `dump_results` / `results_dir` / `run_name` (a dump of the configuration and trajectory at shutdown). `platform_template.yaml` comments the ones a platform needs.
+The node also has its own parameters: inputs, frames and extrinsics (above), publishing toggles, `async.max_lidar_buffer_size`, `seq.tf_at_imu_rate`, and `dump_results` / `results_dir` / `run_name` (a dump of the configuration and trajectory at shutdown). `platform_template.yaml` comments the ones a platform needs. Two are for benchmarks and debugging: `init_truth_topic` (a `geometry_msgs/PoseStamped` ground truth: the start-up takes attitude and velocity from it instead of the rest interval, and `initialization_phase` is turned off) and `debug_watchdog_s` (when > 0, log the state of the node's threads, and once their stacks, if no scan finishes for that many seconds).
 
 ## Building
 
 - **Dependencies.** If the system dependencies cannot come from rosdep, CMake can fetch them: `--cmake-args -DCIO_LIO_MAP_FETCH_CONTENT_DEPS=ON -DCIO_LIO_CORE_FETCH_CONTENT_DEPS=ON -DCIO_LIO_ROS_FETCH_CONTENT_DEPS=ON` (one flag per package).
 - **Debug topics.** `-DCIO_LIO_CORE_ENABLE_DEBUG_TOPICS=ON` (default OFF) adds 12 `cio_lio/debug/*` topics: initial guess, optimized and accepted pose, and per-phase timings. It also adds `LIO::ICPDebugInfo` and the diagnostic columns of `cio_lio_bench`. Keep it OFF on a robot.
-- **Bench.** `cio_lio_bench <bag_dir> <config.yaml> <out_prefix> [start:=s] [scans:=n] [<parameter>:=<value> ...]` replays a bag without ROS communication, one scan after the other, and writes the trajectory (TUM), per-scan timings and covariances.
+- **Bench.** `ros2 run cio_lio_ros cio_lio_bench <bag_dir> <config.yaml> <out_prefix> [start:=s] [scans:=n] [<parameter>:=<value> ...]` replays a bag without ROS communication, one scan after the other, and writes the trajectory (TUM), per-scan timings and covariances.
 
 ## Python
 
