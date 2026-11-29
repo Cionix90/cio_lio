@@ -261,6 +261,11 @@ node running.
 - **seq.tf_at_imu_rate** (default ``false``, with ``odom_at_imu_rate:=true``): the TF at IMU rate as well.
 - **dump_results** (default ``false``), **results_dir**, **run_name**: at shutdown, write the configuration and the
   trajectory under ``<results_dir>/<run_name>``.
+- **init_truth_topic** (default empty, for benchmarks): a ``geometry_msgs/PoseStamped`` ground truth. The start-up
+  takes attitude and velocity from it and the IMU instead of the rest interval, and ``initialization_phase`` is turned
+  off; scans are dropped until the ground truth brackets one of them.
+- **debug_watchdog_s** (default ``0``, off; online and offline nodes): when no scan finishes for that many seconds, log
+  the state of the node's threads and, once, their stacks.
 
 The output topics have fixed names; rename them with a ``remappings:`` block in the YAML (``cio_lio/odom:
 /my_robot/odometry``) or put the node in a namespace. See :doc:`ros` for the launch options.

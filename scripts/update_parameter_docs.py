@@ -11,10 +11,11 @@
 # on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for
 # the specific language governing permissions and limitations under the License.
 
-"""Writes the odometry parameter table into README.md and docs/pages/config.rst (TASK.md Task 94).
+"""Writes the odometry parameter tables into README.md and docs/pages/config.rst.
 
-The table comes from cio_lio_parameters (cio_lio_ros), which prints cio_lio_core/lio_config_fields.hpp, the one
-definition of the parameters: the documentation is never edited by hand between the markers.
+The tables come from cio_lio_parameters (cio_lio_ros), which prints cio_lio_core/lio_config_fields.hpp, the one
+definition of the parameters: the documentation is never edited by hand between the markers. docs/pages/config.rst
+gets every parameter; README.md only the platform ones (the ones a new sensor setup sets), without the Level column.
 
 usage: scripts/update_parameter_docs.py [--bin <path to cio_lio_parameters>] [--check]
        --bin    default: $(ros2 pkg prefix cio_lio_ros)/lib/cio_lio_ros/cio_lio_parameters
@@ -27,9 +28,32 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def platform_only(table):
+    """The rows of level `platform` of a markdown table, without its Level column (the second one)."""
+    lines = []
+    for line in table.splitlines():
+        if not line.startswith("|"):
+            lines.append(line)
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        is_row = cells[0].startswith("`")
+        if is_row and cells[1] != "platform":
+            continue
+        del cells[1]
+        lines.append("| " + " | ".join(cells) + " |" if cells[0] != "---" else "|" + "---|" * len(cells))
+    return "\n".join(lines) + "\n"
+
+
+def every_row(table):
+    return table
+
+
+# (file, table format, filter, begin marker, end marker)
 TARGETS = [
-    (ROOT / "README.md", "markdown", "<!-- parameters:begin", "<!-- parameters:end -->"),
-    (ROOT / "docs" / "pages" / "config.rst", "rst", ".. parameters:begin", ".. parameters:end"),
+    (ROOT / "README.md", "markdown", platform_only, "<!-- parameters:begin", "<!-- parameters:end -->"),
+    (ROOT / "docs" / "pages" / "config.rst", "rst", every_row, ".. parameters:begin", ".. parameters:end"),
 ]
 
 
@@ -54,8 +78,8 @@ def main():
     args = parser.parse_args()
     binary = args.bin or default_binary()
     stale = []
-    for path, fmt, begin, end in TARGETS:
-        table = subprocess.run([str(binary), fmt], check=True, capture_output=True, text=True).stdout
+    for path, fmt, keep, begin, end in TARGETS:
+        table = keep(subprocess.run([str(binary), fmt], check=True, capture_output=True, text=True).stdout)
         text = path.read_text()
         updated = replace_block(text, begin, end, table, path)
         if updated != text:
