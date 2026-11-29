@@ -1,7 +1,9 @@
 ROS
 ===
 
-Tested on ROS 2 Jazzy.
+Supported distributions: ROS 2 Humble, Jazzy, Lyrical and Rolling. On each of them the CI
+(``.github/workflows/ros_build.yaml``) builds ``cio_lio_msgs`` and the packages of this repository and runs the C++
+tests of ``cio_lio_map`` and ``cio_lio_core``. The RViz display (``cio_lio_rviz``) and the benchmark ran on Jazzy.
 
 .. contents::
    :local:
