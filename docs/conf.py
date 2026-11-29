@@ -59,13 +59,12 @@ html_theme_options = {
     "fixed_sidebar": "true",
     # "github_banner": "true",
     "github_button": "true",
-    "github_user": "PRBonn",
+    "github_user": "Cionix90",
     "github_repo": "cio_lio",
     "github_type": "star",
+    # No ROS Index / PyPI links: cio_lio is on neither yet (checked 2026-11-29).
     "extra_nav_links": {
-        "ROS Index": "https://index.ros.org/p/cio_lio/",
-        "PyPI": "https://pypi.org/project/cio-lio/",
-        "GitHub": "https://github.com/PRBonn/cio_lio",
+        "GitHub": "https://github.com/Cionix90/cio_lio",
     },
     "show_relbar_bottom": "true",
 }

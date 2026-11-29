@@ -91,7 +91,7 @@ app = typer.Typer()
 
 
 @app.command(
-    epilog="Please open an issue on https://github.com/PRBonn/cio_lio if the usage of any option is unclear or you need some help!"
+    epilog="Please open an issue on https://github.com/Cionix90/cio_lio if the usage of any option is unclear or you need some help!"
 )
 def cli(
     data_path: Path = typer.Argument(
