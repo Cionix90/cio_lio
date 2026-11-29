@@ -126,6 +126,14 @@ cio_lio -v /path/to/data      # a folder of ROS 1 *.bag files or a ROS 2 bag (me
 
 `cio_lio --help` lists the options. `cio_lio --dump_config` writes a `config.yaml` to edit and pass back with `--config`: the odometry parameters (same names and defaults as above), the two extrinsics if the data has no TF, and the pipeline options. In Python, `cio_lio.config.LIOConfig` is the same parameter table.
 
+## Benchmark
+
+<p align="center">
+  <img src="docs/_static/benchmark/summary.svg" width="70%" alt="Median RPE per metre against median CPU time per scan of cio_lio, RKO-LIO, FAST_LIO and GLIM over 14 streams">
+</p>
+
+cio_lio, RKO-LIO, FAST_LIO and GLIM (GPU and CPU backends) ran on 14 streams of the Odyssey and Newer College datasets, each as its ROS 2 node while the bag was replayed in real time. Over the 14 streams, cio_lio's median drift (RPE per metre, 1.92 %) is that of FAST_LIO and GLIM, at 13 ms of CPU per scan against 28-30 ms; its median aligned APE is higher (1.28 m against 0.55-0.86 m). The method, the charts and tables per stream and the data are in [docs/pages/benchmark.rst](docs/pages/benchmark.rst).
+
 ## Reproducibility
 
 - **Same data, same result.** Given the same input, cio_lio gives the same trajectory: two bench runs are bit-identical at 1 thread and agree to 1e-9 m at 2 threads.

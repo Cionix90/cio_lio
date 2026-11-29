@@ -35,5 +35,6 @@ You can use CIO-LIO in two ways:
    ROS <pages/ros>
    Python <pages/python>
    Configuring cio_lio <pages/config>
+   Benchmark <pages/benchmark>
    Changelog <pages/changelog_literal>
    License <__LICENSE>
