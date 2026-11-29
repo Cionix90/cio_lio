@@ -552,7 +552,8 @@ namespace cio_lio::core {
     // ============================ lidar ===============================
 
     template <cio_lio::map::VoxelCellType CellType>
-    typename BasicLIO<CellType>::PreprocessedFrame BasicLIO<CellType>::preprocess(const Vector3dVector& scan, const TimestampVector& timestamps) {
+    typename BasicLIO<CellType>::PreprocessedFrame BasicLIO<CellType>::preprocess(const Vector3dVector& scan, const TimestampVector& timestamps,
+                                                                                 const std::stop_token& stop) {
     if (timestamps.empty()) {
         throw std::invalid_argument("LIO::preprocess: timestamps must not be empty.");
     }
@@ -570,11 +571,17 @@ namespace cio_lio::core {
         // align_and_update() for a previous scan, possibly
         // concurrently on another thread. Held only for this snapshot-and-update, never for the point-cloud
         // work below. Task 45 also guards imu_sample_buffer/dense_traj_buffer here, same rationale.
-        std::lock_guard<std::mutex> lock(_state_mutex);
+        std::unique_lock<std::mutex> lock(_state_mutex);
+        // Task 95: the snapshot below must be the state committed by align_and_update() of the previous scan.
+        if (!m_commit_condition.wait(lock, stop, [this] { return !m_frame_in_flight; })) {
+            throw PreprocessCancelled("LIO::preprocess: stopped while waiting for the previous scan's commit.");
+        }
 
         if (lidar_state.time < EPSILON_TIME) {
             const auto filtered_scan = bootstrap_first_scan(scan, current_lidar_time);
-            if (poses_with_timestamps.empty()) {
+            // Task 95: with the initialization phase this pose is logged by initialize() at the next scan, with the
+            // initial attitude (as in RKO-LIO); logging it here too gave the first time twice.
+            if (!config.initialization_phase && poses_with_timestamps.empty()) {
                 poses_with_timestamps.emplace_back(lidar_state.time, lidar_state.pose);
             }
             PreprocessedFrame bootstrap_pre;
@@ -714,7 +721,21 @@ namespace cio_lio::core {
     pre.decoupled_preprocess_time_ms = decoupled_preprocess_time_ms;
     pre.decoupled_timing = decoupled_result.timing;
 #endif
+    {
+        // Task 95: the next preprocess() waits until align_and_update() of this frame commits its state.
+        std::lock_guard<std::mutex> lock(_state_mutex);
+        m_frame_in_flight = true;
+    }
     return pre;
+    }
+
+    template <cio_lio::map::VoxelCellType CellType>
+    void BasicLIO<CellType>::releaseFrame() {
+    {
+        std::lock_guard<std::mutex> lock(_state_mutex);
+        m_frame_in_flight = false;
+    }
+    m_commit_condition.notify_all();
     }
 
     template <cio_lio::map::VoxelCellType CellType>
@@ -723,6 +744,18 @@ namespace cio_lio::core {
         // bootstrap_first_scan() already did everything (state stamped, map seeded) inside preprocess().
         return pre.filtered_frame;
     }
+
+    // Task 95: if this scan leaves before its commit (an exception in the ICP or the pose covariance), the frame is
+    // released all the same, so that the next preprocess() does not wait for it forever.
+    struct CommitGuard {
+        BasicLIO& lio;
+        bool committed{false};
+        ~CommitGuard() {
+            if (!committed) {
+                lio.releaseFrame();
+            }
+        }
+    } commit_guard{*this};
 
     bool accept_icp_update = true;
     Sophus::SE3d candidate_pose = pre.initial_guess;
@@ -868,7 +901,11 @@ namespace cio_lio::core {
         imu_state = lidar_state;
 
         poses_with_timestamps.emplace_back(lidar_state.time, lidar_state.pose);
+        // Task 95: the state of this scan is committed; the next preprocess() may start from it.
+        m_frame_in_flight = false;
+        commit_guard.committed = true;
     }
+    m_commit_condition.notify_all();
 
     // Task 80: the oracle map's pose for this scan, if any; cleared even when the map is not updated.
     const Sophus::SE3d map_pose = map_pose_override.value_or(lidar_state.pose);

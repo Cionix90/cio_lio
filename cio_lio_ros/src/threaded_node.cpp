@@ -111,7 +111,7 @@ ThreadedNode::ThreadedNode(const std::string& node_name, const rclcpp::NodeOptio
       "async.max_lidar_buffer_size", static_cast<int>(max_lidar_buffer_size)));
   truth_init_pending = !init_truth_topic.empty();
   m_debug_watchdog_s = node->declare_parameter<double>("debug_watchdog_s", m_debug_watchdog_s);
-  preprocess_thread = std::jthread([this]() { preprocess_loop(); });
+  preprocess_thread = std::jthread([this](const std::stop_token& stop) { preprocess_loop(stop); });
   odometry_thread = std::jthread([this]() { odometry_loop(); });
   if (m_debug_watchdog_s > 0.0) {
     m_watchdog_thread = std::jthread([this](const std::stop_token& stop) { watchdogLoop(stop); });
@@ -243,7 +243,7 @@ void ThreadedNode::lidar_callback(const sensor_msgs::msg::PointCloud2::ConstShar
   }
 }
 
-void ThreadedNode::preprocess_loop() {
+void ThreadedNode::preprocess_loop(const std::stop_token& stop) {
   m_preprocess_tid.store(currentTid());
   while (rclcpp::ok() && atomic_node_running) {
     SCOPED_PROFILER("ROS Preprocess Loop");
@@ -272,9 +272,10 @@ void ThreadedNode::preprocess_loop() {
     try {
       // Task 34: only the (relatively cheap) clip/downsample/deskew work happens here -- ICP align and map
       // update now run on odometry_thread, decoupled via odometry_queue, so this thread can already start
-      // preprocessing the next scan while odometry_thread is still finishing this one.
+      // preprocessing the next scan while odometry_thread is still finishing this one. Task 95: preprocess() first
+      // waits for odometry_thread to commit the previous scan's state, so the overlap is with its map update.
       m_preprocess_phase.store(PRE_PREPROCESS, std::memory_order_relaxed);
-      core::LIO::PreprocessedFrame pre = lio->preprocess(scan, time_vector);
+      core::LIO::PreprocessedFrame pre = lio->preprocess(scan, time_vector, stop);
 
       m_preprocess_phase.store(PRE_WAIT_QUEUE, std::memory_order_relaxed);
       std::unique_lock odometry_lock(odometry_mutex);
@@ -287,6 +288,10 @@ void ThreadedNode::preprocess_loop() {
       odometry_queue.push(std::move(pre));
       odometry_lock.unlock();
       odometry_condition_variable.notify_one();
+    } catch (const core::PreprocessCancelled&) {
+      // Task 95: shutting down while the previous frame will never be aligned.
+      preprocess_busy = false;
+      break;
     } catch (const std::invalid_argument& ex) {
       RCLCPP_ERROR_STREAM(node->get_logger(), "Encountered error, dropping frame. Error: " << ex.what());
     }
@@ -333,6 +338,8 @@ void ThreadedNode::odometry_loop() {
 
 ThreadedNode::~ThreadedNode() {
   atomic_node_running = false;
+  // Task 95: ends a preprocess() waiting for the commit of a frame that odometry_thread will no longer align.
+  preprocess_thread.request_stop();
   sync_condition_variable.notify_all();
   odometry_condition_variable.notify_all();
 }
