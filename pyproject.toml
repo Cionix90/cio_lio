@@ -5,7 +5,7 @@ build-backend = "scikit_build_core.build"
 [project]
 name = "cio_lio"
 version = "0.2.0"
-description = "LiDAR-inertial odometry on a covariance-aware voxel map (a fork of RKO-LIO)"
+description = "Covariance Informed Optimization LiDAR-Inertial Odometry: scan-to-map ICP on a map of plane and gaussian cells (a fork of RKO-LIO)"
 authors = [{ name = "Jacopo Cioni", email = "cionix90@gmail.com" }]
 readme = "README.md"
 requires-python = ">=3.10"

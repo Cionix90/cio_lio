@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Builds Node-enabled variants of the osrf/ros:*-desktop images used by
-# ros_build.yaml's matrix, tagged for use by ros_build.local.yaml under `act`.
+# ros_build.yaml (one per distribution), tagged for use by ros_build.local.yaml under `act`.
 # See ../docs/local_ci.md.
 #
 # Usage:

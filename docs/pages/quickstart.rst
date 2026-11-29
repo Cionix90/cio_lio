@@ -4,7 +4,8 @@ The TL;DR
 ROS
 ---
 
-Tested on ROS 2 Jazzy. In a new colcon workspace:
+Supported distributions: ROS 2 Humble, Jazzy, Lyrical and Rolling, built and tested by the CI (see :doc:`ros`). In a
+new colcon workspace:
 
 .. code-block:: bash
 

@@ -36,7 +36,7 @@
 # SOFTWARE.
 
 project = "CIO-LIO"
-html_title = "CIO-LIO: Lidar-inertial odometry without sensor-specific modeling"
+html_title = "CIO-LIO: Covariance Informed Optimization LiDAR-Inertial Odometry"
 html_short_title = "CIO-LIO"
 
 html_theme = "alabaster"
@@ -55,7 +55,7 @@ html_sidebars = {
 }
 
 html_theme_options = {
-    "description": "Lidar-inertial odometry",
+    "description": "Covariance Informed Optimization LiDAR-Inertial Odometry",
     "fixed_sidebar": "true",
     # "github_banner": "true",
     "github_button": "true",
