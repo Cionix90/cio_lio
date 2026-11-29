@@ -47,14 +47,8 @@ using cio_lio::map::visualizeInformation;
 
 namespace {
 
-    // Sets the process-wide cell configuration for one test and restores the default afterwards.
-    class ScopedCellConfig {
-        public:
-            explicit ScopedCellConfig(const CellModelConfig& config) { CovarianceInformedCell::setModelConfig(config); }
-            ~ScopedCellConfig() { CovarianceInformedCell::setModelConfig(CellModelConfig{}); }
-            ScopedCellConfig(const ScopedCellConfig&) = delete;
-            ScopedCellConfig& operator=(const ScopedCellConfig&) = delete;
-    };
+    // Task 93: the cells take their model parameters with each call; the default (shipped) configuration.
+    const CellModelConfig DEFAULT_CONFIG{};
 
     // The default (shipped) configuration without the robust weight, so contributions are plain J^T Omega J.
     CellModelConfig unweightedConfig() {
@@ -84,12 +78,13 @@ namespace {
         return points;
     }
 
-    CovarianceInformedCell feedScans(Sampler sampler, int scans, int points_per_scan, unsigned seed = 7) {
+    CovarianceInformedCell feedScans(Sampler sampler, int scans, int points_per_scan, unsigned seed = 7,
+                                     const CellModelConfig& config = DEFAULT_CONFIG) {
         std::mt19937 rng(seed);
         CovarianceInformedCell cell;
         for (int s = 0; s < scans; ++s) {
             const auto points = sampler(rng, points_per_scan);
-            cell.addScanGroup(points);
+            cell.addScanGroup(points, config);
         }
         return cell;
     }
@@ -155,7 +150,7 @@ TEST_CASE("weighted covariance uses reliability weights", "[map_a_cell]") {
     std::vector<std::pair<Eigen::Vector3d, double>> weighted;
     for (const int size : {1, 4, 7, 2, 10}) {
         const auto points = volume(rng, size);
-        cell.addScanGroup(points);
+        cell.addScanGroup(points, DEFAULT_CONFIG);
         for (const auto& p : points) {
             weighted.emplace_back(p, std::min(1.0, 1.0 / size));
         }
@@ -193,7 +188,7 @@ TEST_CASE("per-scan group statistics stay accurate far from the origin over many
         for (auto& p : points) {
             p += offset;
         }
-        cell.addScanGroup(points);
+        cell.addScanGroup(points, DEFAULT_CONFIG);
         for (const auto& p : points) {
             weighted.emplace_back(p, std::min(1.0, 1.0 / static_cast<double>(points.size())));
         }
@@ -223,7 +218,7 @@ TEST_CASE("cells are inactive before map_min_scans", "[map_a_cell]") {
     REQUIRE(young.model() == CellModel::INACTIVE);
     REQUIRE_FALSE(young.isActive());
     LinearSystem ls;
-    young.get_contribution(Eigen::Vector3d(0.5, 0.5, 0.5), Sophus::SE3d(), ls);
+    young.get_contribution(Eigen::Vector3d(0.5, 0.5, 0.5), Sophus::SE3d(), ls, DEFAULT_CONFIG);
     REQUIRE(std::get<0>(ls).isZero());
     REQUIRE(std::get<1>(ls).isZero());
     const auto mature = feedScans(thinPlane, 5, 30);
@@ -257,7 +252,7 @@ TEST_CASE("the gaussian is picked without eigendecomposition exactly when lambda
                 points.push_back(Eigen::Vector3d(0.5, 0.5, 0.5) +
                                  rotation * Eigen::Vector3d(stds[0] * unit(rng), stds[1] * unit(rng), stds[2] * unit(rng)));
             }
-            cell.addScanGroup(points);
+            cell.addScanGroup(points, DEFAULT_CONFIG);
         }
         Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver;
         solver.computeDirect(cell.covariance());
@@ -294,23 +289,22 @@ TEST_CASE("Task 85: with quad_n_ratio a thin cell is a plane only if lambda1 > r
             }
         }
     }
-    const auto build = [](const std::vector<std::vector<Eigen::Vector3d>>& scans) {
+    const auto build = [](const std::vector<std::vector<Eigen::Vector3d>>& scans, const CellModelConfig& config) {
         CovarianceInformedCell cell;
         for (const auto& points : scans) {
-            cell.addScanGroup(points);
+            cell.addScanGroup(points, config);
         }
         return cell;
     };
     for (const auto& scans : blobs) {
-        REQUIRE(build(scans).model() == CellModel::PLANE);
+        REQUIRE(build(scans, DEFAULT_CONFIG).model() == CellModel::PLANE);
     }
     CellModelConfig config;
     config.quad_n_ratio = 20.0;
-    ScopedCellConfig guard(config);
     int gaussians = 0;
     int planes = 0;
     for (const auto& scans : blobs) {
-        const auto cell = build(scans);
+        const auto cell = build(scans, config);
         Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver;
         solver.computeDirect(cell.covariance());
         const double lambda0 = std::max(solver.eigenvalues()[0], 0.0);
@@ -325,21 +319,21 @@ TEST_CASE("Task 85: with quad_n_ratio a thin cell is a plane only if lambda1 > r
     REQUIRE(gaussians > 30);
     REQUIRE(planes > 30);
     // A wide thin plane stays a plane, a volume stays a gaussian.
-    REQUIRE(feedScans(thinPlane, 8, 30).model() == CellModel::PLANE);
-    REQUIRE(feedScans(volume, 8, 30).model() == CellModel::GAUSSIAN);
+    REQUIRE(feedScans(thinPlane, 8, 30, 7, config).model() == CellModel::PLANE);
+    REQUIRE(feedScans(volume, 8, 30, 7, config).model() == CellModel::GAUSSIAN);
 }
 
 TEST_CASE("plane and gaussian contributions are J^T Omega J and J^T Omega r", "[map_a_cell]") {
-    ScopedCellConfig guard(unweightedConfig());
+    const CellModelConfig unweighted = unweightedConfig();
     const double sigma = CellModelConfig{}.residual_sigma;
     const Sophus::SE3d pose(Sophus::SO3d::exp(Eigen::Vector3d(0.1, -0.2, 0.3)), Eigen::Vector3d(0.2, 0.1, -0.1));
     const Eigen::Vector3d point_local(0.4, 0.3, 0.7);
 
     for (const Sampler sampler : {thinPlane, volume}) {
-        const auto cell = feedScans(sampler, 8, 40);
+        const auto cell = feedScans(sampler, 8, 40, 7, unweighted);
         const Eigen::Matrix3d omega = expectedInformation(cell, sigma);
         LinearSystem ls;
-        cell.get_contribution(point_local, pose, ls);
+        cell.get_contribution(point_local, pose, ls, unweighted);
         const auto& [H, b, chi] = ls;
         const auto j = pointJacobian(pose, point_local);
         const Eigen::Vector3d r = pose * point_local - cell.mean();
@@ -360,17 +354,11 @@ TEST_CASE("the Geman-McClure weight scales the contribution by 1 / (1 + m^2 / k^
     for (const Sampler sampler : {thinPlane, volume}) {
         CovarianceInformedCell cell;
         LinearSystem plain;
-        {
-            ScopedCellConfig guard(unweightedConfig());
-            cell = feedScans(sampler, 8, 40);
-        }
+        cell = feedScans(sampler, 8, 40, 7, unweightedConfig());
         for (const Eigen::Vector3d& point_local : {Eigen::Vector3d(0.5, 0.45, 0.52), Eigen::Vector3d(0.3, 0.6, 0.9)}) {
-            {
-                ScopedCellConfig guard(unweightedConfig());
-                cell.get_contribution(point_local, pose, plain);
-            }
+            cell.get_contribution(point_local, pose, plain, unweightedConfig());
             LinearSystem robust;
-            cell.get_contribution(point_local, pose, robust);  // default configuration: k = 3
+            cell.get_contribution(point_local, pose, robust, DEFAULT_CONFIG);  // default configuration: k = 3
             const double k = CellModelConfig{}.robust_scale;
             const Eigen::Vector3d r = pose * point_local - cell.mean();
             const double m_sq = r.dot(expectedInformation(cell, CellModelConfig{}.residual_sigma) * r);

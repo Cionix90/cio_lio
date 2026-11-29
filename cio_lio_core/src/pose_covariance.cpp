@@ -298,7 +298,7 @@ namespace cio_lio::core {
                     // One residual, one robust weight and one W = R^T Omega R per correspondence, shared by every
                     // term (Task 73, I4).
                     const Eigen::Vector3d residual = rotation * point + translation - cell->mean();
-                    const double weight = cell->icpWeight(residual);
+                    const double weight = cell->icpWeight(residual, map.cellConfig());
                     const Eigen::Matrix3d weighted = rotation.transpose() * cell->information() * rotation;
                     // H: the ICP's own w J^T Omega J.
                     local.rigidity.noalias() += weight * icpHessian(weighted, point);
@@ -306,7 +306,7 @@ namespace cio_lio::core {
                     // Planes: O_full = n n^T / (lambda0 + sigma^2). Gaussians: O_min, the same expression along
                     // their thinnest direction ([doc] §2.1). J^T n n^T J is the outer product of
                     // J^T n = [R^T n; p x R^T n].
-                    const CellNormal thinnest = cell->thinnestDirection();
+                    const CellNormal thinnest = cell->thinnestDirection(map.cellConfig());
                     const Eigen::Vector3d body_normal = rotation.transpose() * thinnest.normal;
                     Eigen::Vector6d projected;
                     projected << body_normal, point.cross(body_normal);

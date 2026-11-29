@@ -91,7 +91,7 @@ TEST_CASE("BonxaiLocalMap: get_closest_neighbor() accessor-reuse overload matche
   auto map = make_map(voxel_size);
   const auto points = random_cloud(2000, 6.0, /*seed=*/37);
   // Cells become ICP correspondences once they have seen map_min_scans scans.
-  for (int scan = 0; scan < CovarianceInformedCell::modelConfig().map_min_scans; ++scan) {
+  for (int scan = 0; scan < cio_lio::map::CellModelConfig{}.map_min_scans; ++scan) {
     map.update(points, Sophus::SE3d());
   }
 

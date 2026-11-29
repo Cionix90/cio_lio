@@ -87,9 +87,14 @@ const LIO::Config& validated(const LIO::Config& config) {
   return config;
 }
 
-// Configures the process-wide cell model (CovarianceInformedCell::setModelConfig) and returns the map
-// configuration.
+// The map configuration (resolution and clipping radius).
 cio_lio::map::localMapConfiguration configure_map(const LIO::Config& config) {
+  return cio_lio::map::localMapConfiguration{.voxel_size = effective_voxel_size(config),
+                                             .clipping_distance = config.max_range};
+}
+
+// Task 93: the model parameters of this LIO's cells, held by its map (they used to be process-wide).
+cio_lio::map::CellModelConfig cell_model_config(const LIO::Config& config) {
   cio_lio::map::CellModelConfig cell;
   cell.residual_sigma = config.residual_sigma;
   cell.quad_n_cls = config.quad_n_cls;
@@ -97,10 +102,7 @@ cio_lio::map::localMapConfiguration configure_map(const LIO::Config& config) {
   cell.map_min_scans = config.map_min_scans;
   cell.robust_scale = config.quad_n_robust;
   cell.young_model = config.map_young_cell_fallback;
-  CovarianceInformedCell::setModelConfig(cell);
-
-  return cio_lio::map::localMapConfiguration{.voxel_size = effective_voxel_size(config),
-                                             .clipping_distance = config.max_range};
+  return cell;
 }
 
 // Task 75: sigma per metre of the windows' systematic drift, [translation; roll, pitch, yaw] (PoseCovWindow).
@@ -328,7 +330,7 @@ namespace cio_lio::core {
     }
 
     LIO::LIO(const Config& config_)
-        : config(validated(config_)), map(configure_map(config_)),
+        : config(validated(config_)), map(configure_map(config_), cell_model_config(config_)),
           m_drift_short{config_.pose_cov ? config_.pose_cov_window_short : 0, drift_rates(config_)},
           m_drift_long{config_.pose_cov ? config_.pose_cov_window_long : 0, drift_rates(config_)} {
     // Pin TBB's worker pool to config.max_num_threads (0 = leave at TBB default).

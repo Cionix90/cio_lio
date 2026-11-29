@@ -57,8 +57,14 @@ namespace cio_lio::map
              *  it, instead of paying a cold-cache traversal on every single query -- see
              *  get_closest_neighbor()'s two overloads below. */
             using ConstAccessor = typename Bonxai::VoxelGrid<CellType>::ConstAccessor;
+            using CellConfig = typename CellType::ModelConfig;
 
-            explicit BonxaiLocalMap(const localMapConfiguration& config);
+            /** Task 93: the map holds the model parameters of its cells and passes them to every cell call, so each
+             *  map (each LIO instance) has its own. */
+            explicit BonxaiLocalMap(const localMapConfiguration& config, const CellConfig& cell_config = {});
+
+            /** The model parameters of this map's cells (Task 93). */
+            const CellConfig& cellConfig() const { return m_cell_config; }
 
             void clear();
             bool empty() const;
@@ -122,6 +128,7 @@ namespace cio_lio::map
             std::size_t cellCount() const { return voxelgrid_->activeCellsCount(); }
         private:
             void addPointsGrouped(const std::vector<Eigen::Vector3d>& points);
+            CellConfig m_cell_config;
             double clipping_distance_;
             MapUpdateTiming m_last_timing;
             std::unique_ptr<Bonxai::VoxelGrid<CellType>> voxelgrid_;

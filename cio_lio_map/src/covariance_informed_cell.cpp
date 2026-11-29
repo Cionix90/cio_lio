@@ -28,12 +28,6 @@ namespace cio_lio::map  {
         }
     } // namespace
 
-    CellModelConfig CovarianceInformedCell::s_config{};
-
-    void CovarianceInformedCell::setModelConfig(const CellModelConfig& config) { s_config = config; }
-
-    const CellModelConfig& CovarianceInformedCell::modelConfig() { return s_config; }
-
     CovarianceInformedCell::CovarianceInformedCell():
     m_accumulated_points{0},
     m_weight_sum{0.0},
@@ -82,10 +76,10 @@ namespace cio_lio::map  {
         m_accumulated_points += static_cast<int>(points.size());
     }
 
-    void CovarianceInformedCell::addScanGroup(std::span<const Eigen::Vector3d> points)
+    void CovarianceInformedCell::addScanGroup(std::span<const Eigen::Vector3d> points, const CellModelConfig& config)
     {
         addScanGroupStatistics(points);
-        update_information();
+        update_information(config);
     }
 
     void CovarianceInformedCell::addScanGroupStatistics(std::span<const Eigen::Vector3d> points)
@@ -110,37 +104,37 @@ namespace cio_lio::map  {
         return m_covariance_sum / denominator;
     }
 
-    void CovarianceInformedCell::update_information()
+    void CovarianceInformedCell::update_information(const CellModelConfig& config)
     {
         if (!m_dirty) {
             return;
         }
         m_dirty = false;
-        updateInformationModel();
+        updateInformationModel(config);
     }
 
     // Model selection: inactive below map_min_scans, then gaussian if lambda0 - eps > tau^2, else plane (Task 85:
     // with quad_n_ratio a plane also needs lambda1 > quad_n_ratio * lambda0, else gaussian). Task 97: below
     // map_min_scans, with young_model and enough points, the same selection gives the young model instead.
-    void CovarianceInformedCell::updateInformationModel()
+    void CovarianceInformedCell::updateInformationModel(const CellModelConfig& config)
     {
-        if (m_scan_count < s_config.map_min_scans) {
+        if (m_scan_count < config.map_min_scans) {
             m_model = CellModel::INACTIVE;
-            m_young_model = s_config.young_model && m_accumulated_points >= YOUNG_CELL_MIN_POINTS
-                                ? selectModel()
+            m_young_model = config.young_model && m_accumulated_points >= YOUNG_CELL_MIN_POINTS
+                                ? selectModel(config)
                                 : CellModel::INACTIVE;
             return;
         }
         m_young_model = CellModel::INACTIVE;
-        m_model = selectModel();
+        m_model = selectModel(config);
     }
 
-    CellModel CovarianceInformedCell::selectModel()
+    CellModel CovarianceInformedCell::selectModel(const CellModelConfig& config)
     {
         const Eigen::Matrix3d sigma = covariance();
-        const double sigma_sq = s_config.residual_sigma * s_config.residual_sigma;
-        const Eigen::Matrix3d floor = s_config.information_floor_delta * Eigen::Matrix3d::Identity();
-        const double tau_sq = s_config.quad_n_cls * s_config.quad_n_cls;
+        const double sigma_sq = config.residual_sigma * config.residual_sigma;
+        const Eigen::Matrix3d floor = config.information_floor_delta * Eigen::Matrix3d::Identity();
+        const double tau_sq = config.quad_n_cls * config.quad_n_cls;
         const auto set_gaussian = [&]() {
             m_information_matrix = (sigma + sigma_sq * Eigen::Matrix3d::Identity()).inverse() + floor;
             return CellModel::GAUSSIAN;
@@ -158,7 +152,7 @@ namespace cio_lio::map  {
         }
         // Task 85, relative rule: a plane must be thin in one direction and spread in the other two, the normal
         // being then well defined, so the second direction must be quad_n_ratio times the thickness in variance.
-        if (s_config.quad_n_ratio > 0.0 && !(solver.eigenvalues()[1] > s_config.quad_n_ratio * lambda0)) {
+        if (config.quad_n_ratio > 0.0 && !(solver.eigenvalues()[1] > config.quad_n_ratio * lambda0)) {
             return set_gaussian();
         }
         const Eigen::Vector3d normal = solver.eigenvectors().col(0);
@@ -193,7 +187,7 @@ namespace cio_lio::map  {
     }
 
     void CovarianceInformedCell::get_contribution(const Eigen::Vector3d& point_local, const Sophus::SE3d& pose,
-                                                    LinearSystem& ls) const
+                                                    LinearSystem& ls, const CellModelConfig& config) const
     {
         if (m_model == CellModel::INACTIVE && m_young_model == CellModel::INACTIVE) {
             ls = std::make_tuple(Matrix6d::Zero(), Vector6d::Zero(), 0.0);
@@ -203,8 +197,8 @@ namespace cio_lio::map  {
         const Eigen::Vector3d residual = rotation * point_local + pose.translation() - m_mean;
         const Eigen::Vector3d information_residual = m_information_matrix * residual;
         double robust = 1.0;
-        if (s_config.robust_scale > 0.0) {
-            robust *= robustWeight(residual.dot(information_residual));
+        if (config.robust_scale > 0.0) {
+            robust *= robustWeight(residual.dot(information_residual), config);
         }
         // Task 58: J = R [I, -P] with P = hat(point_local), so with W = R^T Omega R and g = R^T Omega r
         //   J^T Omega J = [[W, -W P], [P W, -P W P]],   J^T Omega r = [g; point_local x g]
@@ -229,27 +223,27 @@ namespace cio_lio::map  {
         ls = std::make_tuple(robust * hessian, robust * gradient_6d, residual.squaredNorm());
     }
 
-    double CovarianceInformedCell::icpWeight(const Eigen::Vector3d& residual) const
+    double CovarianceInformedCell::icpWeight(const Eigen::Vector3d& residual, const CellModelConfig& config) const
     {
-        if (!(s_config.robust_scale > 0.0)) {
+        if (!(config.robust_scale > 0.0)) {
             return 1.0;
         }
-        return robustWeight(residual.dot(m_information_matrix * residual));
+        return robustWeight(residual.dot(m_information_matrix * residual), config);
     }
 
-    CellNormal CovarianceInformedCell::thinnestDirection() const
+    CellNormal CovarianceInformedCell::thinnestDirection(const CellModelConfig& config) const
     {
         if (m_model == CellModel::PLANE) {
             // Task 66: a plane's information already holds its decomposition, Omega - delta I = n n^T / d with
             // d = lambda0 + sigma^2: the trace of the rank-one part is 1 / d and its largest column is n scaled.
             // Same values as the eigen-decomposition up to rounding.
             const Eigen::Matrix3d rank_one =
-                m_information_matrix - s_config.information_floor_delta * Eigen::Matrix3d::Identity();
+                m_information_matrix - config.information_floor_delta * Eigen::Matrix3d::Identity();
             Eigen::Index column = 0;
             rank_one.diagonal().maxCoeff(&column);
             const double denominator = 1.0 / rank_one.trace();
             const Eigen::Vector3d normal = rank_one.col(column).normalized();
-            const double sigma_sq = s_config.residual_sigma * s_config.residual_sigma;
+            const double sigma_sq = config.residual_sigma * config.residual_sigma;
             const double lambda0 = denominator - sigma_sq;
             return CellNormal{std::max(lambda0, 0.0), normal};
         }
@@ -258,10 +252,10 @@ namespace cio_lio::map  {
         return CellNormal{std::max(solver.eigenvalues()[0], 0.0), solver.eigenvectors().col(0)};
     }
 
-    double CovarianceInformedCell::robustWeight(double squared_mahalanobis)
+    double CovarianceInformedCell::robustWeight(double squared_mahalanobis, const CellModelConfig& config)
     {
         // Geman-McClure: the square of the Cauchy weight 1 / (1 + m^2 / k^2).
-        const double scale_sq = s_config.robust_scale * s_config.robust_scale;
+        const double scale_sq = config.robust_scale * config.robust_scale;
         const double cauchy = 1.0 / (1.0 + squared_mahalanobis / scale_sq);
         return cauchy * cauchy;
     }

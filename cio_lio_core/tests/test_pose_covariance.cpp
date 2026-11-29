@@ -67,22 +67,6 @@ namespace {
     constexpr double VOXEL = 0.5;
     constexpr double CAP = 100.0;
 
-    // Restores the process-wide cell model configuration at the end of a test.
-    class ScopedCellConfig
-    {
-        public:
-            explicit ScopedCellConfig(const CellModelConfig& config):
-            m_previous{CovarianceInformedCell::modelConfig()}
-            {
-                CovarianceInformedCell::setModelConfig(config);
-            }
-            ~ScopedCellConfig() { CovarianceInformedCell::setModelConfig(m_previous); }
-            ScopedCellConfig(const ScopedCellConfig&) = delete;
-            ScopedCellConfig& operator=(const ScopedCellConfig&) = delete;
-        private:
-            CellModelConfig m_previous;
-    };
-
     CellModelConfig testCellConfig(double residual_sigma) {
         CellModelConfig config;
         config.map_min_scans = 1;
@@ -91,9 +75,10 @@ namespace {
         return config;
     }
 
-    BonxaiLocalMap<CovarianceInformedCell> makeMap() {
+    // Task 93: the map holds its cells' model parameters.
+    BonxaiLocalMap<CovarianceInformedCell> makeMap(const CellModelConfig& cell_config = CellModelConfig{}) {
         return BonxaiLocalMap<CovarianceInformedCell>(localMapConfiguration{
-            .voxel_size = VOXEL, .clipping_distance = 1000.0});
+            .voxel_size = VOXEL, .clipping_distance = 1000.0}, cell_config);
     }
 
     // Square patch of the plane {p : p[axis] = offset}, the other two coordinates in [lo, hi], step apart.
@@ -185,8 +170,7 @@ TEST_CASE("invertCapped inverts the observed directions and caps the others", "[
 
 TEST_CASE("Box of three planes: H0 is the analytic point-to-plane information", "[pose_covariance]") {
     const double sigma = 0.05;
-    const ScopedCellConfig scoped(testCellConfig(0.01));
-    auto map = makeMap();
+    auto map = makeMap(testCellConfig(0.01));
     const Box box = makeBox();
     map.update(box.dense, Sophus::SE3d());
 
@@ -216,8 +200,7 @@ TEST_CASE("Box of three planes: H0 is the analytic point-to-plane information", 
 
 TEST_CASE("A single plane leaves three directions at the cap", "[pose_covariance]") {
     const double sigma = 0.05;
-    const ScopedCellConfig scoped(testCellConfig(0.01));
-    auto map = makeMap();
+    auto map = makeMap(testCellConfig(0.01));
     map.update(planePatch(2, -2.8, -5.0, 5.0, 0.05), Sophus::SE3d());
     // Keypoints symmetric about the origin in x and y, so that z, roll and pitch decouple.
     const Vector3dVector keypoints = planePatch(2, -2.8, -4.25, 4.25, 0.5);
@@ -242,8 +225,7 @@ TEST_CASE("Monte Carlo: the scatter of the registered pose matches Sigma_reg", "
     // Point noise sigma_n on the scan; the ICP and H0 both use it. Without robust kernel and with exact planes,
     // the point-to-plane estimate has covariance (sum J^T n n^T J / sigma_n^2)^-1 = Sigma_reg.
     const double sigma_n = 0.02;
-    const ScopedCellConfig scoped(testCellConfig(sigma_n));
-    auto map = makeMap();
+    auto map = makeMap(testCellConfig(sigma_n));
     const Box box = makeBox();
     map.update(box.dense, Sophus::SE3d());
     const auto terms = computePoseCovariance(box.keypoints, {}, ScanImuStatistics{}, map, Sophus::SE3d(),
@@ -327,8 +309,6 @@ TEST_CASE("pose_cov does not change the trajectory and gives a valid covariance"
     const auto [poses_on, covariances_on, drifts_on] = run(1);
     const auto [poses_diagnostics, covariances_diagnostics, drifts_diagnostics] = run(2);
     const auto [poses_bias, covariances_bias, drifts_bias] = run(3);
-    // The cell model configuration is process-wide: leave the default for the other tests.
-    CovarianceInformedCell::setModelConfig(CellModelConfig{});
     for (std::size_t i = 0; i < poses_off.size(); ++i) {
         REQUIRE(poses_on[i].matrix() == poses_off[i].matrix());
         REQUIRE(poses_diagnostics[i].matrix() == poses_off[i].matrix());
@@ -395,8 +375,7 @@ TEST_CASE("scanImuStatistics: angular-rate slope and mean specific force inside 
 
 TEST_CASE("L1: M_v and M_w predict how the registered pose moves with a deskew error", "[pose_covariance]") {
     const double sigma_n = 0.02;
-    const ScopedCellConfig scoped(testCellConfig(sigma_n));
-    auto map = makeMap();
+    auto map = makeMap(testCellConfig(sigma_n));
     const Box box = makeBox();
     map.update(box.dense, Sophus::SE3d());
     // Point times spread over a 0.1 s scan, t_i <= 0 relative to its end.
@@ -609,8 +588,7 @@ TEST_CASE("L5 drift: straight line, the pitch bias grows with the distance and c
 TEST_CASE("I4: the diagnostics do not change the covariance, and are empty when off", "[pose_covariance]") {
     CellModelConfig cell_config = testCellConfig(0.02);
     cell_config.robust_scale = 3.0;
-    const ScopedCellConfig scoped(cell_config);
-    auto map = makeMap();
+    auto map = makeMap(cell_config);
     const Box box = makeBox();
     map.update(box.dense, Sophus::SE3d());
     std::mt19937 rng(73);
@@ -652,15 +630,14 @@ TEST_CASE("I4: the diagnostics do not change the covariance, and are empty when 
             continue;
         }
         cio_lio::map::LinearSystem system;
-        cell->get_contribution(point, Sophus::SE3d(), system);
+        cell->get_contribution(point, Sophus::SE3d(), system, map.cellConfig());
         rigidity += std::get<0>(system);
     }
     REQUIRE(production.rigidity.isApprox(rigidity, 1e-12));
 }
 
 TEST_CASE("I3: the ICP's associations give the covariance of the search they come from", "[pose_covariance]") {
-    const ScopedCellConfig scoped(testCellConfig(0.02));
-    auto map = makeMap();
+    auto map = makeMap(testCellConfig(0.02));
     const Box box = makeBox();
     map.update(box.dense, Sophus::SE3d());
     const Sophus::SE3d pose(Sophus::SO3d::exp(Eigen::Vector3d(0.002, -0.001, 0.003)), Eigen::Vector3d(0.01, 0.0, -0.02));

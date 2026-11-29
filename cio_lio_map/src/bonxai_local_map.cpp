@@ -46,7 +46,8 @@ bool isSelected(const CellType& cell, cio_lio::map::CellSelection selection) {
 namespace cio_lio::map
 {
     template <VoxelCellType CellType>
-    BonxaiLocalMap<CellType>::BonxaiLocalMap(const localMapConfiguration& config):
+    BonxaiLocalMap<CellType>::BonxaiLocalMap(const localMapConfiguration& config, const CellConfig& cell_config):
+    m_cell_config(cell_config),
     clipping_distance_(config.clipping_distance),
     voxelgrid_(std::make_unique<Bonxai::VoxelGrid<CellType>>(config.voxel_size))
     {}
@@ -114,7 +115,7 @@ namespace cio_lio::map
         tbb::parallel_for(tbb::blocked_range<std::size_t>(0, num_groups, kGroupGrainSize),
                           [&](const tbb::blocked_range<std::size_t>& range) {
                               for (std::size_t g = range.begin(); g < range.end(); ++g) {
-                                  cells[g]->update_information();
+                                  cells[g]->update_information(m_cell_config);
                               }
                           });
         m_last_timing.model_ms = elapsedMs(phase_start);
@@ -284,7 +285,7 @@ namespace cio_lio::map
         if (closest_cell == nullptr) {
             return false;
         }
-        closest_cell->get_contribution(point_local, pose, ls);
+        closest_cell->get_contribution(point_local, pose, ls, m_cell_config);
         return true;
     }
 

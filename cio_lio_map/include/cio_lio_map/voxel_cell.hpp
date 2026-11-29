@@ -21,13 +21,16 @@ namespace cio_lio::map {
     // optional: without it the two selections are the same).
     enum class CellSelection : std::uint8_t { ACTIVE, ACTIVE_OR_YOUNG };
 
+    // A map cell. Task 93: the cell's model parameters are its own type, T::ModelConfig, held by the map (one per
+    // map, so two maps - two LIO instances - in one process can use different ones) and passed to every call that
+    // needs them; a cell keeps no global state.
     template <typename T>
-    concept VoxelCellType = std::default_initializable<T> &&
+    concept VoxelCellType = std::default_initializable<T> && std::default_initializable<typename T::ModelConfig> &&
         requires(T a, const T b, const Eigen::Vector3d point, LinearSystem& ls, visualizeInformation& info,
-                 PointList& points, const Sophus::SE3d pose) {
+                 PointList& points, const Sophus::SE3d pose, const typename T::ModelConfig& config) {
 
         { T::maxPointsPerVoxel } -> std::convertible_to<std::size_t>;
-        { a.update_information() } -> std::same_as<void>;
+        { a.update_information(config) } -> std::same_as<void>;
 
         { a.get_distance(point) } -> std::same_as<double>;
         { b.get_distance(point) } -> std::same_as<double>;
@@ -36,14 +39,14 @@ namespace cio_lio::map {
         // rotation Jacobian's conditioning degrades quadratically with the distance from the odom origin. The cell
         // computes its own residual (pose * point_local - mean) and stays the sole owner of its target and
         // information.
-        { a.get_contribution(point, pose, ls ) } -> std::same_as<void>;
-        { b.get_contribution(point, pose, ls ) } -> std::same_as<void>;
+        { a.get_contribution(point, pose, ls, config) } -> std::same_as<void>;
+        { b.get_contribution(point, pose, ls, config) } -> std::same_as<void>;
         { a.get_points(points) } -> std::same_as<void>;
         { b.get_points(points) } -> std::same_as<void>;
         { a.get_information(info)} -> std::same_as<void>;
         { b.get_information(info)} -> std::same_as<void>;
         // One scan's points falling in the cell, then the model re-selection.
-        { a.addScanGroup(std::span<const Eigen::Vector3d>{}) } -> std::same_as<void>;
+        { a.addScanGroup(std::span<const Eigen::Vector3d>{}, config) } -> std::same_as<void>;
         // addScanGroup() split in two: statistics only; update_information() then re-selects the model.
         { a.addScanGroupStatistics(std::span<const Eigen::Vector3d>{}) } -> std::same_as<void>;
         // Inactive cells (e.g. younger than map_min_scans) are not ICP correspondences.
