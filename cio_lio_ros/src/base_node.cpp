@@ -227,7 +227,8 @@ const std::vector<std::string>& nodeParameterNames() {
 }
 
 const std::vector<std::string>& launchConfigKeys() {
-  static const std::vector<std::string> keys{"mode", "odom_at_imu_rate", "config_file", "rviz", "rviz_config_file",
+  static const std::vector<std::string> keys{"mode", "odom_at_imu_rate", "use_composition", "config_file", "rviz",
+                                             "rviz_config_file",
                                              "log_level", "namespace", "remappings",
                                              // output-topic parameters before Task 91, now remappings
                                              "odom_topic", "map_topic", "deskewed_scan_topic",

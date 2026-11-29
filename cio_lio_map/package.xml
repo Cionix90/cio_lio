@@ -10,6 +10,8 @@
 
   <depend>eigen</depend>
   <depend>sophus</depend>
+  <!-- Task 94: the map update is parallel (CMakeLists.txt: find_package(TBB REQUIRED CONFIG)). -->
+  <depend>tbb</depend>
 
   <export>
     <build_type>ament_cmake</build_type>

@@ -27,9 +27,10 @@ parameter (ros2 param describe <node> <name>) and refuses unknown ones; the LIO 
 cio_lio_core/lio_config_fields.hpp. config_file is a cio_lio YAML (flat keys, or nested blocks such as
 lidar_timestamps:) or a ROS parameter file (<node>: ros__parameters:).
 
-The launch options mode, odom_at_imu_rate, namespace, rviz, rviz_config_file and log_level can be written in
-config_file too (Task 92); given on the command line as well, the command line wins. config_file itself is a
-command-line argument only.
+The launch options mode, odom_at_imu_rate, use_composition, namespace, rviz, rviz_config_file and log_level can be
+written in config_file too (Task 92); given on the command line as well, the command line wins. config_file itself is
+a command-line argument only. use_composition:=true (Task 94) loads the online node as a component in a
+component_container instead of running its executable.
 
 The output topics have fixed relative names (cio_lio/odom, cio_lio/local_map, cio_lio/frame, cio_lio/markers,
 cio_lio/odom_at_imu_rate, cio_lio/lidar_acceleration): put them in a namespace with namespace:=<ns>, or rename them with
@@ -41,6 +42,7 @@ import sys
 from pathlib import Path
 
 import launch_ros.actions
+import launch_ros.descriptions
 import yaml
 from ament_index_python.packages import get_package_share_directory
 
@@ -53,6 +55,9 @@ LAUNCH_ARGUMENTS = [
     ("mode", "online", "'online' (subscribe to live topics) or 'offline' (drain a rosbag at full speed)"),
     ("odom_at_imu_rate", "false",
      "With mode:=online, run the sequential node that also publishes IMU-rate odometry on cio_lio/odom_at_imu_rate"),
+    ("use_composition", "false",
+     "With mode:=online, load the node as a component (cio_lio::ros::OnlineNode, or OnlineImuRateNode with "
+     "odom_at_imu_rate) in a component_container"),
     ("config_file", "", "YAML file with the parameters (cio_lio YAML, or ROS parameter file with ros__parameters); "
      "it may also set the other launch options, the command line wins"),
     ("namespace", "", "ROS namespace of the node and of its topics"),
@@ -69,7 +74,10 @@ LAUNCH_ARGUMENTS = [
 # Launch arguments that are also node parameters: passed on when given.
 NODE_ARGUMENTS = {"imu_topic", "lidar_topic", "base_frame", "bag_path", "skip_to_time"}
 # Keys for the launch file only, never passed to the node.
-LAUNCH_ONLY_KEYS = {"mode", "odom_at_imu_rate", "config_file", "namespace", "rviz", "rviz_config_file", "log_level"}
+LAUNCH_ONLY_KEYS = {"mode", "odom_at_imu_rate", "use_composition", "config_file", "namespace", "rviz", "rviz_config_file",
+                    "log_level"}
+# Task 94: the components registered by CMakeLists.txt (rclcpp_components_register_node).
+COMPONENTS = {False: "cio_lio::ros::OnlineNode", True: "cio_lio::ros::OnlineImuRateNode"}
 # Task 92: the launch options that config_file may set as well (the command line wins).
 FILE_LAUNCH_KEYS = LAUNCH_ONLY_KEYS - {"config_file"}
 # Output-topic parameters before Task 91, now remappings of the fixed names.
@@ -293,18 +301,45 @@ def launch_setup(context, *args, **kwargs):
         node_executable = "cio_lio_offline_node"
 
     node_options = {"namespace": namespace} if namespace else {}
-    nodes = [
-        launch_ros.actions.Node(
-            package="cio_lio_ros",
-            executable=node_executable,
-            parameters=[params],
-            remappings=list(remappings.items()),
-            output="screen",
-            arguments=["--ros-args", "--log-level", options["log_level"]],
-            emulate_tty=True,
-            **node_options,
-        )
-    ]
+    use_composition = options["use_composition"].lower() == "true"
+    if use_composition and mode != "online":
+        warn("use_composition:=true has no effect with mode:=offline (no offline component); running the executable.")
+        use_composition = False
+    if use_composition:
+        # Task 94: the same node as a component, e.g. to share a process with a robot's other components.
+        nodes = [
+            launch_ros.actions.ComposableNodeContainer(
+                name="cio_lio_container",
+                namespace=namespace,
+                package="rclcpp_components",
+                executable="component_container",
+                composable_node_descriptions=[
+                    launch_ros.descriptions.ComposableNode(
+                        package="cio_lio_ros",
+                        plugin=COMPONENTS[odom_at_imu_rate],
+                        parameters=[params],
+                        remappings=list(remappings.items()),
+                        **node_options,
+                    )
+                ],
+                output="screen",
+                arguments=["--ros-args", "--log-level", options["log_level"]],
+                emulate_tty=True,
+            )
+        ]
+    else:
+        nodes = [
+            launch_ros.actions.Node(
+                package="cio_lio_ros",
+                executable=node_executable,
+                parameters=[params],
+                remappings=list(remappings.items()),
+                output="screen",
+                arguments=["--ros-args", "--log-level", options["log_level"]],
+                emulate_tty=True,
+                **node_options,
+            )
+        ]
     if rviz_enabled:
         nodes.append(
             launch_ros.actions.Node(

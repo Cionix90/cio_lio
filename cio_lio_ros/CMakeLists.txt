@@ -173,6 +173,10 @@ add_executable(cio_lio_bench src/bench.cpp)
 target_link_libraries(cio_lio_bench PRIVATE cio_lio_ros::ros)
 set_target_properties(cio_lio_bench PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# executable: the odometry parameter table for the documentation (Task 94, scripts/update_parameter_docs.py)
+add_executable(cio_lio_parameters src/print_parameters.cpp)
+target_link_libraries(cio_lio_parameters PRIVATE cio_lio_core::core)
+
 # component: online_node_component
 add_library(cio_lio_online_node_component SHARED src/online_node.cpp)
 target_link_libraries(
@@ -228,7 +232,7 @@ if(NOT CIO_LIO_ROS_FETCH_CONTENT_DEPS AND CIO_LIO_ROS_CORE_IS_IMPORTED
 endif()
 
 install(TARGETS cio_lio_online_node_component cio_lio_online_imu_rate_node_component
-                cio_lio_offline_node cio_lio_bench
+                cio_lio_offline_node cio_lio_bench cio_lio_parameters
         LIBRARY DESTINATION lib
         RUNTIME DESTINATION lib/${PROJECT_NAME})
 

@@ -38,8 +38,10 @@ option(CIO_LIO_CORE_FETCH_CONTENT_DEPS
 option(CIO_LIO_CORE_BUILD_AMENT_PACKAGE
        "Register this build as an ament/colcon package (OFF for plain CMake consumers, e.g. the Python build)"
        ON)
+# Task 94: off for deploy (no ICPDebugInfo, and none of cio_lio_ros' 12 cio_lio/debug/* publishers); development and
+# benchmark builds turn it on (-DCIO_LIO_CORE_ENABLE_DEBUG_TOPICS=ON): cio_lio_bench's diagnostic columns need it.
 option(CIO_LIO_CORE_ENABLE_DEBUG_TOPICS
-       "Expose LIO::ICPDebugInfo for ICP state inspection (consumed by cio_lio_ros' debug topics)" ON)
+       "Expose LIO::ICPDebugInfo for ICP state inspection (consumed by cio_lio_ros' debug topics)" OFF)
 
 include(cmake/dependencies.cmake)
 include(cmake/compat_target_sources.cmake)
