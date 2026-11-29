@@ -795,6 +795,73 @@ TEST_CASE("Task 97: with no active cell the ICP registers against the young cell
 #endif
 }
 
+namespace {
+// Task 93: the cube scene of the Task 97 case (the sensor moved, the IMU at rest), one scan at a time, so that two
+// LIO can be run interleaved. map_min_scans 1: the first scan's cells are active and the ICP follows the motion;
+// 1000: they never are and the pose stays the IMU prediction.
+LIO::Config two_instances_config(int map_min_scans, int threads) {
+  LIO::Config cfg = unitTestConfig();
+  cfg.voxel_size = 0.5;
+  cfg.preprocess_voxel_size = 0.05;
+  cfg.icp_voxel_multiplier = 10;
+  cfg.map_min_scans = map_min_scans;
+  cfg.max_num_threads = threads;
+  return cfg;
+}
+
+void two_instances_scan(LIO& lio, int scan) {
+  const auto cloud = make_hollow_cube(0.1, 5.25);
+  if (scan == 0) {
+    lio.register_scan(cloud, linspace_timestamps(cloud.size(), 0.0, FIRST_SCAN_END));
+    return;
+  }
+  const double end = FIRST_SCAN_END + scan * DT;
+  feed_static_imu(lio, end - DT + 0.05, end - 0.05, 10);
+  const Sophus::SE3d motion(Sophus::SO3d::rotZ(0.5 * scan * M_PI / 180.0), Eigen::Vector3d(0.04, -0.02, 0.01) * scan);
+  const Sophus::SE3d inverse = motion.inverse();
+  Vector3dVector moved;
+  moved.reserve(cloud.size());
+  for (const auto& point : cloud) {
+    moved.emplace_back(inverse * point);
+  }
+  lio.register_scan(moved, instant_timestamps(moved.size(), end));
+}
+
+std::vector<Sophus::SE3d> two_instances_alone(int map_min_scans, int scans) {
+  LIO lio(two_instances_config(map_min_scans, 1));
+  std::vector<Sophus::SE3d> poses;
+  for (int scan = 0; scan < scans; ++scan) {
+    two_instances_scan(lio, scan);
+    poses.push_back(lio.lidar_state.pose);
+  }
+  return poses;
+}
+} // namespace
+
+TEST_CASE("Task 93: two LIO in one process keep their own cell configuration and thread count",
+          "[register_scan][task93]") {
+  constexpr int SCANS = 4;
+  const auto registered_alone = two_instances_alone(1, SCANS);
+  const auto predicted_alone = two_instances_alone(1000, SCANS);
+  // The two configurations do behave differently on this scene.
+  REQUIRE((registered_alone.back().translation() - predicted_alone.back().translation()).norm() > 0.05);
+  // Both alive, the second created last (before Task 93 its cell configuration was the one every instance used),
+  // run scan by scan in turn: each gives the poses it gives alone, bit for bit.
+  LIO registered(two_instances_config(1, 1));
+  LIO predicted(two_instances_config(1000, 3));
+  for (int scan = 0; scan < SCANS; ++scan) {
+    two_instances_scan(registered, scan);
+    two_instances_scan(predicted, scan);
+    INFO("scan " << scan);
+    REQUIRE(registered.lidar_state.pose.matrix() == registered_alone[static_cast<std::size_t>(scan)].matrix());
+    REQUIRE(predicted.lidar_state.pose.matrix() == predicted_alone[static_cast<std::size_t>(scan)].matrix());
+  }
+  REQUIRE(registered.map.cellConfig().map_min_scans == 1);
+  REQUIRE(predicted.map.cellConfig().map_min_scans == 1000);
+  REQUIRE(registered.threadCount() == 1);
+  REQUIRE(predicted.threadCount() == 3);
+}
+
 TEST_CASE("Task 97: young cells have a model only with the fallback, and never count as active",
           "[register_scan][task97]") {
   for (const bool fallback : {false, true}) {

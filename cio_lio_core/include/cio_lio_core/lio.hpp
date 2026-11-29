@@ -31,13 +31,13 @@ namespace cio_lio::core  {
     using cio_lio::map::Vector3dVector;
     using cio_lio::map::visualizeInformation;
 
-    class LIO {
-    public:
-    /** Configuration of the odometry: the 30 settable parameters (TASK.md Task 91). What each one does, its level
+    /** Configuration of the odometry: the 31 settable parameters (TASK.md Tasks 91, 97). What each one does, its level
      *  (platform, tuning, expert, experimental) and its admitted range are in lio_config_fields.hpp, the one table
      *  the ROS node, the bench, the JSON dump and the Python bindings are generated from. Task 91 removed 26 options
-     *  that the standard configuration fixed; their values are now constants in lio.cpp. */
-    struct Config {
+     *  that the standard configuration fixed; their values are now constants in lio.cpp. Task 93: one type for every
+     *  cell type (BasicLIO<CellType>::Config, LIO::Config), so that the parameter table and the names stay one;
+     *  the cell's own parameters are built from it by CellConfigFor<CellType>. */
+    struct LIOConfig {
         // Task 92: the defaults are the standard configuration (T86, TASK.md Tasks 83-86, validated on the Odyssey and
         // Newer College benchmarks); a platform file sets only the platform level (config/platform_template.yaml).
         // --- platform: set by the sensor and the vehicle ---
@@ -81,6 +81,30 @@ namespace cio_lio::core  {
          *  calls it. */
         void validate() const;
     };
+
+    /** Task 93: the model parameters of a cell type, CellType::ModelConfig, built from the odometry configuration. A
+     *  new cell type specializes it (its parameters then also need fields in LIOConfig and rows in
+     *  lio_config_fields.hpp, so that the node, the bench and Python know them). */
+    template <typename CellType>
+    struct CellConfigFor;
+
+    template <>
+    struct CellConfigFor<CovarianceInformedCell> {
+        static cio_lio::map::CellModelConfig make(const LIOConfig& config);
+    };
+
+    /** The LiDAR-inertial odometry, on a map of CellType cells (TASK.md Task 93): the cell computes its own
+     *  contribution to the ICP (cio_lio_map/voxel_cell.hpp). The member definitions are in lio.cpp, with an explicit
+     *  instantiation for each supported cell type (today CovarianceInformedCell, the LIO alias below); a new cell type
+     *  is one more line there, plus one in bonxai_local_map.cpp for its map. The pose covariance (config.pose_cov)
+     *  needs the CovarianceInformedCell interface. */
+    template <cio_lio::map::VoxelCellType CellType>
+    class BasicLIO {
+    public:
+    /** The odometry configuration, shared by every cell type (LIOConfig above). */
+    using Config = LIOConfig;
+    /** The map's cell type. */
+    using Cell = CellType;
     /** Configuration parameters. */
   Config config;
 
@@ -89,7 +113,7 @@ namespace cio_lio::core  {
   bool pose_cov_diagnostics = false;
 
   /** Local map. */
-  BonxaiLocalMap<CovarianceInformedCell> map;
+  BonxaiLocalMap<CellType> map;
 
   /** Current LiDAR state estimate. */
   State lidar_state;
@@ -199,7 +223,7 @@ namespace cio_lio::core  {
   /** IMU measurement statistics since last LiDAR frame. */
   IntervalStats interval_stats;
 
-  explicit LIO(const Config& config_);
+  explicit BasicLIO(const Config& config_);
 
   /** Add an IMU measurement expressed in the base frame. */
   void add_imu_measurement(const ImuControl& base_imu);
@@ -315,7 +339,7 @@ private:
   PoseCovWindow m_drift_long;
   /** Pose covariance I3 (Task 73): the cell of each keypoint in the ICP's last iteration, reused by the covariance
    *  pass instead of a new search; kept as a member so its storage is reused. */
-  std::vector<const CovarianceInformedCell*> m_icp_cells;
+  std::vector<const CellType*> m_icp_cells;
   /** Task 83: map pose of the last scan that entered the map, for the viewpoint gate. */
   std::optional<Sophus::SE3d> m_last_map_pose;
   /** Task 83: whether a scan registered at map_pose enters the map under the viewpoint gate. */
@@ -346,10 +370,14 @@ private:
   tbb::task_arena m_arena;
     };
 
+  extern template class BasicLIO<CovarianceInformedCell>;
+  /** The odometry with the map A cells, the one cio_lio ships (node, bench, Python). */
+  using LIO = BasicLIO<CovarianceInformedCell>;
+
   /** The map's own Bonxai grid resolution: config.voxel_size. Used at map construction time (LIO::LIO()). */
-  double effective_voxel_size(const LIO::Config& config);
+  double effective_voxel_size(const LIOConfig& config);
 
   /** The ICP keypoint resolution, config.preprocess_voxel_size * config.icp_voxel_multiplier; also the largest
    *  correspondence distance of the ICP. */
-  double effective_scan_voxel_size(const LIO::Config& config);
+  double effective_scan_voxel_size(const LIOConfig& config);
 } // namespace cio_lio::core

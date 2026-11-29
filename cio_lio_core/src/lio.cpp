@@ -57,7 +57,7 @@ constexpr double EPSILON = 1e-8;
 constexpr auto EPSILON_TIME = std::chrono::nanoseconds(10);
 using namespace cio_lio::core;
 
-// Task 91: values the standard configuration fixed, formerly LIO::Config options (TASK.md Task 91, step 0).
+// Task 91: values the standard configuration fixed, formerly LIOConfig options (TASK.md Task 91, step 0).
 // Iteration cap of the ICP; since Task 59 it converges in 5-8 iterations on average.
 constexpr std::size_t MAX_ICP_ITERATIONS = 100;
 // Levenberg-Marquardt damping added to the diagonal of the (averaged) ICP system before each solve (2026-08-23;
@@ -81,19 +81,19 @@ using LinearSystem = std::tuple<Eigen::Matrix6d, Eigen::Vector6d, double>;
 using CountedLinearSystem = std::tuple<Eigen::Matrix6d, Eigen::Vector6d, double, int>;
 
 // The configuration, once validate() has accepted it: LIO's first member is initialized from this, before the map.
-const LIO::Config& validated(const LIO::Config& config) {
+const LIOConfig& validated(const LIOConfig& config) {
   config.validate();
   return config;
 }
 
 // The map configuration (resolution and clipping radius).
-cio_lio::map::localMapConfiguration configure_map(const LIO::Config& config) {
+cio_lio::map::localMapConfiguration configure_map(const LIOConfig& config) {
   return cio_lio::map::localMapConfiguration{.voxel_size = effective_voxel_size(config),
                                              .clipping_distance = config.max_range};
 }
 
 // Task 93: the model parameters of this LIO's cells, held by its map (they used to be process-wide).
-cio_lio::map::CellModelConfig cell_model_config(const LIO::Config& config) {
+cio_lio::map::CellModelConfig cell_model_config(const LIOConfig& config) {
   cio_lio::map::CellModelConfig cell;
   cell.residual_sigma = config.residual_sigma;
   cell.quad_n_cls = config.quad_n_cls;
@@ -105,7 +105,7 @@ cio_lio::map::CellModelConfig cell_model_config(const LIO::Config& config) {
 }
 
 // Task 75: sigma per metre of the windows' systematic drift, [translation; roll, pitch, yaw] (PoseCovWindow).
-Eigen::Vector6d drift_rates(const LIO::Config& config) {
+Eigen::Vector6d drift_rates(const LIOConfig& config) {
   Eigen::Vector6d rates;
   rates << config.pose_cov_drift_trans, config.pose_cov_drift_trans, config.pose_cov_drift_trans,
       config.pose_cov_drift_roll, config.pose_cov_drift_pitch, config.pose_cov_drift_yaw;
@@ -115,11 +115,12 @@ Eigen::Vector6d drift_rates(const LIO::Config& config) {
 // Task 73 (I3): a non-null `cells` (one entry per point of `frame`) receives the cell each point was associated
 // with in this iteration, nullptr where it had none; the system is the same either way. Task 97: `selection` says
 // whether young cells are correspondences too.
+template <typename CellType>
 CountedLinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
                                      const cio_lio::core::Vector3dVector& frame,
-                                     const cio_lio::core::BonxaiLocalMap<CovarianceInformedCell>& voxel_map,
+                                     const cio_lio::core::BonxaiLocalMap<CellType>& voxel_map,
                                      const double& max_correspondence_distance,
-                                     std::vector<const CovarianceInformedCell*>* cells = nullptr,
+                                     std::vector<const CellType*>* cells = nullptr,
                                      cio_lio::map::CellSelection selection = cio_lio::map::CellSelection::ACTIVE) {
   // Task: the correspondence count used to travel as a std::atomic<int>, incremented once per
   // in-range point from every TBB worker -- a single shared cache line contended by all threads on
@@ -160,7 +161,7 @@ CountedLinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
           // frame here, so CovarianceInformedCell::get_contribution() can build a RIGHT (body-frame)
           // perturbation Jacobian. get_closest_neighbor() still does the spatial lookup in world frame
           // internally (computing pose * point_local itself). See that method's doc comment.
-          const CovarianceInformedCell* cell = nullptr;
+          const CellType* cell = nullptr;
           const bool found = voxel_map.get_closest_neighbor(accessor, point, current_pose, ls, closest_distance,
                                                             cells ? &cell : nullptr, selection);
           if (cells != nullptr) {
@@ -194,12 +195,13 @@ constexpr double CYCLE_OPPOSITE_COSINE = -0.9;
 
 // Task 73 (I3): a non-null `cells` ends up with the associations of the last iteration (see
 // build_icp_linear_system), all nullptr if the map offered none.
+template <typename CellType>
 Sophus::SE3d icp(const Vector3dVector& frame,
-                 const BonxaiLocalMap<CovarianceInformedCell>& voxel_map,
+                 const BonxaiLocalMap<CellType>& voxel_map,
                  const Sophus::SE3d& initial_guess,
-                 const LIO::Config& config,
+                 const LIOConfig& config,
                  int& iterations,
-                 std::vector<const CovarianceInformedCell*>* cells = nullptr) {
+                 std::vector<const CellType*>* cells = nullptr) {
   if (cells != nullptr) {
     cells->assign(frame.size(), nullptr);
   }
@@ -270,6 +272,10 @@ inline Sophus::SO3d align_accel_to_z_world(const Eigen::Vector3d& accel) {
 // ==========================
 
 namespace cio_lio::core {
+    cio_lio::map::CellModelConfig CellConfigFor<CovarianceInformedCell>::make(const LIOConfig& config) {
+    return cell_model_config(config);
+    }
+
     const RemovedConfigField* findRemovedConfigField(std::string_view name) {
     const auto it = std::find_if(REMOVED_CONFIG_FIELDS.begin(), REMOVED_CONFIG_FIELDS.end(),
                                  [name](const RemovedConfigField& field) { return field.name == name; });
@@ -308,14 +314,14 @@ namespace cio_lio::core {
     return message.str();
     }
 
-    void LIO::Config::validate() const {
+    void LIOConfig::validate() const {
     visitConfigFields([this](const auto& field) {
         const auto value = this->*field.member;
         if constexpr (!std::is_same_v<std::remove_cv_t<decltype(value)>, bool>) {
             // Written so that a NaN fails too.
             if (!(value >= field.min && value <= field.max)) {
                 std::ostringstream message;
-                message << "LIO::Config: " << field.name << " = " << value << " is outside [" << field.min << ", "
+                message << "LIOConfig: " << field.name << " = " << value << " is outside [" << field.min << ", "
                         << field.max << "] (" << field.description << ")";
                 throw std::invalid_argument(message.str());
             }
@@ -323,21 +329,31 @@ namespace cio_lio::core {
     });
     if (!(min_range < max_range)) {
         std::ostringstream message;
-        message << "LIO::Config: min_range (" << min_range << ") must be smaller than max_range (" << max_range << ")";
+        message << "LIOConfig: min_range (" << min_range << ") must be smaller than max_range (" << max_range << ")";
         throw std::invalid_argument(message.str());
     }
     }
 
-    LIO::LIO(const Config& config_)
-        : config(validated(config_)), map(configure_map(config_), cell_model_config(config_)),
+    template <cio_lio::map::VoxelCellType CellType>
+    BasicLIO<CellType>::BasicLIO(const Config& config_)
+        : config(validated(config_)), map(configure_map(config_), CellConfigFor<CellType>::make(config_)),
           m_drift_short{config_.pose_cov ? config_.pose_cov_window_short : 0, drift_rates(config_)},
           m_drift_long{config_.pose_cov ? config_.pose_cov_window_long : 0, drift_rates(config_)},
-          m_arena{config_.max_num_threads > 0 ? config_.max_num_threads : tbb::task_arena::automatic} {}
+          m_arena{config_.max_num_threads > 0 ? config_.max_num_threads : tbb::task_arena::automatic} {
+    if constexpr (!std::is_same_v<CellType, CovarianceInformedCell>) {
+        if (config.pose_cov) {
+            throw std::invalid_argument("LIO::Config: pose_cov needs the CovarianceInformedCell interface (mean, "
+                                        "information, icpWeight, thinnestDirection); set pose_cov false for this cell "
+                                        "type");
+        }
+    }
+    }
     // ==========================
     //          private
     // ==========================
 
-    void LIO::initialize(const Nsec lidar_time) {
+    template <cio_lio::map::VoxelCellType CellType>
+    void BasicLIO<CellType>::initialize(const Nsec lidar_time) {
     if (interval_stats.imu_count == 0) {
         std::cerr << "[WARNING] Cannot initialize. No imu measurements received.\n";
         // lidar_state.time has the time from the previous lidar, which we didn't log if init_phase was on
@@ -372,7 +388,8 @@ namespace cio_lio::core {
                 << ", gyro bias: " << imu_bias.gyroscope.transpose() << "\n";
     }
 
-    Vector3dVector LIO::bootstrap_first_scan(const Vector3dVector& scan, const Nsec current_lidar_time) {
+    template <cio_lio::map::VoxelCellType CellType>
+    Vector3dVector BasicLIO<CellType>::bootstrap_first_scan(const Vector3dVector& scan, const Nsec current_lidar_time) {
     lidar_state.time = current_lidar_time;
     imu_state = lidar_state;
     // Task 80: the oracle map's pose for this scan, if any (consumed here: align_and_update() skips the bootstrap).
@@ -401,12 +418,14 @@ namespace cio_lio::core {
 
     // ============================ imu ===============================
 
-    bool LIO::stateMutexFree() {
+    template <cio_lio::map::VoxelCellType CellType>
+    bool BasicLIO<CellType>::stateMutexFree() {
     std::unique_lock lock(_state_mutex, std::try_to_lock);
     return lock.owns_lock();
     }
 
-    void LIO::setInitialState(const Sophus::SO3d& attitude, const Eigen::Vector3d& velocity_body) {
+    template <cio_lio::map::VoxelCellType CellType>
+    void BasicLIO<CellType>::setInitialState(const Sophus::SO3d& attitude, const Eigen::Vector3d& velocity_body) {
     std::lock_guard<std::mutex> lock(_state_mutex);
     if (lidar_state.time >= EPSILON_TIME) {
         return;
@@ -416,7 +435,8 @@ namespace cio_lio::core {
     imu_state = lidar_state;
     }
 
-    void LIO::add_imu_measurement(const ImuControl& base_imu) {
+    template <cio_lio::map::VoxelCellType CellType>
+    void BasicLIO<CellType>::add_imu_measurement(const ImuControl& base_imu) {
     // Task 34: guards lidar_state (read)/imu_state/interval_stats (read+write) -- also touched by
     // align_and_update()'s commit, possibly concurrently on another thread. This function is already cheap
     // (no point-cloud work), so the lock covers its whole body.
@@ -471,7 +491,8 @@ namespace cio_lio::core {
     _last_real_base_imu_ang_vel = base_imu.angular_velocity;
     }
 
-    void LIO::add_imu_measurement(const Sophus::SE3d& extrinsic_imu2base, const ImuControl& raw_imu) {
+    template <cio_lio::map::VoxelCellType CellType>
+    void BasicLIO<CellType>::add_imu_measurement(const Sophus::SE3d& extrinsic_imu2base, const ImuControl& raw_imu) {
     if (extrinsic_imu2base.log().norm() < EPSILON) {
         add_imu_measurement(raw_imu);
         return;
@@ -517,7 +538,8 @@ namespace cio_lio::core {
 
     // ============================ lidar ===============================
 
-    LIO::PreprocessedFrame LIO::preprocess(const Vector3dVector& scan, const TimestampVector& timestamps) {
+    template <cio_lio::map::VoxelCellType CellType>
+    typename BasicLIO<CellType>::PreprocessedFrame BasicLIO<CellType>::preprocess(const Vector3dVector& scan, const TimestampVector& timestamps) {
     if (timestamps.empty()) {
         throw std::invalid_argument("LIO::preprocess: timestamps must not be empty.");
     }
@@ -682,7 +704,8 @@ namespace cio_lio::core {
     return pre;
     }
 
-    Vector3dVector LIO::align_and_update(const PreprocessedFrame& pre) {
+    template <cio_lio::map::VoxelCellType CellType>
+    Vector3dVector BasicLIO<CellType>::align_and_update(const PreprocessedFrame& pre) {
     if (pre.bootstrap) {
         // bootstrap_first_scan() already did everything (state stamped, map seeded) inside preprocess().
         return pre.filtered_frame;
@@ -747,6 +770,7 @@ namespace cio_lio::core {
 
     // Task 65: pose covariance at the accepted pose, against the map before it receives this scan.
     PoseCovarianceTerms pose_cov_terms;
+    if constexpr (std::is_same_v<CellType, CovarianceInformedCell>) {
     if (config.pose_cov && !map_is_empty && accept_icp_update) {
         // L0 registration + L1 IMU of the deskew, reusing the ICP's last associations (I3, Task 73).
         const PoseCovarianceConfig pose_cov_config{
@@ -764,6 +788,7 @@ namespace cio_lio::core {
             return computePoseCovariance(pre.keypoints, pre.keypoint_times, pre.imu_statistics, map, candidate_pose,
                                          pose_cov_config, &m_icp_cells);
         });
+    }
     }
 
     {
@@ -860,7 +885,8 @@ namespace cio_lio::core {
     return pre.filtered_frame;
     }
 
-    bool LIO::newViewpoint(const Sophus::SE3d& map_pose) const {
+    template <cio_lio::map::VoxelCellType CellType>
+    bool BasicLIO<CellType>::newViewpoint(const Sophus::SE3d& map_pose) const {
     const bool gated = config.map_update_min_translation > 0.0 || config.map_update_min_rotation > 0.0;
     if (!gated || !m_last_map_pose.has_value()) {
         return true;
@@ -873,11 +899,13 @@ namespace cio_lio::core {
     return moved || turned;
     }
 
-    Vector3dVector LIO::register_scan(const Vector3dVector& scan, const TimestampVector& timestamps) {
+    template <cio_lio::map::VoxelCellType CellType>
+    Vector3dVector BasicLIO<CellType>::register_scan(const Vector3dVector& scan, const TimestampVector& timestamps) {
     return align_and_update(preprocess(scan, timestamps));
     }
 
-    Vector3dVector LIO::register_scan(const Sophus::SE3d& extrinsic_lidar2base,
+    template <cio_lio::map::VoxelCellType CellType>
+    Vector3dVector BasicLIO<CellType>::register_scan(const Sophus::SE3d& extrinsic_lidar2base,
                                     const Vector3dVector& scan,
                                     const TimestampVector& timestamps) {
     if (extrinsic_lidar2base.log().norm() < EPSILON) {
@@ -892,11 +920,14 @@ namespace cio_lio::core {
     return frame;
     }
 
-    double effective_voxel_size(const LIO::Config& config) {
+    double effective_voxel_size(const LIOConfig& config) {
         return config.voxel_size;
     }
 
-    double effective_scan_voxel_size(const LIO::Config& config) {
+    double effective_scan_voxel_size(const LIOConfig& config) {
         return config.preprocess_voxel_size * static_cast<double>(config.icp_voxel_multiplier);
     }
+
+    // Task 93: the cell types the odometry is built for (a new cell type is one more line here).
+    template class BasicLIO<CovarianceInformedCell>;
 };

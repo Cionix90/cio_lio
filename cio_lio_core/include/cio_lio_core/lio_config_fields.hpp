@@ -62,7 +62,7 @@ constexpr std::string_view toString(ParameterLevel level) {
 template <typename T>
 struct ConfigField {
   std::string_view name;
-  T LIO::Config::*member;
+  T LIOConfig::*member;
   ParameterLevel level;
   std::string_view description;
   T min{};
@@ -73,7 +73,7 @@ struct ConfigField {
  *  field a ConfigField<bool>, ConfigField<int> or ConfigField<double>. */
 template <typename Visitor>
 void visitConfigFields(Visitor&& visit) {
-  using Config = LIO::Config;
+  using Config = LIOConfig;
   constexpr auto PLATFORM = ParameterLevel::PLATFORM;
   constexpr auto TUNING = ParameterLevel::TUNING;
   constexpr auto EXPERT = ParameterLevel::EXPERT;
