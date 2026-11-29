@@ -5,7 +5,12 @@ CIO-LIO - Covariance Informed Optimization LiDAR-Inertial Odometry
 
   <div>
     <p>
-      <a href="https://github.com/Cionix90/cio_lio/actions/workflows/ros_build.yaml"><img src="https://github.com/Cionix90/cio_lio/actions/workflows/ros_build.yaml/badge.svg" alt="ROS Build" /></a>
+      <a href="https://github.com/Cionix90/cio_lio/actions/workflows/ros_humble.yaml"><img src="https://github.com/Cionix90/cio_lio/actions/workflows/ros_humble.yaml/badge.svg" alt="ROS 2 Humble" /></a>
+      <a href="https://github.com/Cionix90/cio_lio/actions/workflows/ros_jazzy.yaml"><img src="https://github.com/Cionix90/cio_lio/actions/workflows/ros_jazzy.yaml/badge.svg" alt="ROS 2 Jazzy" /></a>
+      <a href="https://github.com/Cionix90/cio_lio/actions/workflows/ros_lyrical.yaml"><img src="https://github.com/Cionix90/cio_lio/actions/workflows/ros_lyrical.yaml/badge.svg" alt="ROS 2 Lyrical" /></a>
+      <a href="https://github.com/Cionix90/cio_lio/actions/workflows/ros_rolling.yaml"><img src="https://github.com/Cionix90/cio_lio/actions/workflows/ros_rolling.yaml/badge.svg" alt="ROS 2 Rolling" /></a>
+    </p>
+    <p>
       <a href="https://github.com/Cionix90/cio_lio/blob/master/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0" /></a>
       <a href="https://github.com/Cionix90/cio_lio"><img src="https://img.shields.io/github/last-commit/Cionix90/cio_lio" alt="GitHub Last Commit" /></a>
     </p>
