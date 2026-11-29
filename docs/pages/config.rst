@@ -221,7 +221,7 @@ Both or neither. When are they needed?
   looks them up between ``imu_frame`` / ``lidar_frame`` (default: the ``frame_id`` of the first message) and
   ``base_frame``.
 - **Python, rosbag dataloader:** only if the bag has no static TF tree.
-- **Python, raw / HeLiPR dataloaders:** always, through the dataloader's own configuration.
+- **Python, raw dataloader:** always, through the dataloader's own configuration.
 
 Values in the configuration take priority over the TF tree or the dataloader.
 

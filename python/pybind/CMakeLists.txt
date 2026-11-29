@@ -62,9 +62,3 @@ target_link_libraries(cio_lio_core_pybind PRIVATE cio_lio_core::core)
 target_compile_features(cio_lio_core_pybind PUBLIC cxx_std_20)
 set_target_properties(cio_lio_core_pybind PROPERTIES POSITION_INDEPENDENT_CODE ON)
 install(TARGETS cio_lio_core_pybind DESTINATION cio_lio)
-
-# NOTE: helipr support will be removed in the next major version release
-pybind11_add_module(helipr_file_reader_pybind MODULE
-                    helipr_file_reader_pybind.cpp)
-target_compile_features(helipr_file_reader_pybind PUBLIC cxx_std_20)
-install(TARGETS helipr_file_reader_pybind DESTINATION cio_lio/dataloaders)

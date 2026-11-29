@@ -89,7 +89,6 @@ License as well, together with the CIO-LIO modifications under Apache-2.0.
 - `python/cio_lio/config.py`
 - `python/cio_lio/dataloaders/__init__.py`
 - `python/cio_lio/dataloaders/get_dataloader.py`
-- `python/cio_lio/dataloaders/helipr.py`
 - `python/cio_lio/dataloaders/raw.py`
 - `python/cio_lio/dataloaders/rosbag.py`
 - `python/cio_lio/dataloaders/sequencer.py`
@@ -102,8 +101,6 @@ License as well, together with the CIO-LIO modifications under Apache-2.0.
 - `python/pybind/CMakeLists.txt`
 - `python/pybind/cio_lio_core_pybind.cpp`
 - `python/pybind/cio_lio_map_pybind.cpp`
-- `python/pybind/helipr_file_reader_pybind.cpp`
-- `tests/python/dataloaders/test_helipr.py`
 - `tests/python/dataloaders/test_raw.py`
 - `tests/python/dataloaders/test_rosbag.py`
 - `tests/python/test_imports.py`

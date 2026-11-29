@@ -32,8 +32,8 @@ Usage
 
    cio_lio /path/to/data          # -v: rerun visualizer; --help: every option
 
-There are three dataloaders: ``rosbag`` (ROS 1 or ROS 2), ``raw`` and ``HeLiPR`` (deprecated). The right one is
-picked from the data path; ``-d`` chooses it. Topics and frames come from the bag; ``--imu``, ``--lidar``,
+There are two dataloaders: ``rosbag`` (ROS 1 or ROS 2) and ``raw``. The right one is picked from the data path;
+``-d`` chooses it. Topics and frames come from the bag; ``--imu``, ``--lidar``,
 ``--base_frame``, ``--imu_frame`` and ``--lidar_frame`` override them.
 
 A YAML configuration is passed with ``--config`` / ``-c``. ``cio_lio --dump_config`` writes the default one to
@@ -64,9 +64,6 @@ Dataloaders
    :no-index:
 
 .. automodule:: cio_lio.dataloaders.raw
-   :no-index:
-
-.. automodule:: cio_lio.dataloaders.helipr
    :no-index:
 
 Python API

@@ -86,7 +86,6 @@ autodoc_mock_imports = [
     "rerun",
     "cio_lio_pybind",
     "cio_lio.cio_lio_pybind",
-    "cio_lio.dataloaders.helipr_file_reader_pybind",
     "cio_lio.dataloaders.utils",
 ]
 pkgs_to_mock = [
@@ -102,7 +101,6 @@ pkgs_to_mock = [
     "cio_lio_pybind",
     ".cio_lio_pybind",
     "cio_lio.cio_lio_pybind",
-    "cio_lio.dataloaders.helipr_file_reader_pybind",
     "cio_lio.dataloaders.utils",
 ]
 

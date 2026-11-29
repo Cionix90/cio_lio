@@ -26,26 +26,6 @@ You can use CIO-LIO in two ways:
 2. **Offline**, on recorded data, via the :doc:`Python package <pages/python>`. Convenient for quick experiments and
    analysis.
 
-Citation
-^^^^^^^^
-
-CIO-LIO builds on the odometry method of the RKO-LIO paper; if you use this work, please consider citing it (`RA-L <https://doi.org/10.1109/LRA.2026.3685966>`_ | `arXiv <https://arxiv.org/abs/2509.06593>`_):
-
-.. code-block:: bibtex
-
-  @article{malladi2026ral,
-    author      = {M.V.R. Malladi and T. Guadagnino and L. Lobefaro and C. Stachniss},
-    title       = {A Robust Approach for LiDAR-Inertial Odometry Without Sensor-Specific Modeling},
-    journal     = {IEEE Robotics and Automation Letters},
-    year        = {2026},
-    volume      = {11},
-    number      = {6},
-    pages       = {7420--7427},
-    doi         = {10.1109/LRA.2026.3685966},
-  }
-
-The :doc:`paper supplementary material <suppl>` page collects extra figures and explanations pertaining to the same paper.
-
 .. toctree::
    :maxdepth: 1
    :caption: Contents:

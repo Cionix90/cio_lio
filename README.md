@@ -144,23 +144,6 @@ cio_lio -v /path/to/data      # a folder of ROS 1 *.bag files or a ROS 2 bag (me
 - **Same data, same result.** Given the same input, cio_lio gives the same trajectory: two bench runs are bit-identical at 1 thread and agree to 1e-9 m at 2 threads.
 - **Online runs.** They can still differ, because of what reaches the node. `ros2 bag play` may lose the first IMU messages before discovery completes; `ros2 bag play -d 3` avoids it. A moving start makes the estimate depend on exactly which samples the first scan interval held (TASK.md Task 96 in the development workspace).
 
-## Citation
-
-This fork builds on the odometry method described in the original RKO-LIO paper. If you found this work useful, please consider citing it ([RA-L](https://doi.org/10.1109/LRA.2026.3685966) | [arXiv](https://arxiv.org/abs/2509.06593)):
-
-```bib
-@article{malladi2026ral,
-  author      = {M.V.R. Malladi and T. Guadagnino and L. Lobefaro and C. Stachniss},
-  title       = {A Robust Approach for LiDAR-Inertial Odometry Without Sensor-Specific Modeling},
-  journal     = {IEEE Robotics and Automation Letters},
-  year        = {2026},
-  volume      = {11},
-  number      = {6},
-  pages       = {7420--7427},
-  doi         = {10.1109/LRA.2026.3685966},
-}
-```
-
 ## Contributing
 
 Feedback, bug reports and contributions are welcome — feel free to open an issue or a pull request.
