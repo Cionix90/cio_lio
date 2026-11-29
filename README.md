@@ -10,7 +10,7 @@ CIO-LIO is a LiDAR-inertial odometry based on scan-to-map ICP. Each scan is desk
 
 CIO-LIO started as a fork of [RKO-LIO](https://github.com/PRBonn/rko_lio); its map is built on [Bonxai](https://github.com/facontidavide/Bonxai). The repository holds the C++ libraries (`cio_lio_map`, `cio_lio_core`), the ROS 2 node (`cio_lio_ros`), the `cio_lio` metapackage that depends on them and on `cio_lio_msgs`, and a Python package. Two more repositories carry the message and the RViz display of the covariance map (`cio_lio_msgs`, `cio_lio_rviz`).
 
-[![ROS Build](https://github.com/Cionix90/cio_lio/actions/workflows/ros_build.yaml/badge.svg)](https://github.com/Cionix90/cio_lio/actions/workflows/ros_build.yaml) [![GitHub License](https://img.shields.io/github/license/Cionix90/cio_lio)](/LICENSE) [![GitHub last commit](https://img.shields.io/github/last-commit/Cionix90/cio_lio)](/)
+[![ROS Build](https://github.com/Cionix90/cio_lio/actions/workflows/ros_build.yaml/badge.svg)](https://github.com/Cionix90/cio_lio/actions/workflows/ros_build.yaml) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) [![GitHub last commit](https://img.shields.io/github/last-commit/Cionix90/cio_lio)](/)
 
 <p align="center">
   <img src="docs/_static/local_map_parking_garage1.webp" width="49%" alt="cio_lio local map in a multi-storey car park: floors and ramps as horizontal planes, walls as vertical planes, then the whole map seen from above">

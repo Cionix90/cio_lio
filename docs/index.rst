@@ -5,8 +5,9 @@ CIO-LIO - Covariance Informed Optimization LiDAR-Inertial Odometry
 
   <div>
     <p>
-      <a href="/LICENSE"><img src="https://img.shields.io/github/license/Cionix90/cio_lio" alt="GitHub License" /></a>
-      <a href="/"><img src="https://img.shields.io/github/last-commit/Cionix90/cio_lio" alt="GitHub Last Commit" /></a>
+      <a href="https://github.com/Cionix90/cio_lio/actions/workflows/ros_build.yaml"><img src="https://github.com/Cionix90/cio_lio/actions/workflows/ros_build.yaml/badge.svg" alt="ROS Build" /></a>
+      <a href="https://github.com/Cionix90/cio_lio/blob/master/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0" /></a>
+      <a href="https://github.com/Cionix90/cio_lio"><img src="https://img.shields.io/github/last-commit/Cionix90/cio_lio" alt="GitHub Last Commit" /></a>
     </p>
   </div>
 
