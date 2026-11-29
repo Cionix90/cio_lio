@@ -1,7 +1,7 @@
 The sensor data
 ===============
 
-RKO-LIO is a LiDAR-inertial odometry system, so unsurprisingly we need both IMU and LiDAR data.
+CIO-LIO is a LiDAR-inertial odometry system, so unsurprisingly we need both IMU and LiDAR data.
 This page describes what each stream needs to look like, what time synchronisation we expect, and the convention we use for the IMU<->LiDAR extrinsic.
 
 Both sensors must be time-synchronised: the timestamps on the data refer to the same clock and are consistent across both streams.

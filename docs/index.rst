@@ -1,5 +1,5 @@
-CIO-LIO - LiDAR-Inertial Odometry
-=================================
+CIO-LIO - Covariance Informed Optimization LiDAR-Inertial Odometry
+==================================================================
 
 .. raw:: html
 
@@ -10,14 +10,26 @@ CIO-LIO - LiDAR-Inertial Odometry
     </p>
   </div>
 
-CIO-LIO is a LiDAR-inertial odometry system, a fork of `RKO-LIO <https://github.com/PRBonn/rko_lio>`_ with a
-covariance-aware voxel map built on `Bonxai <https://github.com/facontidavide/Bonxai>`_:
+CIO-LIO is a LiDAR-inertial odometry based on scan-to-map ICP. Each scan is deskewed with the IMU and registered
+against a local voxel map, in which every voxel is a cell that models its own points as a plane or a gaussian. The ICP
+asks each cell for its contribution to the linear system: point-to-plane or Mahalanobis distance, with a Geman-McClure
+weight. This design was chosen for three goals:
 
-- **The cell model.** With enough scans, each map cell is a plane or a gaussian of its points. The ICP asks each cell
-  for its own contribution to the linear system: point-to-plane or Mahalanobis distance, with a Geman-McClure weight.
-- **Pose covariance.** Every scan also gets a pose covariance, published with the odometry.
-- **Configuration.** The defaults are the standard configuration, validated on the Odyssey and Newer College
-  benchmarks; a new platform sets only its topics, frames, extrinsics and range limits.
+- **Accurate odometry.** Each scan is registered against the map, not against the previous scan. Over the 14 streams
+  of the :doc:`benchmark <pages/benchmark>`, the median drift (RPE per metre, 1.92 %) is that of FAST_LIO and GLIM;
+  the absolute error is higher.
+- **Covariances that tell how reliable the estimate is.** The pose covariance of every scan comes from the same linear
+  system as the registration, plus the IMU errors of the deskew and a drift term per metre travelled. In a degenerate
+  scene, such as a corridor or a tunnel, the directions the cells do not constrain get a large variance. The
+  covariance published with the odometry then shows along which directions the estimate cannot be trusted.
+- **Low computational cost.** One cell is looked up per point, the ICP runs on a downsampled set of keypoints, and the
+  node uses two threads. In the benchmark this costs 13 ms of CPU per scan, less than half of FAST_LIO and GLIM.
+  CIO-LIO is meant for robots that have little computing power to spare for localization.
+
+CIO-LIO started as a fork of `RKO-LIO <https://github.com/PRBonn/rko_lio>`_; its map is built on `Bonxai
+<https://github.com/facontidavide/Bonxai>`_. The defaults are the standard configuration, validated on the Odyssey
+and Newer College benchmarks: a new platform sets only its topics, frames, extrinsics and range limits
+(:doc:`pages/config`).
 
 You can use CIO-LIO in two ways:
 
