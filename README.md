@@ -10,6 +10,19 @@ CIO-LIO is a fork of [RKO-LIO](https://github.com/PRBonn/rko_lio). Its local map
 
 [![GitHub License](https://img.shields.io/github/license/Cionix90/cio_lio)](/LICENSE) [![GitHub last commit](https://img.shields.io/github/last-commit/Cionix90/cio_lio)](/)
 
+<p align="center">
+  <img src="docs/_static/local_map_parking_garage1.webp" width="49%" alt="cio_lio local map in a multi-storey car park: floors and ramps as horizontal planes, walls as vertical planes, then the whole map seen from above">
+  <img src="docs/_static/local_map_marketplace1.webp" width="49%" alt="cio_lio local map in a town centre: the road as horizontal planes, building façades as vertical planes and gaussians, trees as gaussians">
+</p>
+<p align="center">
+  <img src="docs/_static/local_map_forest_road1.webp" width="49%" alt="cio_lio local map on a forest road: the road as horizontal planes, the trees on both sides as gaussians, then the whole loop from above">
+  <img src="docs/_static/local_map_inner_city1.webp" width="49%" alt="cio_lio local map in an inner city: streets as horizontal planes, façades as vertical planes and gaussians">
+</p>
+
+The local map on four sequences of the Odyssey dataset (ParkingGarage1, Marketplace1, ForestRoad1, InnerCity1), run by the Python package with the standard configuration. Each cell is drawn as the ellipsoid of its covariance and coloured by its model: horizontal plane (blue), vertical or inclined plane (orange), gaussian (green). Dimmed cells have left the local map, which drops the cells farther than `max_range` (100 m). The camera follows the sensor, then rises to show the whole map.
+
+The animations are derived from the [Odyssey dataset](https://odyssey.uni-goettingen.de/) by A. Kurda, S. Steuernagel, L. Jung and M. Baum ([arXiv:2512.14428](https://arxiv.org/abs/2512.14428)), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): they render the map cio_lio built from its LiDAR and IMU data.
+
 ## Quick start (ROS 2)
 
 Tested on ROS 2 Jazzy. In a new colcon workspace:

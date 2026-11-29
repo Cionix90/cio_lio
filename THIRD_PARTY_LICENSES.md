@@ -261,3 +261,13 @@ nlohmann_json and Eigen are also kept next to their fetch scripts in `cio_lio_*/
 
 The licenses of the Python packages are those their projects declare; the installed versions may differ, check
 `pip show <package>`.
+
+## 6. Data
+
+| Files | Derived from | License |
+|---|---|---|
+| `docs/_static/local_map_parking_garage1.webp`, `local_map_marketplace1.webp`, `local_map_forest_road1.webp`, `local_map_inner_city1.webp` | [Odyssey dataset](https://odyssey.uni-goettingen.de/), sequences ParkingGarage1, Marketplace1, ForestRoad1 and InnerCity1. A. Kurda, S. Steuernagel, L. Jung, M. Baum, "Odyssey: An Automotive Lidar-Inertial Odometry Dataset with GNSS-denied situations", [arXiv:2512.14428](https://arxiv.org/abs/2512.14428) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
+The animations are renders of the local map cio_lio built from the LiDAR and IMU data of those sequences (changed
+material in the sense of CC BY 4.0). They are not covered by the Apache-2.0 license of the code, but by CC BY 4.0,
+which allows reuse with the same attribution.
