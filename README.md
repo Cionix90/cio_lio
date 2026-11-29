@@ -39,7 +39,7 @@ ros2 launch cio_lio_ros odometry.launch.py config_file:=my_platform.yaml
 
 If cio_lio is already cloned in `src/`, import only the other two: `vcs import --recursive --skip-existing src < src/cio_lio/cio_lio.repos`.
 
-`my_platform.yaml` is a copy of [`cio_lio_ros/config/platform_template.yaml`](cio_lio_ros/config/platform_template.yaml) filled in for your sensors (see [Configuring a platform](#configuring-a-platform)). [`config/ros_default.yaml`](cio_lio_ros/config/ros_default.yaml) is the filled-in file for the Odyssey dataset (Ouster OS-128 and its IMU).
+`my_platform.yaml` is a copy of [`cio_lio_ros/config/platform_template.yaml`](cio_lio_ros/config/platform_template.yaml) filled in for your sensors (see [Configuring a platform](#configuring-a-platform)). [`config/ros_default.yaml`](cio_lio_ros/config/ros_default.yaml) is the filled-in file for the Odyssey dataset (Ouster OS1-128 rev. 7 LiDAR, iNAT M300 IMU).
 
 ## Configuring a platform
 
@@ -103,9 +103,9 @@ The 31 odometry parameters are defined once, in [`cio_lio_core/include/cio_lio_c
 | `max_range` | platform | 100 | [0.1, 1000] | Points farther than this [m] from the base_frame origin are dropped; also the radius of the local map (farther cells are removed). |
 | `initialization_phase` | platform | true | true / false | Estimate gravity direction and IMU biases from the IMU between the first two scans. Assumes the platform is at rest; off: identity attitude and zero biases. |
 | `max_num_threads` | platform | 2 | [0, 1024] | Cap on the worker threads (TBB); 0 uses every core. |
-| `imu_gyro_noise_density` | platform | 3.5e-05 | [0, 1] | Gyroscope white noise density [rad/s/sqrt(Hz)], from the datasheet; used only by the pose covariance (L1). |
-| `imu_acc_noise_density` | platform | 0.002 | [0, 10] | Accelerometer white noise density [m/s^2/sqrt(Hz)], from the datasheet; used only by the pose covariance (L1). |
-| `imu_gyro_bias_sigma` | platform | 0.0013 | [0, 1] | Gyroscope bias sigma [rad/s]; used only by the pose covariance (L1). |
+| `imu_gyro_noise_density` | platform | 3.5e-05 | [0, 1] | Gyroscope white noise density [rad/s/sqrt(Hz)], from the datasheet; used only by the IMU term (deskew) of the pose covariance. |
+| `imu_acc_noise_density` | platform | 0.002 | [0, 10] | Accelerometer white noise density [m/s^2/sqrt(Hz)], from the datasheet; used only by the IMU term (deskew) of the pose covariance. |
+| `imu_gyro_bias_sigma` | platform | 0.0013 | [0, 1] | Gyroscope bias sigma [rad/s]; used only by the IMU term (deskew) of the pose covariance. |
 | `voxel_size` | tuning | 0.5 | [0.01, 10] | Side of the map cells [m]; each cell is a plane or a gaussian. |
 | `preprocess_voxel_size` | tuning | 0.25 | [0.01, 10] | Base pass of the scan downsampling [m]: one deskewed point per voxel, fed to the map. |
 | `icp_voxel_multiplier` | tuning | 4 | [1, 100] | ICP keypoints every preprocess_voxel_size * icp_voxel_multiplier [m], also the largest correspondence distance; lower it for sparse LiDARs or narrow spaces. |
@@ -120,11 +120,11 @@ The 31 odometry parameters are defined once, in [`cio_lio_core/include/cio_lio_c
 | `map_update_min_translation` | expert | 0.2 | [0, 100] | A registered scan enters the map only after moving this far [m] (or turning map_update_min_rotation) since the last one that did; 0 disables. |
 | `map_update_min_rotation` | expert | 2 | [0, 180] | Or after turning this much [deg] since the last scan that entered the map; 0 disables. |
 | `pose_cov_sigma` | expert | 0.05 | [0.0001, 10] | Point noise [m] of the registration covariance (not the ICP's residual_sigma): its scale goes as the square of this. |
-| `pose_cov_dt_sigma` | expert | 0.003 | [0, 1] | Sigma [s] of the IMU-LiDAR time offset in the covariance of the deskew (L1). |
+| `pose_cov_dt_sigma` | expert | 0.003 | [0, 1] | Sigma [s] of the IMU-LiDAR time offset in the IMU term (deskew) of the pose covariance. |
 | `velocity_filter_gain` | experimental | 1 | [0, 1] | Velocity of the state v_IMU + K (v_registered - v_IMU); 1 keeps the registered velocity (no filter). |
-| `map_young_cell_fallback` | experimental | false | true / false | When the ICP finds no active cell (start-up: cells younger than map_min_scans), register against the young cells (at least one scan and 3 points) instead of keeping the IMU prediction (Task 97). |
-| `pose_cov_window_short` | experimental | 10 | [0, 100000] | Scans of the short drift window of the pose covariance (L5); 0 disables it. |
-| `pose_cov_window_long` | experimental | 50 | [0, 100000] | Scans of the long drift window of the pose covariance (L5); 0 disables it. |
+| `map_young_cell_fallback` | experimental | false | true / false | When the ICP finds no active cell (start-up: cells younger than map_min_scans), register against the young cells (at least one scan and 3 points) instead of keeping the IMU prediction. |
+| `pose_cov_window_short` | experimental | 10 | [0, 100000] | Scans of the short drift window of the pose covariance; 0 disables it. |
+| `pose_cov_window_long` | experimental | 50 | [0, 100000] | Scans of the long drift window of the pose covariance; 0 disables it. |
 | `pose_cov_drift_trans` | experimental | 0.001 | [0, 1] | Systematic translation drift per metre travelled [m/m] in the drift windows. |
 | `pose_cov_drift_roll` | experimental | 0 | [0, 1] | Systematic roll drift per metre travelled [rad/m] in the drift windows. |
 | `pose_cov_drift_pitch` | experimental | 2.618e-05 | [0, 1] | Systematic pitch drift per metre travelled [rad/m] in the drift windows. |

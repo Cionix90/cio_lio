@@ -89,14 +89,15 @@ void visitConfigFields(Visitor&& visit) {
                          "Cap on the worker threads (TBB); 0 uses every core.", 0, 1024});
   visit(ConfigField<double>{"imu_gyro_noise_density", &Config::imu_gyro_noise_density, PLATFORM,
                             "Gyroscope white noise density [rad/s/sqrt(Hz)], from the datasheet; used only by the "
-                            "pose covariance (L1).",
+                            "IMU term (deskew) of the pose covariance.",
                             0.0, 1.0});
   visit(ConfigField<double>{"imu_acc_noise_density", &Config::imu_acc_noise_density, PLATFORM,
                             "Accelerometer white noise density [m/s^2/sqrt(Hz)], from the datasheet; used only by the "
-                            "pose covariance (L1).",
+                            "IMU term (deskew) of the pose covariance.",
                             0.0, 10.0});
   visit(ConfigField<double>{"imu_gyro_bias_sigma", &Config::imu_gyro_bias_sigma, PLATFORM,
-                            "Gyroscope bias sigma [rad/s]; used only by the pose covariance (L1).", 0.0, 1.0});
+                            "Gyroscope bias sigma [rad/s]; used only by the IMU term (deskew) of the pose covariance.",
+                            0.0, 1.0});
 
   // --- tuning ---
   visit(ConfigField<double>{"voxel_size", &Config::voxel_size, TUNING,
@@ -151,7 +152,8 @@ void visitConfigFields(Visitor&& visit) {
                             "goes as the square of this.",
                             1e-4, 10.0});
   visit(ConfigField<double>{"pose_cov_dt_sigma", &Config::pose_cov_dt_sigma, EXPERT,
-                            "Sigma [s] of the IMU-LiDAR time offset in the covariance of the deskew (L1).", 0.0, 1.0});
+                            "Sigma [s] of the IMU-LiDAR time offset in the IMU term (deskew) of the pose covariance.",
+                            0.0, 1.0});
 
   // --- experimental ---
   visit(ConfigField<double>{"velocity_filter_gain", &Config::velocity_filter_gain, EXPERIMENTAL,
@@ -161,12 +163,12 @@ void visitConfigFields(Visitor&& visit) {
   visit(ConfigField<bool>{"map_young_cell_fallback", &Config::map_young_cell_fallback, EXPERIMENTAL,
                           "When the ICP finds no active cell (start-up: cells younger than map_min_scans), register "
                           "against the young cells (at least one scan and 3 points) instead of keeping the IMU "
-                          "prediction (Task 97).",
+                          "prediction.",
                           false, true});
   visit(ConfigField<int>{"pose_cov_window_short", &Config::pose_cov_window_short, EXPERIMENTAL,
-                         "Scans of the short drift window of the pose covariance (L5); 0 disables it.", 0, 100000});
+                         "Scans of the short drift window of the pose covariance; 0 disables it.", 0, 100000});
   visit(ConfigField<int>{"pose_cov_window_long", &Config::pose_cov_window_long, EXPERIMENTAL,
-                         "Scans of the long drift window of the pose covariance (L5); 0 disables it.", 0, 100000});
+                         "Scans of the long drift window of the pose covariance; 0 disables it.", 0, 100000});
   visit(ConfigField<double>{"pose_cov_drift_trans", &Config::pose_cov_drift_trans, EXPERIMENTAL,
                             "Systematic translation drift per metre travelled [m/m] in the drift windows.", 0.0, 1.0});
   visit(ConfigField<double>{"pose_cov_drift_roll", &Config::pose_cov_drift_roll, EXPERIMENTAL,

@@ -1,9 +1,9 @@
-# cio_lio on a new platform (TASK.md Task 92): copy this file, fill in the three required inputs, check the rest.
+# cio_lio on a new platform: copy this file, fill in the three required inputs, check the rest.
 #
 #   ros2 launch cio_lio_ros odometry.launch.py config_file:=<your copy>.yaml
 #
 # Only the platform parameters are here. Every other parameter keeps the standard value, the C++ default, validated
-# on the Odyssey (Ouster OS-128) and Newer College benchmarks (TASK.md Task 86); change one only after reading its
+# on the Odyssey (Ouster OS1-128) and Newer College benchmarks; change one only after reading its
 # description in cio_lio_core/include/cio_lio_core/lio_config_fields.hpp (or `ros2 param describe
 # /cio_lio_online_node <name>` with the node running). A key the node does not know stops the start-up. Odyssey,
 # filled in: ros_default.yaml.
@@ -43,7 +43,7 @@ max_range: 100.0              # [m] farther returns are dropped; also the radius
 
 # --- vehicle and computer ---
 # The platform starts at rest: the first scan interval estimates gravity and the IMU biases. A platform that is
-# already moving when cio_lio starts gets wrong biases from it (TASK.md Task 96); then set false (no bias estimate).
+# already moving when cio_lio starts gets wrong biases from it; then set false (no bias estimate).
 initialization_phase: true
 max_num_threads: 2            # ICP threads; 0 = all cores
 

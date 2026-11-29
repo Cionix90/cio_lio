@@ -1,9 +1,9 @@
-# cio_lio on the Odyssey dataset (Ouster OS-128 and its IMU): the platform parameters only (TASK.md Task 92).
+# cio_lio on the Odyssey dataset (Ouster OS1-128 rev. 7 LiDAR, iNAT M300 IMU): the platform parameters only.
 #
 #   ros2 launch cio_lio_ros odometry.launch.py config_file:=<path>/ros_default.yaml
 #
-# Every parameter not listed here takes the standard value, the C++ default since Task 92 (validated on the Odyssey
-# and Newer College benchmarks, TASK.md Task 86). The full list, with level, description and range, is in
+# Every parameter not listed here takes the standard value, the C++ default (validated on the Odyssey and Newer
+# College benchmarks). The full list, with level, description and range, is in
 # cio_lio_core/include/cio_lio_core/lio_config_fields.hpp; with the node running,
 # `ros2 param describe /cio_lio_online_node <name>` prints the same. For another platform start from
 # platform_template.yaml.
@@ -18,22 +18,22 @@ odom_frame: odom
 # The Odyssey bags give both the IMU and the clouds in imu_link.
 extrinsic_imu2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
 extrinsic_lidar2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
-# Task 61: ros2 bag play publishes the clouds reliable; a best-effort reader loses clouds and can stop receiving any.
+# ros2 bag play publishes the clouds reliable; a best-effort reader loses clouds and can stop receiving any.
 lidar_reliable_qos: true
 
 # --- sensor and vehicle (the values of the standard, written out because they belong to the platform) ---
 deskew: true                 # the Ouster clouds carry per-point timestamps
 min_range: 1.0               # [m]
 max_range: 100.0             # [m]
-initialization_phase: true   # the sequences start at rest (Task 96: a moving start biases the IMU estimate)
+initialization_phase: true   # the sequences start at rest (a moving start biases the IMU estimate)
 max_num_threads: 2
 
 # --- live use: outputs for RViz (the benchmark preset map_A_final.yaml turns them off) ---
 publish_local_map: true
 publish_deskewed_scan: true
-# Output topics (Task 91): fixed names cio_lio/odom, cio_lio/local_map, cio_lio/frame, cio_lio/markers,
+# Output topics: fixed names cio_lio/odom, cio_lio/local_map, cio_lio/frame, cio_lio/markers,
 # cio_lio/odom_at_imu_rate; rename them here (default name: new name), or put the node in a namespace:=<ns>.
 # remappings:
 #   cio_lio/odom: /my_robot/odometry
-# Launch options can be written here too (Task 92), the command line wins:
+# Launch options can be written here too, the command line wins:
 # rviz: true

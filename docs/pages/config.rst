@@ -66,17 +66,17 @@ YAML file, for ROS and for Python alike. Levels:
      - platform
      - 3.5e-05
      - [0, 1]
-     - Gyroscope white noise density [rad/s/sqrt(Hz)], from the datasheet; used only by the pose covariance (L1).
+     - Gyroscope white noise density [rad/s/sqrt(Hz)], from the datasheet; used only by the IMU term (deskew) of the pose covariance.
    * - ``imu_acc_noise_density``
      - platform
      - 0.002
      - [0, 10]
-     - Accelerometer white noise density [m/s^2/sqrt(Hz)], from the datasheet; used only by the pose covariance (L1).
+     - Accelerometer white noise density [m/s^2/sqrt(Hz)], from the datasheet; used only by the IMU term (deskew) of the pose covariance.
    * - ``imu_gyro_bias_sigma``
      - platform
      - 0.0013
      - [0, 1]
-     - Gyroscope bias sigma [rad/s]; used only by the pose covariance (L1).
+     - Gyroscope bias sigma [rad/s]; used only by the IMU term (deskew) of the pose covariance.
    * - ``voxel_size``
      - tuning
      - 0.5
@@ -151,7 +151,7 @@ YAML file, for ROS and for Python alike. Levels:
      - expert
      - 0.003
      - [0, 1]
-     - Sigma [s] of the IMU-LiDAR time offset in the covariance of the deskew (L1).
+     - Sigma [s] of the IMU-LiDAR time offset in the IMU term (deskew) of the pose covariance.
    * - ``velocity_filter_gain``
      - experimental
      - 1
@@ -161,17 +161,17 @@ YAML file, for ROS and for Python alike. Levels:
      - experimental
      - false
      - true / false
-     - When the ICP finds no active cell (start-up: cells younger than map_min_scans), register against the young cells (at least one scan and 3 points) instead of keeping the IMU prediction (Task 97).
+     - When the ICP finds no active cell (start-up: cells younger than map_min_scans), register against the young cells (at least one scan and 3 points) instead of keeping the IMU prediction.
    * - ``pose_cov_window_short``
      - experimental
      - 10
      - [0, 100000]
-     - Scans of the short drift window of the pose covariance (L5); 0 disables it.
+     - Scans of the short drift window of the pose covariance; 0 disables it.
    * - ``pose_cov_window_long``
      - experimental
      - 50
      - [0, 100000]
-     - Scans of the long drift window of the pose covariance (L5); 0 disables it.
+     - Scans of the long drift window of the pose covariance; 0 disables it.
    * - ``pose_cov_drift_trans``
      - experimental
      - 0.001

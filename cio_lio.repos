@@ -1,11 +1,11 @@
-# cio_lio and the two ROS packages it needs (TASK.md Task 94), for vcstool. In a new colcon workspace:
+# cio_lio and the two ROS packages it needs, for vcstool. In a new colcon workspace:
 #
 #   mkdir -p ws/src && cd ws
 #   wget https://raw.githubusercontent.com/Cionix90/cio_lio/master/cio_lio.repos
 #   vcs import --recursive src < cio_lio.repos      # --recursive: Bonxai is a git submodule of cio_lio_map
 #
 # With cio_lio already cloned in src/:  vcs import --recursive --skip-existing src < src/cio_lio/cio_lio.repos
-# Then rosdep and colcon, see README.md ("ROS").
+# Then rosdep and colcon, see README.md ("Quick start (ROS 2)").
 repositories:
   cio_lio:
     type: git
