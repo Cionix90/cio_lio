@@ -39,7 +39,9 @@ import dataclasses
 
 import pytest
 
+from cio_lio import cio_lio_core_pybind, cio_lio_map_pybind
 from cio_lio.cio_lio_core_pybind import _LIOConfig
+from cio_lio.config import TimestampConfig
 from cio_lio.lio import LIO, LIOConfig
 
 
@@ -113,3 +115,15 @@ def test_pose_covariance_exposed():
     for name in ("total", "registration", "deskew_imu", "drift_short", "drift_long"):
         assert getattr(terms, name).shape == (6, 6)
     assert terms.velocity_sensitivity.shape == (6, 3)
+
+
+def test_process_timestamps_returns_absolute_times():
+    # Task 100: the rosbag dataloader's call. The core module returns a std::vector<int64_t>, bound once in the map
+    # module: the binding must be global there, or the return fails with "Unregistered type".
+    header_ns = 1_700_000_000_000_000_000
+    relative_s = cio_lio_map_pybind._VectorDouble([0.0, 0.05, 0.1])
+    start_ns, end_ns, absolute_ns = cio_lio_core_pybind._process_timestamps(
+        relative_s, header_ns, TimestampConfig().to_pybind()
+    )
+    assert (start_ns, end_ns) == (header_ns, header_ns + 100_000_000)
+    assert list(absolute_ns) == [header_ns, header_ns + 50_000_000, header_ns + 100_000_000]

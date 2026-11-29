@@ -55,8 +55,10 @@ PYBIND11_MAKE_OPAQUE(std::vector<int64_t>);
 PYBIND11_MODULE(cio_lio_map_pybind, m) {
   pybind_eigen_vector_of_vector<Eigen::Vector3d>(
       m, "_Vector3dVector", "std::vector<Eigen::Vector3d>", py::py_array_to_vectors_double<Eigen::Vector3d>);
-  py::bind_vector<std::vector<double>>(m, "_VectorDouble");
-  py::bind_vector<std::vector<int64_t>>(m, "_VectorInt64");
+  // Global, not module_local, so that cio_lio_core_pybind can return them too (_process_timestamps returns a
+  // std::vector<int64_t>). bind_vector makes a vector of a builtin type module_local unless told otherwise (Task 100).
+  py::bind_vector<std::vector<double>>(m, "_VectorDouble", py::module_local(false));
+  py::bind_vector<std::vector<int64_t>>(m, "_VectorInt64", py::module_local(false));
 
   // for introspecting IMU data
   py::class_<IntervalStats>(m, "_IntervalStats")
