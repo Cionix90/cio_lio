@@ -242,9 +242,9 @@ nlohmann_json and Eigen are also kept next to their fetch scripts in `cio_lio_*/
 | `rclcpp`, `rclcpp_components`, `std_msgs`, `sensor_msgs`, `nav_msgs`, `geometry_msgs`, `visualization_msgs`, `rosbag2_cpp`, `rosbag2_storage`, `launch`, `launch_ros`, `ament_index_python`, `ament_cmake` | Apache-2.0 |
 | `tf2`, `tf2_ros` | BSD |
 | `python3-yaml` (PyYAML) | MIT |
-| [`cio_lio_msgs`](https://github.com/Cionix90/cio_lio_msgs) | separate repository by the same author; no license declared yet |
+| [`cio_lio_msgs`](https://github.com/Cionix90/cio_lio_msgs) | Apache-2.0 (separate repository, same author) |
 | optional: `rviz2` | BSD |
-| optional: [`cio_lio_rviz`](https://github.com/Cionix90/cio_lio_rviz) | separate repository by the same author; no license declared yet |
+| optional: [`cio_lio_rviz`](https://github.com/Cionix90/cio_lio_rviz) | Apache-2.0 (separate repository, same author; it uses RViz 2, Qt 5 under LGPL v3, OGRE, Eigen: see its NOTICE) |
 
 ## 5. Python package
 
