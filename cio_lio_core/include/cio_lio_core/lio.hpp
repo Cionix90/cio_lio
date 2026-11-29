@@ -45,8 +45,11 @@
 #include "cio_lio_core/imu_preintegration.hpp"
 #include "cio_lio_core/pose_covariance.hpp"
 #include <tbb/task_arena.h>
+#include <condition_variable>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
+#include <stop_token>
 #include <string>
 namespace cio_lio::core  {
     using cio_lio::map::BonxaiLocalMap;
@@ -67,6 +70,13 @@ namespace cio_lio::core  {
     using cio_lio::map::to_seconds;
     using cio_lio::map::Vector3dVector;
     using cio_lio::map::visualizeInformation;
+
+    /** Task 95: thrown by preprocess() when its stop token is requested while it waits for align_and_update() of the
+     *  previous scan; the caller is shutting down its pipeline and no frame is returned. */
+    class PreprocessCancelled : public std::runtime_error {
+    public:
+        using std::runtime_error::runtime_error;
+    };
 
     /** Configuration of the odometry: the 31 settable parameters (TASK.md Tasks 91, 97). What each one does, its level
      *  (platform, tuning, expert, experimental) and its admitted range are in lio_config_fields.hpp, the one table
@@ -312,16 +322,25 @@ namespace cio_lio::core  {
    * bootstrap itself commits. Exists so a caller (e.g. cio_lio_ros::ThreadedNode) can run this on a dedicated
    * worker thread decoupled from align_and_update().
    *
-   * Concurrency contract: safe to call preprocess() for scan N+1 concurrently with align_and_update() for scan N
-   * from a *different* thread. Not safe to call preprocess() concurrently with itself, or align_and_update()
-   * concurrently with itself -- each phase must still be invoked strictly in scan order by a single caller
-   * (thread). register_scan() below calls both phases back-to-back on one thread, so it remains fully safe for
-   * any single-threaded/synchronous caller (tests, offline determinism, online_imu_rate_node).
+   * Concurrency contract: preprocess() for scan N+1 may be called from a *different* thread while
+   * align_and_update() for scan N runs. It then waits until align_and_update() has committed the state of scan N
+   * (before that scan's map update), so it always starts from the state of scan N, exactly as register_scan() would
+   * (Task 95: without the wait it started from the state of N-1 with only the IMU samples of N..N+1, which made the
+   * offline node diverge). What still overlaps is the clip/downsample/deskew of N+1 with the map update of N. Not
+   * safe to call preprocess() concurrently with itself, or align_and_update() concurrently with itself -- each
+   * phase must still be invoked strictly in scan order by a single caller (thread), and every frame preprocess()
+   * returns must reach align_and_update(): a second preprocess() on the same thread before that would wait forever.
+   * register_scan() below calls both phases back-to-back on one thread, so it never waits (tests, the bench,
+   * online_imu_rate_node).
    * @param scan Input raw point cloud.
    * @param timestamps Absolute timestamps corresponding to each scan point.
+   * @param stop Ends the wait for the previous scan's commit: preprocess() then throws PreprocessCancelled. A
+   *             pipelined caller passes its worker thread's stop token, so that it can shut down while a frame it
+   *             already handed over will never be aligned.
    * @return Preprocessed frame to pass to align_and_update().
    */
-  PreprocessedFrame preprocess(const Vector3dVector& scan, const TimestampVector& timestamps);
+  PreprocessedFrame preprocess(const Vector3dVector& scan, const TimestampVector& timestamps,
+                               const std::stop_token& stop = {});
 
   /**
    * Task 34: second half of register_scan() -- ICP alignment against the current map (skipped if the map is
@@ -369,6 +388,14 @@ private:
    *  (tests, offline determinism via register_scan()). Does NOT guard `map` -- align_and_update() is the only
    *  phase that touches it, so no new synchronization is needed there beyond BaseNode::local_map_mutex. */
   std::mutex _state_mutex;
+
+  /** Task 95: true from preprocess() returning a (non-bootstrap) frame until align_and_update() of that frame commits
+   *  its state (or leaves before the commit, on an exception). The next preprocess() waits on m_commit_condition
+   *  while it is set. Both guarded by _state_mutex. */
+  bool m_frame_in_flight{false};
+  std::condition_variable_any m_commit_condition;
+  /** Task 95: clears m_frame_in_flight and wakes a preprocess() waiting for it. */
+  void releaseFrame();
 
   /** Pose covariance L5 (Task 72): drift windows over the last pose_cov_window_short / _long scans, fed with
    *  lidar_state.pose_covariance under _state_mutex; off (D = 0) unless pose_cov. */

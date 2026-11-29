@@ -40,13 +40,17 @@
 #include "cio_lio_core/lio.hpp"
 #include "synthetic_clouds.hpp"
 #include <algorithm>
+#include <atomic>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <cmath>
 #include <cstdint>
+#include <chrono>
 #include <random>
 #include <stdexcept>
+#include <stop_token>
+#include <thread>
 
 using cio_lio::core::GRAVITY_MAG;
 using cio_lio::core::ImuControl;
@@ -906,4 +910,105 @@ TEST_CASE("Task 97: young cells have a model only with the fallback, and never c
       REQUIRE(young == nullptr);
     }
   }
+}
+
+namespace {
+// Task 95: three scans of the cube (bootstrap, a move, a further move), with the IMU of each interval fed before the
+// scan that closes it.
+struct PipelineScene {
+  Vector3dVector first;
+  Vector3dVector second;
+  Vector3dVector third;
+  Eigen::Vector3d imu_accel;
+  Eigen::Vector3d omega;
+};
+
+PipelineScene make_pipeline_scene() {
+  const double yaw = 3.0 * M_PI / 180.0;
+  const Eigen::Vector3d t(0.5, 0.3, 0.0);
+  const Sophus::SE3d second_pose(Sophus::SO3d::rotZ(yaw), t);
+  // Constant velocity from the second scan on: the third pose repeats the step.
+  const Sophus::SE3d third_pose = second_pose * second_pose;
+  PipelineScene scene;
+  scene.first = make_hollow_cube();
+  scene.imu_accel = 2.0 * t / (DT * DT) + Eigen::Vector3d{0.0, 0.0, GRAVITY_MAG};
+  scene.omega = Eigen::Vector3d(0.0, 0.0, yaw / DT);
+  for (const auto& p : scene.first) {
+    scene.second.emplace_back(second_pose.inverse() * p);
+    scene.third.emplace_back(third_pose.inverse() * p);
+  }
+  return scene;
+}
+
+LIO::Config pipeline_config() {
+  LIO::Config cfg = unitTestConfig();
+  cfg.voxel_size = 0.3;
+  cfg.preprocess_voxel_size = 0.3;
+  return cfg;
+}
+
+constexpr double THIRD_SCAN_END = SECOND_SCAN_END + DT;
+} // namespace
+
+TEST_CASE("Task 95: preprocess() of the next scan on another thread waits for the commit and matches register_scan()",
+          "[register_scan][task95]") {
+  const PipelineScene scene = make_pipeline_scene();
+  const auto ts1 = linspace_timestamps(scene.first.size(), 0.0, FIRST_SCAN_END);
+  const auto ts2 = instant_timestamps(scene.second.size(), SECOND_SCAN_END);
+  const auto ts3 = instant_timestamps(scene.third.size(), THIRD_SCAN_END);
+
+  LIO direct(pipeline_config());
+  direct.register_scan(scene.first, ts1);
+  feed_imu(direct, FIRST_SCAN_END + 0.05, SECOND_SCAN_END - 0.05, 10, scene.imu_accel, scene.omega);
+  direct.register_scan(scene.second, ts2);
+  feed_imu(direct, SECOND_SCAN_END + 0.05, THIRD_SCAN_END - 0.05, 10, {0.0, 0.0, GRAVITY_MAG}, scene.omega);
+  direct.register_scan(scene.third, ts3);
+
+  // The node's order: the IMU of the third interval and the third preprocess() come while the second scan is not
+  // aligned yet.
+  LIO pipelined(pipeline_config());
+  pipelined.align_and_update(pipelined.preprocess(scene.first, ts1));
+  feed_imu(pipelined, FIRST_SCAN_END + 0.05, SECOND_SCAN_END - 0.05, 10, scene.imu_accel, scene.omega);
+  const auto pre2 = pipelined.preprocess(scene.second, ts2);
+  feed_imu(pipelined, SECOND_SCAN_END + 0.05, THIRD_SCAN_END - 0.05, 10, {0.0, 0.0, GRAVITY_MAG}, scene.omega);
+  std::atomic<bool> third_ready{false};
+  LIO::PreprocessedFrame pre3;
+  std::thread preprocess_thread([&] {
+    pre3 = pipelined.preprocess(scene.third, ts3);
+    third_ready = true;
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  // Still waiting: the second scan has not committed its state.
+  REQUIRE_FALSE(third_ready.load());
+  pipelined.align_and_update(pre2);
+  preprocess_thread.join();
+  REQUIRE(third_ready.load());
+  pipelined.align_and_update(pre3);
+
+  REQUIRE(pipelined.lidar_state.pose.matrix() == direct.lidar_state.pose.matrix());
+  REQUIRE(pipelined.lidar_state.velocity == direct.lidar_state.velocity);
+  REQUIRE(pipelined.poses_with_timestamps.size() == direct.poses_with_timestamps.size());
+}
+
+TEST_CASE("Task 95: a stop request ends the wait of preprocess() with PreprocessCancelled", "[register_scan][task95]") {
+  const PipelineScene scene = make_pipeline_scene();
+  LIO lio(pipeline_config());
+  lio.register_scan(scene.first, linspace_timestamps(scene.first.size(), 0.0, FIRST_SCAN_END));
+  feed_imu(lio, FIRST_SCAN_END + 0.05, SECOND_SCAN_END - 0.05, 10, scene.imu_accel, scene.omega);
+  const auto pre2 = lio.preprocess(scene.second, instant_timestamps(scene.second.size(), SECOND_SCAN_END));
+  std::atomic<bool> cancelled{false};
+  std::jthread waiting([&](const std::stop_token& stop) {
+    try {
+      lio.preprocess(scene.third, instant_timestamps(scene.third.size(), THIRD_SCAN_END), stop);
+    } catch (const cio_lio::core::PreprocessCancelled&) {
+      cancelled = true;
+    }
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  waiting.request_stop();
+  waiting.join();
+  REQUIRE(cancelled.load());
+  // The frame handed over before the stop is still aligned normally.
+  lio.align_and_update(pre2);
+  REQUIRE_THAT(to_seconds(lio.lidar_state.time), WithinAbs(SECOND_SCAN_END, 1e-9));
 }

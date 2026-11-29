@@ -45,6 +45,7 @@
 #include <cstdint>
 #include <mutex>
 #include <queue>
+#include <stop_token>
 #include <thread>
 // ros
 #include <sensor_msgs/msg/imu.hpp>
@@ -63,7 +64,8 @@ public:
   // worker thread, decoupled from odometry (ICP align + map update, LIO::align_and_update()) on a second
   // persistent worker thread -- glim-inspired cross-scan pipelining, replacing the single combined
   // registration_thread this class used to have. See cio_lio_core/lio.hpp's preprocess()/align_and_update()
-  // doc comments for the concurrency contract this relies on.
+  // doc comments for the concurrency contract this relies on (Task 95: preprocess() of scan k+1 waits for the state
+  // commit of scan k; the stop token of preprocess_thread ends that wait at shutdown).
   std::jthread preprocess_thread;
   std::mutex buffer_mutex;
   std::condition_variable sync_condition_variable;
@@ -122,7 +124,7 @@ public:
   bool truth_init_pending = false;
   std::vector<utils::TruthSample> truth_samples;
   std::vector<core::ImuControl> startup_imu;
-  void preprocess_loop();
+  void preprocess_loop(const std::stop_token& stop);
   void odometry_loop();
 
   ~ThreadedNode();
