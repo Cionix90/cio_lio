@@ -7,6 +7,7 @@
 #include "cio_lio_core/cloud_deskewing.hpp"
 #include "cio_lio_core/imu_preintegration.hpp"
 #include "cio_lio_core/pose_covariance.hpp"
+#include <tbb/task_arena.h>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -212,6 +213,9 @@ namespace cio_lio::core  {
   /** Diagnostics only: the state mutex's address, to match it against the futex a blocked thread waits on. */
   const void* stateMutexAddress() const { return &_state_mutex; }
 
+  /** Task 93: threads of this instance's TBB arena (config.max_num_threads, or TBB's default for 0). */
+  int threadCount() const { return m_arena.max_concurrency(); }
+
   /**
    * Add an IMU measurement expressed in the IMU frame and transform it
    * to the base frame using the given extrinsic calibration.
@@ -335,6 +339,11 @@ private:
   /** The scan preprocessing (base pass at preprocess_voxel_size, deskew, ICP regroup). Owns its own reusable
    *  scratch buffers, so it must persist across calls rather than being constructed per-scan. */
   DecoupledScanIndexer m_decoupled_indexer;
+
+  /** Task 93: this instance's TBB arena, config.max_num_threads wide (0: TBB's default). The ICP, the pose covariance
+   *  and the map update run in it, so two LIO in one process each keep their own thread count (it used to be a
+   *  process-wide tbb::global_control set by the first instance). */
+  tbb::task_arena m_arena;
     };
 
   /** The map's own Bonxai grid resolution: config.voxel_size. Used at map construction time (LIO::LIO()). */

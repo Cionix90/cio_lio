@@ -36,7 +36,6 @@
 #include <sophus/se3.hpp>
 // tbb
 #include <tbb/blocked_range.h>
-#include <tbb/global_control.h>
 #include <tbb/parallel_reduce.h>
 #include <tbb/task_arena.h>
 // stl
@@ -332,13 +331,8 @@ namespace cio_lio::core {
     LIO::LIO(const Config& config_)
         : config(validated(config_)), map(configure_map(config_), cell_model_config(config_)),
           m_drift_short{config_.pose_cov ? config_.pose_cov_window_short : 0, drift_rates(config_)},
-          m_drift_long{config_.pose_cov ? config_.pose_cov_window_long : 0, drift_rates(config_)} {
-    // Pin TBB's worker pool to config.max_num_threads (0 = leave at TBB default).
-    [[maybe_unused]] static const auto tbb_thread_limit = [&] {
-        const int threads = config.max_num_threads > 0 ? config.max_num_threads : tbb::this_task_arena::max_concurrency();
-        return tbb::global_control(tbb::global_control::max_allowed_parallelism, static_cast<size_t>(threads));
-    }();
-    }
+          m_drift_long{config_.pose_cov ? config_.pose_cov_window_long : 0, drift_rates(config_)},
+          m_arena{config_.max_num_threads > 0 ? config_.max_num_threads : tbb::task_arena::automatic} {}
     // ==========================
     //          private
     // ==========================
@@ -395,7 +389,7 @@ namespace cio_lio::core {
     if (!config.initialization_phase) {
         const auto decoupled_result = m_decoupled_indexer.compute(filtered_frame, config.preprocess_voxel_size,
                                                                   config.icp_voxel_multiplier, REDUCE_STRATEGY);
-        map.update(decoupled_result.fine_points, map_pose);
+        m_arena.execute([&] { map.update(decoupled_result.fine_points, map_pose); });
         std::cout << "[INFO] Odometry map frame initialized with first lidar scan.\n";
     }
     return filtered_frame;
@@ -722,8 +716,10 @@ namespace cio_lio::core {
 #endif
         int icp_iterations = 0;
         // Task 73 (I3): with pose_cov the ICP keeps its last associations for the pose covariance.
-        const Sophus::SE3d optimized_pose = icp(pre.keypoints, map, pre.initial_guess, config, icp_iterations,
-                                                config.pose_cov ? &m_icp_cells : nullptr);
+        const Sophus::SE3d optimized_pose = m_arena.execute([&] {
+            return icp(pre.keypoints, map, pre.initial_guess, config, icp_iterations,
+                       config.pose_cov ? &m_icp_cells : nullptr);
+        });
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         debug_info.icp_time_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - icp_start_time).count();
@@ -764,8 +760,10 @@ namespace cio_lio::core {
                                         .velocity_sigma = POSE_COV_VELOCITY_SIGMA,
                                         .time_offset_sigma = config.pose_cov_dt_sigma},
             .diagnostics = pose_cov_diagnostics};
-        pose_cov_terms = computePoseCovariance(pre.keypoints, pre.keypoint_times, pre.imu_statistics, map,
-                                               candidate_pose, pose_cov_config, &m_icp_cells);
+        pose_cov_terms = m_arena.execute([&] {
+            return computePoseCovariance(pre.keypoints, pre.keypoint_times, pre.imu_statistics, map, candidate_pose,
+                                         pose_cov_config, &m_icp_cells);
+        });
     }
 
     {
@@ -845,7 +843,7 @@ namespace cio_lio::core {
         const auto map_update_start_time = std::chrono::steady_clock::now();
 #endif
         // Task 44: the map receives the dense base pass (fine_points, via pre.filtered_frame).
-        map.update(pre.filtered_frame, map_pose);
+        m_arena.execute([&] { map.update(pre.filtered_frame, map_pose); });
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         debug_info.map_update_time_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - map_update_start_time).count();
