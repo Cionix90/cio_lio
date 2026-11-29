@@ -1,32 +1,25 @@
-/*
- * MIT License
- *
- * Copyright (c) 2025 Jacopo Cioni.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- */
+// Copyright (c) 2026 Jacopo Cioni.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance
+// with the License. You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed
+// on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for
+// the specific language governing permissions and limitations under the License.
 
 #include "cio_lio_core/voxel_map_stats.hpp"
-#include "cio_lio_map/covariance_informed_cell.hpp"
+#include "cio_lio_map/voxel_gaussian.hpp"
+#include <Eigen/Dense>
 #include <cmath>
 
 namespace cio_lio::core {
+
+namespace {
+constexpr int kMinPointsForCovariance = 5;
+} // namespace
 
 cio_lio::map::VoxelGaussian leave_one_out(const cio_lio::map::VoxelGaussian& fused_all,
                                           const cio_lio::map::VoxelGaussian& excluded) {
@@ -51,7 +44,7 @@ cio_lio::map::VoxelGaussian leave_one_out(const cio_lio::map::VoxelGaussian& fus
 }
 
 Eigen::Matrix3d information_from_gaussian(const cio_lio::map::VoxelGaussian& gaussian) {
-  if (gaussian.count < cio_lio::map::kMinPointsForCovariance) {
+  if (gaussian.count < kMinPointsForCovariance) {
     return Eigen::Matrix3d::Identity();
   }
   constexpr double kMinVariance = 1e-4; // matches CovarianceInformedCell::compute_covariance()

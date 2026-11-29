@@ -1,164 +1,130 @@
-"""
-This file is based on https://github.com/ros2/common_interfaces/blob/4bac182a0a582b5e6b784d9fa9f0dabc1aca4d35/sensor_msgs_py/sensor_msgs_py/point_cloud2.py
-All rights reserved to the original authors: Tim Field and Florian Vahl.
-"""
+# Copyright (c) 2026 Jacopo Cioni.
+# SPDX-License-Identifier: Apache-2.0 AND MIT
+#
+# Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance
+# with the License. You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software distributed under the License is distributed
+# on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for
+# the specific language governing permissions and limitations under the License.
+#
+# This file is derived from RKO-LIO (https://github.com/PRBonn/rko_lio), distributed under the following
+# license:
+#
+# MIT License
+#
+# Copyright (c) 2025 Meher V.R. Malladi.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
 
-import sys
-from typing import Iterable, List, Optional, Tuple
+"""
+Decoding of ``sensor_msgs/PointCloud2`` messages into numpy arrays: the x, y, z points and, when the cloud has one,
+the per-point time. It reads any object with the fields of the message (``rosbags`` or ``rclpy`` messages), so it
+needs no ROS installation.
+"""
 
 import numpy as np
 
 __TIMESTAMP_ATTRIBUTE_NAMES__ = ["time", "timestamps", "timestamp", "t"]
 
-_DATATYPES = {
-    "int8": np.dtype(np.int8),
-    "uint8": np.dtype(np.uint8),
-    "int16": np.dtype(np.int16),
-    "uint16": np.dtype(np.uint16),
-    "int32": np.dtype(np.int32),
-    "uint32": np.dtype(np.uint32),
-    "float32": np.dtype(np.float32),
-    "float64": np.dtype(np.float64),
+# Numpy type of each sensor_msgs/PointField datatype code (INT8 = 1 ... FLOAT64 = 8, fixed by the message definition).
+_POINT_FIELD_NUMPY_TYPES = {
+    1: "i1",
+    2: "u1",
+    3: "i2",
+    4: "u2",
+    5: "i4",
+    6: "u4",
+    7: "f4",
+    8: "f8",
 }
 
-DUMMY_FIELD_PREFIX = "unnamed_field"
+
+def _point_dtype(msg, names: list[str]) -> np.dtype:
+    """Structured type of one point (``point_step`` bytes) that exposes only the named fields."""
+    fields = {field.name: field for field in msg.fields}
+    byte_order = ">" if msg.is_bigendian else "<"
+    formats = []
+    offsets = []
+    for name in names:
+        field = fields.get(name)
+        if field is None:
+            raise ValueError(
+                f"PointCloud2 has no field '{name}' (fields: {list(fields)})"
+            )
+        if field.datatype not in _POINT_FIELD_NUMPY_TYPES:
+            raise ValueError(
+                f"PointCloud2 field '{name}' has unknown datatype {field.datatype}"
+            )
+        if field.count != 1:
+            raise ValueError(
+                f"PointCloud2 field '{name}' has count {field.count}, expected 1"
+            )
+        formats.append(byte_order + _POINT_FIELD_NUMPY_TYPES[field.datatype])
+        offsets.append(field.offset)
+    return np.dtype(
+        {
+            "names": names,
+            "formats": formats,
+            "offsets": offsets,
+            "itemsize": msg.point_step,
+        }
+    )
 
 
-def get_datatype_name(field) -> str:
-    for attr_name, attr_value in vars(field).items():
-        key_lower = attr_name.lower()
-        if key_lower in _DATATYPES and attr_value == field.datatype:
-            return key_lower
-    raise ValueError(f"Unknown datatype code {field.datatype} for field {vars(field)}")
+def _point_bytes(msg) -> np.ndarray:
+    """The bytes of the ``width * height`` points, without the padding a row may have past ``width * point_step``."""
+    data = np.frombuffer(msg.data, dtype=np.uint8)
+    row_bytes = msg.width * msg.point_step
+    if msg.row_step == row_bytes or msg.height <= 1:
+        return data[: msg.height * row_bytes]
+    rows = data[: msg.height * msg.row_step].reshape(msg.height, msg.row_step)
+    return np.ascontiguousarray(rows[:, :row_bytes]).reshape(-1)
 
 
-def dtype_from_fields(fields: Iterable, point_step: Optional[int] = None) -> np.dtype:
+def read_point_cloud(msg) -> tuple[np.ndarray, np.ndarray | None]:
     """
-    Convert a Iterable of sensor_msgs.msg.PointField messages to a np.dtype.
-    :param fields: The point cloud fields.
-                   (Type: iterable of sensor_msgs.msg.PointField)
-    :param point_step: Point step size in bytes. Calculated from the given fields by default.
-                       (Type: optional of integer)
-    :returns: NumPy datatype
+    Points and per-point times of a ``sensor_msgs/PointCloud2`` message.
+
+    :return: ``(points, timestamps)``.
+        points: float64 array (N, 3) of x, y, z, in the order of the message, invalid (NaN) points included.
+        timestamps: float64 array (N,) of the first field named as in ``__TIMESTAMP_ATTRIBUTE_NAMES__``, in the
+        message's own unit; None if the cloud has no such field.
     """
-    # Create a lists containing the names, offsets and datatypes of all fields
-    field_names = []
-    field_offsets = []
-    field_datatypes = []
-    for i, field in enumerate(fields):
-        # Datatype as numpy datatype
-        datatype = _DATATYPES[get_datatype_name(field)]
-        # Name field
-        name = (
+    time_field = next(
+        (
             field.name
-            if getattr(field, "name", "") != ""
-            else f"{DUMMY_FIELD_PREFIX}_{i}"
-        )
-        # Handle fields with count > 1 by creating subfields with a suffix consiting
-        # of "_" followed by the subfield counter [0 -> (count - 1)]
-        assert field.count > 0, "Can't process fields with count = 0."
-        for a in range(field.count):
-            # Add suffix if we have multiple subfields
-            if field.count > 1:
-                subfield_name = f"{name}_{a}"
-            else:
-                subfield_name = name
-            assert (
-                subfield_name not in field_names
-            ), "Duplicate field names are not allowed!"
-            field_names.append(subfield_name)
-            # Create new offset that includes subfields
-            field_offsets.append(field.offset + a * datatype.itemsize)
-            field_datatypes.append(datatype.str)
-
-    # Create dtype
-    dtype_dict = {
-        "names": field_names,
-        "formats": field_datatypes,
-        "offsets": field_offsets,
-    }
-    if point_step is not None:
-        dtype_dict["itemsize"] = point_step
-    return np.dtype(dtype_dict)
-
-
-def read_points(
-    cloud,
-    field_names: Optional[List[str]] = None,
-    uvs: Optional[Iterable] = None,
-    reshape_organized_cloud: bool = False,
-) -> np.ndarray:
-    """
-    Read points from a sensor_msgs.PointCloud2 message.
-    :param cloud: The point cloud to read from sensor_msgs.PointCloud2.
-    :param field_names: The names of fields to read. If None, read all fields.
-                        (Type: Iterable, Default: None)
-    :param uvs: If specified, then only return the points at the given
-        coordinates. (Type: Iterable, Default: None)
-    :param reshape_organized_cloud: Returns the array as an 2D organized point cloud if set.
-    :return: Structured NumPy array containing all points.
-    """
-    # Cast bytes to numpy array
-    points = np.ndarray(
-        shape=(cloud.width * cloud.height,),
-        dtype=dtype_from_fields(cloud.fields, point_step=cloud.point_step),
-        buffer=cloud.data,
+            for field in msg.fields
+            if field.name in __TIMESTAMP_ATTRIBUTE_NAMES__
+        ),
+        None,
     )
-
-    # Keep only the requested fields
-    if field_names is not None:
-        assert all(
-            field_name in points.dtype.names for field_name in field_names
-        ), "Requests field is not in the fields of the PointCloud!"
-        # Mask fields
-        points = points[list(field_names)]
-
-    # Swap array if byte order does not match
-    if bool(sys.byteorder != "little") != bool(cloud.is_bigendian):
-        points = points.byteswap(inplace=True)
-
-    # Select points indexed by the uvs field
-    if uvs is not None:
-        # Don't convert to numpy array if it is already one
-        if not isinstance(uvs, np.ndarray):
-            uvs = np.fromiter(uvs, int)
-        # Index requested points
-        points = points[uvs]
-
-    # Cast into 2d array if cloud is 'organized'
-    if reshape_organized_cloud and cloud.height > 1:
-        points = points.reshape(cloud.width, cloud.height)
-
-    return points
-
-
-def read_point_cloud(msg) -> Tuple[np.ndarray, np.ndarray | None]:
-    """
-    Extract poitns and timestamps from a PointCloud2 message.
-
-    :return: Tuple of [points, timestamps]
-        points: array of x, y z points, shape: (N, 3)
-        timestamps: array of per-pixel timestamps, shape: (N,). returns None if no timestamps
-    """
-    field_names = ["x", "y", "z"]
-    t_field = None
-    for field in msg.fields:
-        if field.name in __TIMESTAMP_ATTRIBUTE_NAMES__:
-            t_field = field.name
-            field_names.append(t_field)
-            break
-
-    points_structured = read_points(msg, field_names=field_names)
-    points = np.column_stack(
-        [points_structured["x"], points_structured["y"], points_structured["z"]]
-    )
-
-    # Remove nan if any
-    # TODO: need to handle the change in timestamps too
-    # points = points[~np.any(np.isnan(points), axis=1)]
-
-    if t_field:
-        timestamps = points_structured[t_field].astype(np.float64)
-        return points.astype(np.float64), timestamps
+    names = ["x", "y", "z"] + ([time_field] if time_field is not None else [])
+    dtype = _point_dtype(msg, names)
+    num_points = msg.width * msg.height
+    if num_points == 0:
+        cloud = np.zeros(0, dtype=dtype)
     else:
-        return points.astype(np.float64), None
+        cloud = np.frombuffer(_point_bytes(msg), dtype=dtype, count=num_points)
+    points = np.column_stack([cloud["x"], cloud["y"], cloud["z"]]).astype(np.float64)
+    if time_field is None:
+        return points, None
+    return points, cloud[time_field].astype(np.float64)

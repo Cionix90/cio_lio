@@ -1,31 +1,45 @@
-/*
- * MIT License
- *
- * Copyright (c) 2025 Jacopo Cioni.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- */
+// Copyright (c) 2026 Jacopo Cioni.
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance
+// with the License. You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed
+// on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for
+// the specific language governing permissions and limitations under the License.
+//
+// This file is derived from RKO-LIO (https://github.com/PRBonn/rko_lio), distributed under the following
+// license:
+//
+// MIT License
+//
+// Copyright (c) 2025 Meher V.R. Malladi.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
 
 #include "cio_lio_core/lio.hpp"
 #include "cio_lio_map/bonxai_local_map.hpp"
 #include "cio_lio_core/cloud_deskewing.hpp"
 #include "cio_lio_core/imu_preintegration.hpp"
+#include "cio_lio_core/lio_config_fields.hpp"
 #include "cio_lio_core/preprocess_scan.hpp"
 #include "cio_lio_core/profiler.hpp"
 #include "cio_lio_map/util.hpp"
@@ -35,16 +49,19 @@
 #include <sophus/se3.hpp>
 // tbb
 #include <tbb/blocked_range.h>
-#include <tbb/global_control.h>
 #include <tbb/parallel_reduce.h>
 #include <tbb/task_arena.h>
 // stl
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <functional>
 #include <iostream>
 #include <numeric>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_map>
 
 
@@ -52,6 +69,19 @@ namespace {
 constexpr double EPSILON = 1e-8;
 constexpr auto EPSILON_TIME = std::chrono::nanoseconds(10);
 using namespace cio_lio::core;
+
+// Task 91: values the standard configuration fixed, formerly LIOConfig options (TASK.md Task 91, step 0).
+// Iteration cap of the ICP; since Task 59 it converges in 5-8 iterations on average.
+constexpr std::size_t MAX_ICP_ITERATIONS = 100;
+// Levenberg-Marquardt damping added to the diagonal of the (averaged) ICP system before each solve (2026-08-23;
+// Task 63: 2 instead of 20 has no effect).
+constexpr double LEVENBERG_MARQUARDT_DAMPING = 20.0;
+// Variance of the pose directions a scan does not observe, and of every direction of a scan not registered.
+constexpr double POSE_COV_CAP = 100.0;
+// Pose covariance L1: sigma [m/s] of the start-of-scan velocity the deskew integrates from.
+constexpr double POSE_COV_VELOCITY_SIGMA = 0.05;
+// Representative of each voxel in the scan preprocessing: the point closest to the voxel centre.
+constexpr ReduceStrategy REDUCE_STRATEGY = ReduceStrategy::ClosestToCenter;
 
 inline void transform_points(const Sophus::SE3d& T, Vector3dVector& points) {
   std::transform(points.begin(), points.end(), points.begin(), [&](const auto& point) { return T * point; });
@@ -61,10 +91,50 @@ inline void transform_points(const Sophus::SE3d& T, Vector3dVector& points) {
 // own per-scan deskewing can reuse it directly instead of duplicating it.
 
 using LinearSystem = std::tuple<Eigen::Matrix6d, Eigen::Vector6d, double>;
-LinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
+using CountedLinearSystem = std::tuple<Eigen::Matrix6d, Eigen::Vector6d, double, int>;
+
+// The configuration, once validate() has accepted it: LIO's first member is initialized from this, before the map.
+const LIOConfig& validated(const LIOConfig& config) {
+  config.validate();
+  return config;
+}
+
+// The map configuration (resolution and clipping radius).
+cio_lio::map::localMapConfiguration configure_map(const LIOConfig& config) {
+  return cio_lio::map::localMapConfiguration{.voxel_size = effective_voxel_size(config),
+                                             .clipping_distance = config.max_range};
+}
+
+// Task 93: the model parameters of this LIO's cells, held by its map (they used to be process-wide).
+cio_lio::map::CellModelConfig cell_model_config(const LIOConfig& config) {
+  cio_lio::map::CellModelConfig cell;
+  cell.residual_sigma = config.residual_sigma;
+  cell.quad_n_cls = config.quad_n_cls;
+  cell.quad_n_ratio = config.quad_n_ratio;
+  cell.map_min_scans = config.map_min_scans;
+  cell.robust_scale = config.quad_n_robust;
+  cell.young_model = config.map_young_cell_fallback;
+  return cell;
+}
+
+// Task 75: sigma per metre of the windows' systematic drift, [translation; roll, pitch, yaw] (PoseCovWindow).
+Eigen::Vector6d drift_rates(const LIOConfig& config) {
+  Eigen::Vector6d rates;
+  rates << config.pose_cov_drift_trans, config.pose_cov_drift_trans, config.pose_cov_drift_trans,
+      config.pose_cov_drift_roll, config.pose_cov_drift_pitch, config.pose_cov_drift_yaw;
+  return rates;
+}
+
+// Task 73 (I3): a non-null `cells` (one entry per point of `frame`) receives the cell each point was associated
+// with in this iteration, nullptr where it had none; the system is the same either way. Task 97: `selection` says
+// whether young cells are correspondences too.
+template <typename CellType>
+CountedLinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
                                      const cio_lio::core::Vector3dVector& frame,
-                                     const cio_lio::core::BonxaiLocalMap<CovarianceInformedCell>& voxel_map,
-                                     const double& max_correspondence_distance) {
+                                     const cio_lio::core::BonxaiLocalMap<CellType>& voxel_map,
+                                     const double& max_correspondence_distance,
+                                     std::vector<const CellType*>* cells = nullptr,
+                                     cio_lio::map::CellSelection selection = cio_lio::map::CellSelection::ACTIVE) {
   // Task: the correspondence count used to travel as a std::atomic<int>, incremented once per
   // in-range point from every TBB worker -- a single shared cache line contended by all threads on
   // the hot per-point path. It's folded into the reduction tuple instead: each range/thread accumulates
@@ -104,7 +174,15 @@ LinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
           // frame here, so CovarianceInformedCell::get_contribution() can build a RIGHT (body-frame)
           // perturbation Jacobian. get_closest_neighbor() still does the spatial lookup in world frame
           // internally (computing pose * point_local itself). See that method's doc comment.
-          if(voxel_map.get_closest_neighbor(accessor, point, current_pose, ls, closest_distance))
+          const CellType* cell = nullptr;
+          const bool found = voxel_map.get_closest_neighbor(accessor, point, current_pose, ls, closest_distance,
+                                                            cells ? &cell : nullptr, selection);
+          if (cells != nullptr) {
+            // Written by index: no two ranges touch the same entry.
+            (*cells)[static_cast<std::size_t>(&point - frame.data())] =
+                found && closest_distance < max_correspondence_distance ? cell : nullptr;
+          }
+          if(found)
           {
             if (closest_distance < max_correspondence_distance) {
               const auto& [H, b, chi] = ls;
@@ -119,32 +197,65 @@ LinearSystem build_icp_linear_system(const Sophus::SE3d& current_pose,
       linear_system_reduce);
 
   if (num_correspondences == 0) {
-    throw std::runtime_error("Number of correspondences are 0.");
+    return {Eigen::Matrix6d::Zero(), Eigen::Vector6d::Zero(), 0.0, 0};
   }
 
-  return {H_icp / num_correspondences, b_icp / num_correspondences, 0.5 * chi_icp};
+  return {H_icp / num_correspondences, b_icp / num_correspondences, 0.5 * chi_icp, num_correspondences};
 }
 
+constexpr double CYCLE_STEP_THRESHOLD = 1e-3;
+constexpr double CYCLE_OPPOSITE_COSINE = -0.9;
+
+// Task 73 (I3): a non-null `cells` ends up with the associations of the last iteration (see
+// build_icp_linear_system), all nullptr if the map offered none.
+template <typename CellType>
 Sophus::SE3d icp(const Vector3dVector& frame,
-                 const BonxaiLocalMap<CovarianceInformedCell>& voxel_map,
+                 const BonxaiLocalMap<CellType>& voxel_map,
                  const Sophus::SE3d& initial_guess,
-                 const LIO::Config& config) {
-  // Scaled off the *effective* ICP resolution rather than a fixed value -- see
-  // max_correspondence_distance_multiplier's doc comment for why a static distance starves ICP of
-  // correspondences once icp_voxel_multiplier/preprocess_voxel_size coarsen the actual point spacing.
-  const double max_correspondence_distance =
-      effective_scan_voxel_size(config) * config.max_correspondence_distance_multiplier;
+                 const LIOConfig& config,
+                 int& iterations,
+                 std::vector<const CellType*>* cells = nullptr) {
+  if (cells != nullptr) {
+    cells->assign(frame.size(), nullptr);
+  }
+  iterations = 0;
+  // The largest correspondence distance is the ICP resolution itself (Task 44: a fixed distance in metres starves
+  // the ICP of correspondences once the keypoints are coarser than it; the multiplier, always 1, was removed in
+  // Task 91). With the single-cell search the point and the cell mean share a map voxel, so at the standard 0.5 m
+  // voxels and 1 m ICP resolution the threshold never cuts.
+  const double max_correspondence_distance = effective_scan_voxel_size(config);
 
   Sophus::SE3d current_pose = initial_guess;
+  Eigen::Vector6d previous_dx = Eigen::Vector6d::Zero();
+  auto selection = cio_lio::map::CellSelection::ACTIVE;
 
-  for (size_t i = 0; i < config.max_iterations; ++i) {
-    const auto& [H, b, chi] =
-        build_icp_linear_system(current_pose, frame, voxel_map, max_correspondence_distance);
+  for (std::size_t i = 0; i < MAX_ICP_ITERATIONS; ++i) {
+    ++iterations;
+    auto system = build_icp_linear_system(current_pose, frame, voxel_map, max_correspondence_distance, cells, selection);
+    if (std::get<3>(system) == 0 && i == 0 && config.map_young_cell_fallback) {
+      // Task 97: no active cell at all (start-up) -- register against the young cells for this scan.
+      selection = cio_lio::map::CellSelection::ACTIVE_OR_YOUNG;
+      system = build_icp_linear_system(current_pose, frame, voxel_map, max_correspondence_distance, cells, selection);
+    }
+    const auto& [H, b, chi, num_correspondences] = system;
+    if (num_correspondences == 0) {
+      // Cells stay inactive for their first map_min_scans scans, so right after start-up the map can
+      // legitimately offer no correspondence -- keep the IMU prediction.
+      break;
+    }
 
-    // Follow-up investigation (2026-08-23, user-requested): fixed LM damping on H's diagonal -- see
-    // LIO::Config::levenberg_marquardt_damping's doc comment.
-    const Eigen::Matrix6d H_damped = H + config.levenberg_marquardt_damping * Eigen::Matrix6d::Identity();
+    // Follow-up investigation (2026-08-23, user-requested): fixed LM damping on H's diagonal, for the occasional
+    // poorly-conditioned system (sparse or nearly planar correspondences); H is averaged over the correspondences.
+    const Eigen::Matrix6d H_damped = H + LEVENBERG_MARQUARDT_DAMPING * Eigen::Matrix6d::Identity();
     const Eigen::Vector6d dx = H_damped.ldlt().solve(-b);
+    // cio_lio_step.md §2.4: two consecutive, nearly opposite small steps are a 2-cycle -- stop half way.
+    const bool is_cycle = i > 0 && dx.norm() < CYCLE_STEP_THRESHOLD &&
+                          dx.dot(previous_dx) < CYCLE_OPPOSITE_COSINE * dx.norm() * previous_dx.norm();
+    if (is_cycle) {
+      current_pose = current_pose * Sophus::SE3d::exp(0.5 * dx);
+      break;
+    }
+    previous_dx = dx;
     // Follow-up investigation (2026-08-23, user-requested): RIGHT (body-frame) perturbation update,
     // pairing build_icp_linear_system()'s new J = [R, -R*hat(point_local)] Jacobian (see
     // CovarianceInformedCell::get_contribution()'s doc comment) -- was `Sophus::SE3d::exp(dx) *
@@ -152,7 +263,7 @@ Sophus::SE3d icp(const Vector3dVector& frame,
     // paired with.
     current_pose = current_pose * Sophus::SE3d::exp(dx);
 
-    if (dx.norm() < config.convergence_criterion || i == (config.max_iterations - 1)) {
+    if (dx.norm() < config.convergence_criterion || i == (MAX_ICP_ITERATIONS - 1)) {
       // TODO: proper debug logging
       // std::cout << "iter " << i << ", chi: " << chi << ", num_assoc: " << correspondences.size() << "\n";
       break;
@@ -174,25 +285,88 @@ inline Sophus::SO3d align_accel_to_z_world(const Eigen::Vector3d& accel) {
 // ==========================
 
 namespace cio_lio::core {
-    LIO::LIO(const Config& config_)
-        : config(config_), map(localMapConfiguration{.voxel_size = effective_voxel_size(config_), .clipping_distance =config_.max_range, .single_cell_search = config_.single_cell_search}) {
-    // Pin TBB's worker pool to config.max_num_threads (0 = leave at TBB default).
-    [[maybe_unused]] static const auto tbb_thread_limit = [&] {
-        const int threads = config.max_num_threads > 0 ? config.max_num_threads : tbb::this_task_arena::max_concurrency();
-        return tbb::global_control(tbb::global_control::max_allowed_parallelism, static_cast<size_t>(threads));
-    }();
-    if (config.use_decoupled_downsampling) {
-        _decoupled_indexer.emplace();
+    cio_lio::map::CellModelConfig CellConfigFor<CovarianceInformedCell>::make(const LIOConfig& config) {
+    return cell_model_config(config);
     }
-    if (config.preprocess_num_threads > 0) {
-        _preprocess_arena.emplace(config.preprocess_num_threads);
+
+    const RemovedConfigField* findRemovedConfigField(std::string_view name) {
+    const auto it = std::find_if(REMOVED_CONFIG_FIELDS.begin(), REMOVED_CONFIG_FIELDS.end(),
+                                 [name](const RemovedConfigField& field) { return field.name == name; });
+    return it == REMOVED_CONFIG_FIELDS.end() ? nullptr : &*it;
+    }
+
+    std::string removedConfigFieldError(const RemovedConfigField& field, std::string_view value, bool pose_cov) {
+    if (field.fixed_value.empty() || (field.only_with_pose_cov && !pose_cov)) {
+        return {};
+    }
+    const auto lowered = [](std::string_view text) {
+        std::string result(text);
+        std::transform(result.begin(), result.end(), result.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return result;
+    };
+    const std::string fixed = lowered(field.fixed_value);
+    const std::string given = lowered(value);
+    bool same = false;
+    if (fixed == "true" || fixed == "false") {
+        same = (fixed == "true") == (given == "true" || given == "1");
+        same = same && (given == "true" || given == "false" || given == "1" || given == "0");
+    } else {
+        // Numbers: compared as numbers (1, 1.0 and 1.000000 are the same value).
+        char* end = nullptr;
+        const double given_number = std::strtod(given.c_str(), &end);
+        same = end != given.c_str() && *end == '\0' && given_number == std::strtod(fixed.c_str(), nullptr);
+    }
+    if (same) {
+        return {};
+    }
+    std::ostringstream message;
+    message << "the option " << field.name << " was removed in Task 91 and cio_lio now always behaves as "
+            << field.name << ": " << field.fixed_value << "; the configuration asks for " << value
+            << ", which is no longer available (delete the key, or run the commit before Task 91)";
+    return message.str();
+    }
+
+    void LIOConfig::validate() const {
+    visitConfigFields([this](const auto& field) {
+        const auto value = this->*field.member;
+        if constexpr (!std::is_same_v<std::remove_cv_t<decltype(value)>, bool>) {
+            // Written so that a NaN fails too.
+            if (!(value >= field.min && value <= field.max)) {
+                std::ostringstream message;
+                message << "LIOConfig: " << field.name << " = " << value << " is outside [" << field.min << ", "
+                        << field.max << "] (" << field.description << ")";
+                throw std::invalid_argument(message.str());
+            }
+        }
+    });
+    if (!(min_range < max_range)) {
+        std::ostringstream message;
+        message << "LIOConfig: min_range (" << min_range << ") must be smaller than max_range (" << max_range << ")";
+        throw std::invalid_argument(message.str());
+    }
+    }
+
+    template <cio_lio::map::VoxelCellType CellType>
+    BasicLIO<CellType>::BasicLIO(const Config& config_)
+        : config(validated(config_)), map(configure_map(config_), CellConfigFor<CellType>::make(config_)),
+          m_drift_short{config_.pose_cov ? config_.pose_cov_window_short : 0, drift_rates(config_)},
+          m_drift_long{config_.pose_cov ? config_.pose_cov_window_long : 0, drift_rates(config_)},
+          m_arena{config_.max_num_threads > 0 ? config_.max_num_threads : tbb::task_arena::automatic} {
+    if constexpr (!std::is_same_v<CellType, CovarianceInformedCell>) {
+        if (config.pose_cov) {
+            throw std::invalid_argument("LIO::Config: pose_cov needs the CovarianceInformedCell interface (mean, "
+                                        "information, icpWeight, thinnestDirection); set pose_cov false for this cell "
+                                        "type");
+        }
     }
     }
     // ==========================
     //          private
     // ==========================
 
-    void LIO::initialize(const Nsec lidar_time) {
+    template <cio_lio::map::VoxelCellType CellType>
+    void BasicLIO<CellType>::initialize(const Nsec lidar_time) {
     if (interval_stats.imu_count == 0) {
         std::cerr << "[WARNING] Cannot initialize. No imu measurements received.\n";
         // lidar_state.time has the time from the previous lidar, which we didn't log if init_phase was on
@@ -227,32 +401,28 @@ namespace cio_lio::core {
                 << ", gyro bias: " << imu_bias.gyroscope.transpose() << "\n";
     }
 
-    Vector3dVector LIO::bootstrap_first_scan(const Vector3dVector& scan, const Nsec current_lidar_time) {
+    template <cio_lio::map::VoxelCellType CellType>
+    Vector3dVector BasicLIO<CellType>::bootstrap_first_scan(const Vector3dVector& scan, const Nsec current_lidar_time) {
     lidar_state.time = current_lidar_time;
     imu_state = lidar_state;
-
-    if (_decoupled_indexer.has_value()) {
-        // Decoupled path bypasses preprocess_scan()/downsample_scan() entirely -- keypoints aren't
-        // needed here (no ICP happens against an empty map), only the map input (fine_points).
-        Vector3dVector filtered_frame = clip_scan(scan, config);
-        if (!config.initialization_phase) {
-            const auto strategy =
-                config.use_first_wins_reduce ? ReduceStrategy::FirstWins : ReduceStrategy::ClosestToCenter;
-            const auto decoupled_result =
-                _decoupled_indexer->compute(filtered_frame, config.preprocess_voxel_size,
-                                            config.icp_voxel_multiplier, strategy);
-            map.update(decoupled_result.fine_points, lidar_state.pose);
-            std::cout << "[INFO] Odometry map frame initialized with first lidar scan.\n";
-        }
-        return filtered_frame;
+    // Task 80: the oracle map's pose for this scan, if any (consumed here: align_and_update() skips the bootstrap).
+    const Sophus::SE3d map_pose = map_pose_override.value_or(lidar_state.pose);
+    map_pose_override.reset();
+    // Task 83: the viewpoint gate starts from the scan that seeds the map (here unless initialization_phase).
+    last_scan_mapped = !config.initialization_phase;
+    if (last_scan_mapped) {
+        m_last_map_pose = map_pose;
     }
 
-    auto preproc = preprocess_scan(scan, config);
+    // No ICP against the empty map, so only the map input (the base pass, fine_points) is needed, not keypoints.
+    Vector3dVector filtered_frame = clip_scan(scan, config);
     if (!config.initialization_phase) {
-        map.update(preproc.keypoints, lidar_state.pose);
+        const auto decoupled_result = m_decoupled_indexer.compute(filtered_frame, config.preprocess_voxel_size,
+                                                                  config.icp_voxel_multiplier, REDUCE_STRATEGY);
+        m_arena.execute([&] { map.update(decoupled_result.fine_points, map_pose); });
         std::cout << "[INFO] Odometry map frame initialized with first lidar scan.\n";
     }
-    return std::move(preproc.filtered_frame);
+    return filtered_frame;
     }
 
     // ==========================
@@ -261,7 +431,25 @@ namespace cio_lio::core {
 
     // ============================ imu ===============================
 
-    void LIO::add_imu_measurement(const ImuControl& base_imu) {
+    template <cio_lio::map::VoxelCellType CellType>
+    bool BasicLIO<CellType>::stateMutexFree() {
+    std::unique_lock lock(_state_mutex, std::try_to_lock);
+    return lock.owns_lock();
+    }
+
+    template <cio_lio::map::VoxelCellType CellType>
+    void BasicLIO<CellType>::setInitialState(const Sophus::SO3d& attitude, const Eigen::Vector3d& velocity_body) {
+    std::lock_guard<std::mutex> lock(_state_mutex);
+    if (lidar_state.time >= EPSILON_TIME) {
+        return;
+    }
+    lidar_state.pose.so3() = attitude;
+    lidar_state.velocity = velocity_body;
+    imu_state = lidar_state;
+    }
+
+    template <cio_lio::map::VoxelCellType CellType>
+    void BasicLIO<CellType>::add_imu_measurement(const ImuControl& base_imu) {
     // Task 34: guards lidar_state (read)/imu_state/interval_stats (read+write) -- also touched by
     // align_and_update()'s commit, possibly concurrently on another thread. This function is already cheap
     // (no point-cloud work), so the lock covers its whole body.
@@ -316,7 +504,8 @@ namespace cio_lio::core {
     _last_real_base_imu_ang_vel = base_imu.angular_velocity;
     }
 
-    void LIO::add_imu_measurement(const Sophus::SE3d& extrinsic_imu2base, const ImuControl& raw_imu) {
+    template <cio_lio::map::VoxelCellType CellType>
+    void BasicLIO<CellType>::add_imu_measurement(const Sophus::SE3d& extrinsic_imu2base, const ImuControl& raw_imu) {
     if (extrinsic_imu2base.log().norm() < EPSILON) {
         add_imu_measurement(raw_imu);
         return;
@@ -362,7 +551,9 @@ namespace cio_lio::core {
 
     // ============================ lidar ===============================
 
-    LIO::PreprocessedFrame LIO::preprocess(const Vector3dVector& scan, const TimestampVector& timestamps) {
+    template <cio_lio::map::VoxelCellType CellType>
+    typename BasicLIO<CellType>::PreprocessedFrame BasicLIO<CellType>::preprocess(const Vector3dVector& scan, const TimestampVector& timestamps,
+                                                                                 const std::stop_token& stop) {
     if (timestamps.empty()) {
         throw std::invalid_argument("LIO::preprocess: timestamps must not be empty.");
     }
@@ -371,16 +562,26 @@ namespace cio_lio::core {
 
     Sophus::SE3d initial_guess;
     State scan_state;
+    ScanImuStatistics imu_statistics;
+    Eigen::Vector3d velocity_end_offset = Eigen::Vector3d::Zero();
+    Eigen::Vector3d velocity_prediction = Eigen::Vector3d::Zero();
+    bool has_velocity_prediction = false;
     {
         // Task 34: guards lidar_state/interval_stats -- the scan-to-scan state also written by
         // align_and_update() for a previous scan, possibly
         // concurrently on another thread. Held only for this snapshot-and-update, never for the point-cloud
         // work below. Task 45 also guards imu_sample_buffer/dense_traj_buffer here, same rationale.
-        std::lock_guard<std::mutex> lock(_state_mutex);
+        std::unique_lock<std::mutex> lock(_state_mutex);
+        // Task 95: the snapshot below must be the state committed by align_and_update() of the previous scan.
+        if (!m_commit_condition.wait(lock, stop, [this] { return !m_frame_in_flight; })) {
+            throw PreprocessCancelled("LIO::preprocess: stopped while waiting for the previous scan's commit.");
+        }
 
         if (lidar_state.time < EPSILON_TIME) {
             const auto filtered_scan = bootstrap_first_scan(scan, current_lidar_time);
-            if (poses_with_timestamps.empty()) {
+            // Task 95: with the initialization phase this pose is logged by initialize() at the next scan, with the
+            // initial attitude (as in RKO-LIO); logging it here too gave the first time twice.
+            if (!config.initialization_phase && poses_with_timestamps.empty()) {
                 poses_with_timestamps.emplace_back(lidar_state.time, lidar_state.pose);
             }
             PreprocessedFrame bootstrap_pre;
@@ -413,11 +614,28 @@ namespace cio_lio::core {
             if (imu_sample_buffer.empty()) {
                 std::cerr << "[WARNING] No Imu measurements in interval to integrate. Assuming zero motion.\n";
             }
+            Eigen::Vector3d imu_end_velocity;
             integrate_dense(imu_sample_buffer, lidar_state.pose, lidar_state.velocity, lidar_state.time,
-                            current_lidar_time, imu_bias, gravity(), dense_traj_buffer);
+                            current_lidar_time, imu_bias, gravity(), dense_traj_buffer, &imu_end_velocity);
             initial_guess = dense_traj_buffer.poses().back();
+            const double interval = to_seconds(current_lidar_time - lidar_state.time);
+            if (interval > 0.0) {
+                const Eigen::Vector3d imu_mean_velocity =
+                    (lidar_state.pose.inverse() * initial_guess).log().head<3>() / interval;
+                // Task 83: same convention as the registered velocity in align_and_update(), applied to the IMU
+                // prediction, so that a prediction the ICP keeps unchanged ends at the IMU's own end velocity.
+                velocity_end_offset = imu_end_velocity - imu_mean_velocity;
+                // Task 87: the IMU prediction of the velocity the state will hold, in the same convention.
+                velocity_prediction = imu_end_velocity;
+                has_velocity_prediction = true;
+            }
         }
         scan_state = lidar_state;
+        if (config.pose_cov) {
+            imu_statistics = scanImuStatistics(imu_sample_buffer.samples(),
+                                               *std::min_element(timestamps.cbegin(), timestamps.cend()),
+                                               current_lidar_time, imu_bias.accelerometer);
+        }
 
         // Consumed just above (integrate_dense); reset now rather than
         // after ICP/map-update like before Task 34, so a preprocess() call for the next scan -- which may
@@ -427,15 +645,8 @@ namespace cio_lio::core {
         imu_sample_buffer.reset();
     }
 
-    // Task 39/40: the point-cloud work below (downsampling in particular) can be genuinely CPU-parallel;
-    // running it inside a dedicated tbb::task_arena (config.preprocess_num_threads slots) instead of
-    // inline keeps it from competing with align_and_update()'s ICP parallel_reduce for the same
-    // process-wide TBB pool during Task 34's preprocess/odometry thread overlap -- see
-    // Config::preprocess_num_threads's doc comment. Falls back to running inline, unchanged, when no
-    // arena is configured (the default).
-    auto preprocess_body = [&]() -> PreprocessedFrame {
     // Task 34: everything from here on touches only by-value-captured locals (scan_state/config/scan/
-    // timestamps) and this LIO's preprocessing scratch members (_decoupled_indexer, dense_traj_buffer --
+    // timestamps) and this LIO's preprocessing scratch members (m_decoupled_indexer, dense_traj_buffer --
     // both exclusively touched by whichever single thread calls preprocess() in sequence, and
     // dense_traj_buffer already fully computed by this point, read-only from here on) -- never
     // `lidar_state`/`interval_stats`/etc again, so it's safe to run unlocked, concurrently with
@@ -446,87 +657,42 @@ namespace cio_lio::core {
     };
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
-    double clip_time_ms = 0.0;
-    double deskew_time_ms = 0.0;
-    double downsample_time_ms = 0.0;
-    double decoupled_preprocess_time_ms = 0.0;
+    const auto clip_start_time = std::chrono::steady_clock::now();
 #endif
-    Vector3dVector filtered_frame;
-    Vector3dVector keypoints;
-
-    if (_decoupled_indexer.has_value()) {
-        // Task 41: deskew-after-downsample is now the only ordering (see Config's removed
-        // downsample_before_deskew field) -- clip the raw scan first (glim's order), then run the
-        // decoupled base pass on the still-undeskewed clipped points; DecoupledScanIndexer's
-        // timestamp-carrying overload deskews each finest preprocess-voxel's representative point
-        // internally, right after the base pass builds it, before the ICP regroup runs.
-        // deskew_time_ms stays 0.0, same convention as downsample_time_ms elsewhere: folded into
-        // decoupled_preprocess_time_ms since it now happens inside that one pass.
-        const auto strategy =
-            config.use_first_wins_reduce ? ReduceStrategy::FirstWins : ReduceStrategy::ClosestToCenter;
+    // Task 41: clip the raw scan first (glim's order), then run the base pass on the still-undeskewed clipped
+    // points; DecoupledScanIndexer's timestamp-carrying overload deskews each preprocess voxel's representative
+    // right after the base pass builds it, before the ICP regroup runs (Task 91: the only preprocessing path).
+    auto [clipped_points, clipped_timestamps] = clip_scan(scan, timestamps, config);
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
-        const auto clip_start_time = std::chrono::steady_clock::now();
+    const double clip_time_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - clip_start_time).count();
+    const auto decoupled_start_time = std::chrono::steady_clock::now();
 #endif
-        auto [clipped_points, clipped_timestamps] = clip_scan(scan, timestamps, config);
-#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
-        clip_time_ms =
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - clip_start_time).count();
-        const auto decoupled_start_time = std::chrono::steady_clock::now();
-#endif
-        DecoupledPreprocessResult decoupled_result;
-        if (config.deskew) {
-            const Sophus::SE3d scan_to_scan_motion_inverse = relative_pose_at_time(current_lidar_time).inverse();
-            decoupled_result = _decoupled_indexer->compute(
-                clipped_points, clipped_timestamps, config.preprocess_voxel_size, config.icp_voxel_multiplier,
-                [&](const Nsec t) -> Sophus::SE3d { return scan_to_scan_motion_inverse * relative_pose_at_time(t); },
-                strategy);
-        } else {
-            decoupled_result = _decoupled_indexer->compute(clipped_points, config.preprocess_voxel_size,
-                                                            config.icp_voxel_multiplier, strategy);
-        }
-        keypoints = std::move(decoupled_result.keypoints);
-        // The map input is DecoupledScanIndexer's own (denser) base-pass output -- this is what
-        // reaches map.update()'s plain per-point path (see align_and_update()'s dispatch).
-        filtered_frame = std::move(decoupled_result.fine_points);
-#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
-        decoupled_preprocess_time_ms = std::chrono::duration<double, std::milli>(
-                                            std::chrono::steady_clock::now() - decoupled_start_time)
-                                           .count();
-#endif
+    DecoupledPreprocessResult decoupled_result;
+    if (config.deskew) {
+        const Sophus::SE3d scan_to_scan_motion_inverse = relative_pose_at_time(current_lidar_time).inverse();
+        decoupled_result = m_decoupled_indexer.compute(
+            clipped_points, clipped_timestamps, config.preprocess_voxel_size, config.icp_voxel_multiplier,
+            [&](const Nsec t) -> Sophus::SE3d { return scan_to_scan_motion_inverse * relative_pose_at_time(t); },
+            REDUCE_STRATEGY);
     } else {
-        // Task 30, Option 1 / Task 41: clip + downsample the raw scan first (glim's order), then
-        // deskew only the surviving, already-reduced points -- deskewing the full-resolution scan
-        // before downsampling discards it is pure waste (Task 32), so that ordering no longer
-        // exists as an option.
-#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
-        const auto clip_start_time = std::chrono::steady_clock::now();
-#endif
-        auto [clipped_points, clipped_timestamps] = clip_scan(scan, timestamps, config);
-#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
-        clip_time_ms =
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - clip_start_time).count();
-        const auto downsample_start_time = std::chrono::steady_clock::now();
-#endif
-        auto [downsampled_points, downsampled_timestamps] = downsample_scan(clipped_points, clipped_timestamps, config);
-#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
-        downsample_time_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
-                                                                       downsample_start_time)
-                                 .count();
-        const auto deskew_start_time = std::chrono::steady_clock::now();
-#endif
-        Vector3dVector deskewed = config.deskew
-            ? deskew_scan(downsampled_points, downsampled_timestamps, current_lidar_time, relative_pose_at_time,
-                          config.deskew_time_bucket_eps)
-            : std::move(downsampled_points);
-#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
-        deskew_time_ms =
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - deskew_start_time).count();
-#endif
-        // Under this ordering there's only ever one resolution: what would otherwise be a separate
-        // full-resolution "filtered_frame" is the same downsampled+deskewed set as the ICP keypoints.
-        keypoints = deskewed;
-        filtered_frame = std::move(deskewed);
+        decoupled_result = m_decoupled_indexer.compute(clipped_points, config.preprocess_voxel_size,
+                                                       config.icp_voxel_multiplier, REDUCE_STRATEGY);
     }
+    Vector3dVector keypoints = std::move(decoupled_result.keypoints);
+    std::vector<double> keypoint_times;
+    if (config.pose_cov) {
+        keypoint_times.reserve(keypoints.size());
+        for (const uint32_t index : decoupled_result.keypoint_source_indices) {
+            keypoint_times.push_back(to_seconds(clipped_timestamps[index] - current_lidar_time));
+        }
+    }
+    // The map input is DecoupledScanIndexer's own (denser) base-pass output.
+    Vector3dVector filtered_frame = std::move(decoupled_result.fine_points);
+#ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
+    const double decoupled_preprocess_time_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - decoupled_start_time).count();
+#endif
 
     if (keypoints.size() < 10) {
         const std::string error_msg =
@@ -542,29 +708,55 @@ namespace cio_lio::core {
     pre.initial_guess = initial_guess;
     pre.filtered_frame = std::move(filtered_frame);
     pre.keypoints = std::move(keypoints);
+    pre.keypoint_times = std::move(keypoint_times);
+    pre.imu_statistics = imu_statistics;
+    pre.velocity_end_offset = velocity_end_offset;
+    pre.velocity_prediction = velocity_prediction;
+    pre.has_velocity_prediction = has_velocity_prediction;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
-    pre.preprocess_time_ms = clip_time_ms + deskew_time_ms + downsample_time_ms;
+    // The deskew and the downsampling happen inside DecoupledScanIndexer::compute(): deskew_time_ms,
+    // downsample_time_ms and map_deskew_time_ms stay 0.0, as on this path before Task 91.
+    pre.preprocess_time_ms = clip_time_ms;
     pre.clip_time_ms = clip_time_ms;
-    pre.deskew_time_ms = deskew_time_ms;
-    pre.downsample_time_ms = downsample_time_ms;
     pre.decoupled_preprocess_time_ms = decoupled_preprocess_time_ms;
+    pre.decoupled_timing = decoupled_result.timing;
 #endif
+    {
+        // Task 95: the next preprocess() waits until align_and_update() of this frame commits its state.
+        std::lock_guard<std::mutex> lock(_state_mutex);
+        m_frame_in_flight = true;
+    }
     return pre;
-    };
-
-    if (_preprocess_arena) {
-        return _preprocess_arena->execute(preprocess_body);
-    }
-    return preprocess_body();
     }
 
-    Vector3dVector LIO::align_and_update(const PreprocessedFrame& pre) {
+    template <cio_lio::map::VoxelCellType CellType>
+    void BasicLIO<CellType>::releaseFrame() {
+    {
+        std::lock_guard<std::mutex> lock(_state_mutex);
+        m_frame_in_flight = false;
+    }
+    m_commit_condition.notify_all();
+    }
+
+    template <cio_lio::map::VoxelCellType CellType>
+    Vector3dVector BasicLIO<CellType>::align_and_update(const PreprocessedFrame& pre) {
     if (pre.bootstrap) {
         // bootstrap_first_scan() already did everything (state stamped, map seeded) inside preprocess().
         return pre.filtered_frame;
     }
 
-    const Vector3dVector& map_input = pre.keypoints;
+    // Task 95: if this scan leaves before its commit (an exception in the ICP or the pose covariance), the frame is
+    // released all the same, so that the next preprocess() does not wait for it forever.
+    struct CommitGuard {
+        BasicLIO& lio;
+        bool committed{false};
+        ~CommitGuard() {
+            if (!committed) {
+                lio.releaseFrame();
+            }
+        }
+    } commit_guard{*this};
+
     bool accept_icp_update = true;
     Sophus::SE3d candidate_pose = pre.initial_guess;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
@@ -580,6 +772,8 @@ namespace cio_lio::core {
     debug_info.deskew_time_ms = pre.deskew_time_ms;
     debug_info.downsample_time_ms = pre.downsample_time_ms;
     debug_info.decoupled_preprocess_time_ms = pre.decoupled_preprocess_time_ms;
+    debug_info.map_deskew_time_ms = pre.map_deskew_time_ms;
+    debug_info.decoupled_timing = pre.decoupled_timing;
     debug_info.keypoints_count = static_cast<double>(pre.keypoints.size());
     debug_info.filtered_frame_count = static_cast<double>(pre.filtered_frame.size());
 #endif
@@ -589,10 +783,16 @@ namespace cio_lio::core {
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         const auto icp_start_time = std::chrono::steady_clock::now();
 #endif
-        const Sophus::SE3d optimized_pose = icp(pre.keypoints, map, pre.initial_guess, config);
+        int icp_iterations = 0;
+        // Task 73 (I3): with pose_cov the ICP keeps its last associations for the pose covariance.
+        const Sophus::SE3d optimized_pose = m_arena.execute([&] {
+            return icp(pre.keypoints, map, pre.initial_guess, config, icp_iterations,
+                       config.pose_cov ? &m_icp_cells : nullptr);
+        });
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         debug_info.icp_time_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - icp_start_time).count();
+        debug_info.icp_iterations = icp_iterations;
 #endif
 
         const Sophus::SE3d motion = pre.initial_guess.inverse() * optimized_pose;
@@ -612,6 +812,29 @@ namespace cio_lio::core {
         }
     } else {
         accept_icp_update = false;
+    }
+
+    // Task 65: pose covariance at the accepted pose, against the map before it receives this scan.
+    PoseCovarianceTerms pose_cov_terms;
+    if constexpr (std::is_same_v<CellType, CovarianceInformedCell>) {
+    if (config.pose_cov && !map_is_empty && accept_icp_update) {
+        // L0 registration + L1 IMU of the deskew, reusing the ICP's last associations (I3, Task 73).
+        const PoseCovarianceConfig pose_cov_config{
+            .sigma = config.pose_cov_sigma,
+            .variance_cap = POSE_COV_CAP,
+            .max_correspondence_distance = effective_scan_voxel_size(config),
+            .deskew_imu = true,
+            .deskew_noise = DeskewNoise{.gyro_noise_density = config.imu_gyro_noise_density,
+                                        .acc_noise_density = config.imu_acc_noise_density,
+                                        .gyro_bias_sigma = config.imu_gyro_bias_sigma,
+                                        .velocity_sigma = POSE_COV_VELOCITY_SIGMA,
+                                        .time_offset_sigma = config.pose_cov_dt_sigma},
+            .diagnostics = pose_cov_diagnostics};
+        pose_cov_terms = m_arena.execute([&] {
+            return computePoseCovariance(pre.keypoints, pre.keypoint_times, pre.imu_statistics, map, candidate_pose,
+                                         pose_cov_config, &m_icp_cells);
+        });
+    }
     }
 
     {
@@ -635,10 +858,42 @@ namespace cio_lio::core {
             local_velocity = Eigen::Vector6d::Zero();
             local_linear_acceleration = Eigen::Vector3d::Zero();
         }
+        if (dt != 0.0) {
+            // Task 83: end-of-interval velocity, and the acceleration between two end-of-interval velocities.
+            local_velocity.head<3>() += pre.velocity_end_offset;
+            local_linear_acceleration =
+                (local_velocity.head<3>() - motion_from_prev.so3().inverse() * previous_velocity) / dt;
+        }
+        if (config.velocity_filter_gain < 1.0 && pre.has_velocity_prediction && dt != 0.0) {
+            // Task 87: the registration carries K of the velocity, the IMU prediction 1 - K.
+            const double gain = std::clamp(config.velocity_filter_gain, 0.0, 1.0);
+            local_velocity.head<3>() =
+                pre.velocity_prediction + gain * (local_velocity.head<3>() - pre.velocity_prediction);
+            local_linear_acceleration =
+                (local_velocity.head<3>() - motion_from_prev.so3().inverse() * previous_velocity) / dt;
+        }
         lidar_state.pose = candidate_pose;
         lidar_state.velocity = local_velocity.head<3>();
         lidar_state.angular_velocity = local_velocity.tail<3>();
         lidar_state.linear_acceleration = local_linear_acceleration;
+        if (config.pose_cov) {
+            lidar_state.pose_covariance = pose_cov_terms.valid
+                                              ? pose_cov_terms.total
+                                              : Eigen::Matrix6d(POSE_COV_CAP * Eigen::Matrix6d::Identity());
+            // Task 72 (L5): drift over the last D scans, from every scan's covariance.
+            const auto window_start = std::chrono::steady_clock::now();
+            m_drift_short.add(candidate_pose, lidar_state.pose_covariance);
+            m_drift_long.add(candidate_pose, lidar_state.pose_covariance);
+            pose_cov_terms.drift_short = m_drift_short.covariance();
+            pose_cov_terms.drift_long = m_drift_long.covariance();
+            pose_cov_terms.drift_short_scans = m_drift_short.size();
+            pose_cov_terms.drift_long_scans = m_drift_long.size();
+            if (pose_cov_diagnostics) {
+                pose_cov_terms.window_time_ms = std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - window_start).count();
+            }
+            last_pose_cov = pose_cov_terms;
+        }
 
         // even if map is empty, time should still update
         lidar_state.time = pre.current_lidar_time;
@@ -646,21 +901,29 @@ namespace cio_lio::core {
         imu_state = lidar_state;
 
         poses_with_timestamps.emplace_back(lidar_state.time, lidar_state.pose);
+        // Task 95: the state of this scan is committed; the next preprocess() may start from it.
+        m_frame_in_flight = false;
+        commit_guard.committed = true;
     }
+    m_commit_condition.notify_all();
 
-    if (map_is_empty || accept_icp_update) {
+    // Task 80: the oracle map's pose for this scan, if any; cleared even when the map is not updated.
+    const Sophus::SE3d map_pose = map_pose_override.value_or(lidar_state.pose);
+    map_pose_override.reset();
+    // Task 83: with the viewpoint gate a registered scan enters the map only from a new viewpoint.
+    last_scan_mapped = map_is_empty || (accept_icp_update && newViewpoint(map_pose));
+    if (last_scan_mapped) {
+        m_last_map_pose = map_pose;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         const auto map_update_start_time = std::chrono::steady_clock::now();
 #endif
-        if (config.use_decoupled_downsampling) {
-            // Task 44: dense fine_points (via pre.filtered_frame), plain per-point path.
-            map.update(pre.filtered_frame, lidar_state.pose);
-        } else {
-            map.update(map_input, lidar_state.pose);
-        }
+        // Task 44: the map receives the dense base pass (fine_points, via pre.filtered_frame).
+        m_arena.execute([&] { map.update(pre.filtered_frame, map_pose); });
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
         debug_info.map_update_time_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - map_update_start_time).count();
+        debug_info.map_timing = map.lastUpdateTiming();
+        debug_info.map_cell_count = static_cast<double>(map.cellCount());
 #endif
     }
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
@@ -672,11 +935,27 @@ namespace cio_lio::core {
     return pre.filtered_frame;
     }
 
-    Vector3dVector LIO::register_scan(const Vector3dVector& scan, const TimestampVector& timestamps) {
+    template <cio_lio::map::VoxelCellType CellType>
+    bool BasicLIO<CellType>::newViewpoint(const Sophus::SE3d& map_pose) const {
+    const bool gated = config.map_update_min_translation > 0.0 || config.map_update_min_rotation > 0.0;
+    if (!gated || !m_last_map_pose.has_value()) {
+        return true;
+    }
+    const Sophus::SE3d step = m_last_map_pose->inverse() * map_pose;
+    const bool moved = config.map_update_min_translation > 0.0 &&
+                       step.translation().norm() >= config.map_update_min_translation;
+    const bool turned = config.map_update_min_rotation > 0.0 &&
+                        step.so3().log().norm() >= config.map_update_min_rotation * M_PI / 180.0;
+    return moved || turned;
+    }
+
+    template <cio_lio::map::VoxelCellType CellType>
+    Vector3dVector BasicLIO<CellType>::register_scan(const Vector3dVector& scan, const TimestampVector& timestamps) {
     return align_and_update(preprocess(scan, timestamps));
     }
 
-    Vector3dVector LIO::register_scan(const Sophus::SE3d& extrinsic_lidar2base,
+    template <cio_lio::map::VoxelCellType CellType>
+    Vector3dVector BasicLIO<CellType>::register_scan(const Sophus::SE3d& extrinsic_lidar2base,
                                     const Vector3dVector& scan,
                                     const TimestampVector& timestamps) {
     if (extrinsic_lidar2base.log().norm() < EPSILON) {
@@ -691,14 +970,14 @@ namespace cio_lio::core {
     return frame;
     }
 
-    double effective_voxel_size(const LIO::Config& config) {
+    double effective_voxel_size(const LIOConfig& config) {
         return config.voxel_size;
     }
 
-    double effective_scan_voxel_size(const LIO::Config& config) {
-        if (!config.use_decoupled_downsampling) {
-            return config.scan_voxel_size;
-        }
+    double effective_scan_voxel_size(const LIOConfig& config) {
         return config.preprocess_voxel_size * static_cast<double>(config.icp_voxel_multiplier);
     }
+
+    // Task 93: the cell types the odometry is built for (a new cell type is one more line here).
+    template class BasicLIO<CovarianceInformedCell>;
 };

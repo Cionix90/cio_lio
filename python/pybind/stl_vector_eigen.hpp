@@ -1,3 +1,7 @@
+// Modifications Copyright (c) 2026 Jacopo Cioni, licensed under the Apache License, Version 2.0
+// (http://www.apache.org/licenses/LICENSE-2.0). SPDX-License-Identifier: Apache-2.0 AND MIT
+// The original code, received through RKO-LIO (https://github.com/PRBonn/rko_lio), is under its own license:
+//
 // ----------------------------------------------------------------------------
 // NOTE: This file has been adapted from the Open3D project, but copyright
 // still belongs to Open3D. All rights reserved

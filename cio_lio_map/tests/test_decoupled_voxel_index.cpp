@@ -1,24 +1,14 @@
-// MIT License
+// Copyright (c) 2026 Jacopo Cioni.
+// SPDX-License-Identifier: Apache-2.0
 //
-// Copyright (c) 2025 Jacopo Cioni.
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance
+// with the License. You may obtain a copy of the License at
 //
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-// copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
+//     http://www.apache.org/licenses/LICENSE-2.0
 //
-// The above copyright notice and this permission notice shall be included in all
-// copies or substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-// SOFTWARE.
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed
+// on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for
+// the specific language governing permissions and limitations under the License.
 
 #include "cio_lio_map/decoupled_voxel_index.hpp"
 #include "cio_lio_map/voxel_down_sample.hpp"
@@ -259,5 +249,33 @@ TEST_CASE("DecoupledScanIndexer: timestamp overload applies each finest cell's o
     const bool found = std::any_of(result.fine_points.begin(), result.fine_points.end(),
                                    [&](const Eigen::Vector3d& p) { return p.isApprox(expected, 1e-9); });
     REQUIRE(found);
+  }
+}
+
+TEST_CASE("DecoupledScanIndexer: keypoint_source_indices point at each keypoint's source point",
+          "[decoupled_voxel_index]") {
+  // Task 66: the pose covariance looks up each keypoint's timestamp through these indices.
+  const auto frame = random_cloud(3000, 4.0, /*seed=*/66);
+  TimestampVector timestamps;
+  for (size_t i = 0; i < frame.size(); ++i) {
+    timestamps.push_back(Nsec(static_cast<int64_t>(i) * 1000));
+  }
+  // Each point moves by a pose that depends on its own timestamp, so the source index is the only way back.
+  const auto relative_pose = [](const Nsec t) -> Sophus::SE3d {
+    return Sophus::SE3d(Sophus::SO3d::rotZ(1e-6 * static_cast<double>(t.count())), Eigen::Vector3d::Zero());
+  };
+  for (const auto strategy : {ReduceStrategy::FirstWins, ReduceStrategy::ClosestToCenter}) {
+    DecoupledScanIndexer indexer;
+    const auto plain = indexer.compute(frame, 0.1, 5, strategy);
+    REQUIRE(plain.keypoint_source_indices.size() == plain.keypoints.size());
+    for (size_t k = 0; k < plain.keypoints.size(); ++k) {
+      REQUIRE(plain.keypoints[k] == frame[plain.keypoint_source_indices[k]]);
+    }
+    const auto deskewed = indexer.compute(frame, timestamps, 0.1, 5, relative_pose, strategy);
+    REQUIRE(deskewed.keypoint_source_indices.size() == deskewed.keypoints.size());
+    for (size_t k = 0; k < deskewed.keypoints.size(); ++k) {
+      const uint32_t index = deskewed.keypoint_source_indices[k];
+      REQUIRE(deskewed.keypoints[k].isApprox(relative_pose(timestamps[index]) * frame[index], 1e-12));
+    }
   }
 }

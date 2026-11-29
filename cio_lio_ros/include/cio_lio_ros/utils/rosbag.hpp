@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MIT
+// KISS-ICP code (https://github.com/PRBonn/kiss-icp), received through RKO-LIO; only the namespace and the include
+// paths are renamed.
+//
 // MIT License
 
 // Copyright (c) 2024 Tiziano Guadagnino, Benedikt Mersch, Ignacio Vizzo, Cyrill

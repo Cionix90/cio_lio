@@ -1,117 +1,146 @@
 # CIO-LIO
 
-### LiDAR-Inertial Odometry with covariance-aware voxel mapping
+### Covariance Informed Optimization LiDAR-Inertial Odometry
 
-A fork of [RKO-LIO](https://github.com/PRBonn/rko_lio), extended with a [Bonxai](https://github.com/facontidavide/Bonxai)-backed local map that tracks per-voxel covariance (`BonxaiLocalMap<CovarianceInformedCell>`), plus a ROS2 message definition and RViz plugin (`cio_lio_msgs`, `cio_lio_rviz`) to visualize it.
+CIO-LIO is a LiDAR-inertial odometry based on scan-to-map ICP. Each scan is deskewed with the IMU and registered against a local voxel map, in which every voxel is a cell that models its own points as a plane or a gaussian. The ICP asks each cell for its contribution to the linear system: point-to-plane or Mahalanobis distance, with a Geman-McClure weight. This design was chosen for three goals:
+
+- **Accurate odometry.** Each scan is registered against the map, not against the previous scan. Over the 14 streams of the [benchmark](#benchmark), the median drift (RPE per metre, 1.92 %) is that of FAST_LIO and GLIM; the absolute error is higher.
+- **Covariances that tell how reliable the estimate is.** The pose covariance of every scan comes from the same linear system as the registration, plus the IMU errors of the deskew and a drift term per metre travelled. In a degenerate scene, such as a corridor or a tunnel, the directions the cells do not constrain get a large variance. The covariance published with the odometry then shows along which directions the estimate cannot be trusted.
+- **Low computational cost.** One cell is looked up per point, the ICP runs on a downsampled set of keypoints, and the node uses two threads. In the benchmark this costs 13 ms of CPU per scan, less than half of FAST_LIO and GLIM. CIO-LIO is meant for robots that have little computing power to spare for localization.
+
+CIO-LIO started as a fork of [RKO-LIO](https://github.com/PRBonn/rko_lio); its map is built on [Bonxai](https://github.com/facontidavide/Bonxai). The repository holds the C++ libraries (`cio_lio_map`, `cio_lio_core`), the ROS 2 node (`cio_lio_ros`), the `cio_lio` metapackage that depends on them and on `cio_lio_msgs`, and a Python package. Two more repositories carry the message and the RViz display of the covariance map (`cio_lio_msgs`, `cio_lio_rviz`).
 
 [![GitHub License](https://img.shields.io/github/license/Cionix90/cio_lio)](/LICENSE) [![GitHub last commit](https://img.shields.io/github/last-commit/Cionix90/cio_lio)](/)
 
-## Quick Start
+<p align="center">
+  <img src="docs/_static/local_map_parking_garage1.webp" width="49%" alt="cio_lio local map in a multi-storey car park: floors and ramps as horizontal planes, walls as vertical planes, then the whole map seen from above">
+  <img src="docs/_static/local_map_marketplace1.webp" width="49%" alt="cio_lio local map in a town centre: the road as horizontal planes, building façades as vertical planes and gaussians, trees as gaussians">
+</p>
+<p align="center">
+  <img src="docs/_static/local_map_forest_road1.webp" width="49%" alt="cio_lio local map on a forest road: the road as horizontal planes, the trees on both sides as gaussians, then the whole loop from above">
+  <img src="docs/_static/local_map_inner_city1.webp" width="49%" alt="cio_lio local map in an inner city: streets as horizontal planes, façades as vertical planes and gaussians">
+</p>
 
-Following is for the python version, see [ROS](#ros) for that.
+The local map on four sequences of the Odyssey dataset (ParkingGarage1, Marketplace1, ForestRoad1, InnerCity1), run by the Python package with the standard configuration. Each cell is drawn as the ellipsoid of its covariance and coloured by its model: horizontal plane (blue), vertical or inclined plane (orange), gaussian (green). Dimmed cells have left the local map, which drops the cells farther than `max_range` (100 m). The camera follows the sensor, then rises to show the whole map.
 
-This fork isn't published on PyPI, so install it from source:
+The animations are derived from the [Odyssey dataset](https://odyssey.uni-goettingen.de/) by A. Kurda, S. Steuernagel, L. Jung and M. Baum ([arXiv:2512.14428](https://arxiv.org/abs/2512.14428)), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): they render the map cio_lio built from its LiDAR and IMU data.
 
-```bash
-git clone https://github.com/Cionix90/cio_lio.git
-cd cio_lio
-pip install ".[all]"
-# or the minimal set: pip install . rosbags "rerun-sdk>=0.31"
-# data path should be a directory with *.bag files (ROS1) or a metadata.yaml (ROS2)
-cio_lio -v /path/to/data
-```
+## Quick start (ROS 2)
 
-Why those extra packages (pulled in by `[all]`)?
-- `rosbags` -> required for the rosbag dataloader. Both ros1 and ros2 bags are supported!
-- `rerun-sdk` -> required for the optional visualizer (`-v` flag)
-
-Check further options for the CLI through `cio_lio --help`.
-
-To dump a default config you can edit and pass with `--config`, run `cio_lio --dump_config`.
-
-### Extrinsics and convention
-
-Please note that the system needs the extrinsic to be specified between IMU and LiDAR. Either your data includes this in some format, and then the dataloaders try to automatically read it, or otherwise you can specify it in a config file (required if it's missing in the data).
-Pass the config file with
+Tested on ROS 2 Jazzy. In a new colcon workspace:
 
 ```bash
-cio_lio --config config_file.yaml
+mkdir -p ws/src && cd ws
+wget https://raw.githubusercontent.com/Cionix90/cio_lio/master/cio_lio.repos
+vcs import --recursive src < cio_lio.repos     # cio_lio, cio_lio_msgs, cio_lio_rviz; --recursive for the Bonxai submodule
+rosdep install --from-paths src --ignore-src -r -y
+colcon build --packages-up-to cio_lio_ros cio_lio_rviz
+source install/setup.bash
+ros2 launch cio_lio_ros odometry.launch.py config_file:=my_platform.yaml
 ```
 
-This file needs two keys: `extrinsic_imu2base_quat_xyzw_xyz` and `extrinsic_lidar2base_quat_xyzw_xyz`, which must each be a list. For example: `[0,0,0,1,0,0,0]` for identity. Both keys are required.
+If cio_lio is already cloned in `src/`, import only the other two: `vcs import --recursive --skip-existing src < src/cio_lio/cio_lio.repos`.
 
-Throughout this package, transformations are referred to using `transform_<from-frame>2<to-frame>`. By this, we mean a transformation that converts a vector expressed in the `<from-frame>` coordinate system to the `<to-frame>` coordinate system. Mathematically, this translates to:
+`my_platform.yaml` is a copy of [`cio_lio_ros/config/platform_template.yaml`](cio_lio_ros/config/platform_template.yaml) filled in for your sensors (see [Configuring a platform](#configuring-a-platform)). [`config/ros_default.yaml`](cio_lio_ros/config/ros_default.yaml) is the filled-in file for the Odyssey dataset (Ouster OS1-128 rev. 7 LiDAR, iNAT M300 IMU).
 
-$$ \mathbf{v}^{\mathrm{to}} = {}^{\mathrm{to}}\mathbf{T}_{\mathrm{from}} \mathbf{v}^{\mathrm{from}} $$
+## Configuring a platform
 
-The superscript on the vector indicates the frame in which the vector is expressed, and $^{ \mathrm{to} }\mathbf{T}_{\mathrm{from}}$ corresponds to `transform_<from-frame>_to_<to-frame>`.
+Every parameter has a default, and the defaults are the standard configuration, validated on the Odyssey and Newer College benchmarks. A platform file sets only what depends on the platform:
+
+- **Inputs (required).** `imu_topic` (`sensor_msgs/Imu`), `lidar_topic` (`sensor_msgs/PointCloud2`, with per-point timestamps for the deskew) and `base_frame`, the frame whose motion is estimated.
+- **Frames and extrinsics.** Without extrinsics in the file, cio_lio looks them up in TF between each sensor frame and `base_frame`. The sensor frames default to the `frame_id` of the first message; override them with `imu_frame` / `lidar_frame`. Otherwise give both `extrinsic_imu2base_quat_xyzw_xyz` and `extrinsic_lidar2base_quat_xyzw_xyz`, the sensor pose in `base_frame` as `[qx, qy, qz, qw, x, y, z]`.
+- **LiDAR.** `deskew` (false if the clouds have no per-point timestamps), `min_range`, `max_range`, `lidar_reliable_qos` (true when the publisher is reliable, e.g. `ros2 bag play`), and the `lidar_timestamps.*` overrides if the timestamp autodetection fails.
+- **Start-up.** `initialization_phase` (default true) estimates gravity and the IMU biases from the first scan interval, which assumes **the platform starts at rest**. Started while moving, the estimated biases are wrong and stay wrong; then set it false.
+- **Computer.** `max_num_threads` (default 2).
+
+A key the node does not know stops the start-up with its name, and so does a value out of range. With the node running, `ros2 param describe /cio_lio_online_node <name>` prints a parameter's description, level and range (the node is `/cio_lio_online_imu_rate_node` with `odom_at_imu_rate:=true`, `/cio_lio_offline_node` with `mode:=offline`).
+
+Transformations are written `transform_<from>2<to>`: they take a vector expressed in `<from>` to `<to>`, $\mathbf{v}^{\mathrm{to}} = {}^{\mathrm{to}}\mathbf{T}_{\mathrm{from}} \mathbf{v}^{\mathrm{from}}$.
+
+### Launch options
+
+`odometry.launch.py` takes its own options on the command line or, except `config_file`, in the YAML (the command line wins). `ros2 launch cio_lio_ros odometry.launch.py -s` lists them.
+
+| Option | Default | |
+|---|---|---|
+| `config_file` | | the platform file: a flat cio_lio YAML, nested blocks such as `lidar_timestamps:`, or a ROS parameter file (`ros__parameters`) |
+| `mode` | `online` | `online` subscribes to the topics; `offline` drains a bag at full speed (`bag_path`, `skip_to_time`) |
+| `odom_at_imu_rate` | `false` | with `mode:=online`, also publish IMU-rate odometry on `cio_lio/odom_at_imu_rate` |
+| `use_composition` | `false` | with `mode:=online`, load the node as a component (`cio_lio::ros::OnlineNode`) in a `component_container` |
+| `namespace` | | ROS namespace of the node and its topics |
+| `rviz` | `false` | also start RViz (`rviz2`, not a package dependency) |
+| `rviz_config_file` | `config/default.rviz` | the RViz configuration; the default one is filled in with `base_frame` and `odom_frame`, any other file is used as is |
+| `log_level` | `info` | |
+
+Any other `name:=value` on the command line goes to the node as a parameter, over the value in the file.
+
+## Outputs
+
+| Topic | Type | When |
+|---|---|---|
+| `cio_lio/odom` | `nav_msgs/Odometry` | every scan; the pose covariance (odom frame) in `pose.covariance` |
+| TF `odom_frame` → `base_frame` | | every scan (`invert_odom_tf` for the opposite) |
+| `cio_lio/frame` | `sensor_msgs/PointCloud2` | `publish_deskewed_scan: true`: the deskewed scan |
+| `cio_lio/local_map` | `sensor_msgs/PointCloud2` | `publish_local_map: true`, every `publish_map_after` s |
+| `cio_lio/markers` | `cio_lio_msgs/Map` | with the local map: the covariance of each cell, drawn by the `cio_lio_rviz/CioLioMapDisplay` RViz display |
+| `cio_lio/lidar_acceleration` | `geometry_msgs/AccelStamped` | `publish_lidar_acceleration: true` |
+| `cio_lio/odom_at_imu_rate` | `nav_msgs/Odometry` | `odom_at_imu_rate:=true` |
+| `cio_lio/bag_progress` | `std_msgs/Float32MultiArray` | `mode:=offline`: percent of the bag processed and seconds remaining |
+
+The names are fixed. To rename them, put the node in a namespace (`namespace:=<ns>`) or add a `remappings:` block to the YAML (`cio_lio/odom: /my_robot/odometry`).
 
 ## Parameters
 
-These are the core odometry parameters, shared by both the Python `LIOConfig` and the ROS node (same names, same defaults). In ROS they're passed as node parameters (see `config/ros_default.yaml` for a fully commented example); in Python they're fields of `cio_lio.config.LIOConfig`.
+To run cio_lio on a new platform, only the platform parameters below are set; every other one keeps its standard value. The other 23 odometry parameters (tuning, expert, experimental), the ROS node parameters and the Python pipeline options are described in [docs/pages/config.md](docs/pages/config.md). All 31 are defined once, in [`lio_config_fields.hpp`](cio_lio_core/include/cio_lio_core/lio_config_fields.hpp), and both tables are generated from it (`scripts/update_parameter_docs.py`).
 
-| Parameter | Default | Description |
-|---|---|---|
-| `deskew` | `true` | Deskew the point cloud before registration, using per-point timestamps. |
-| `voxel_size` | `1.0` | Size of the local map voxels (meters). |
-| `max_points_per_voxel` | `20` | Max points stored per voxel. |
-| `max_range` | `100.0` | Max usable LiDAR range (meters); points beyond this are dropped. |
-| `min_range` | `1.0` | Min usable LiDAR range (meters); points closer than this are dropped. |
-| `max_correspondence_distance_multiplier` | `1.0` | Max distance for associating a scan point with a map point during ICP, as a multiplier of the effective ICP resolution rather than a fixed value in meters. |
-| `convergence_criterion` | `1e-5` | ICP optimization stopping threshold. |
-| `max_iterations` | `100` | Max ICP iterations per scan. |
-| `max_num_threads` | `0` | Thread count used for data association (`0` = autodetect). |
-| `initialization_phase` | `false` | Use the IMU data between the first two LiDAR frames to initialize IMU bias and system orientation. Assumes the system is at rest during those two frames — enabling this while the system starts in motion will likely give bad results. |
-| `double_downsample` | `true` | Double-downsample the incoming scan before registration. Helps with dense LiDARs; consider disabling for sparse ones. |
-| `max_pose_delta` | `1.0` | Max allowed translation delta (meters) between the IMU-based prior and the ICP result before the update is rejected and the map/pose falls back to the prior. This is the main safety valve added on top of upstream RKO-LIO to reject bad ICP registrations before they corrupt the covariance-informed map. |
+<!-- parameters:begin (generated by scripts/update_parameter_docs.py from lio_config_fields.hpp, do not edit) -->
 
-The ROS node additionally exposes topic/frame names, publishing toggles (deskewed scan, local map, lidar acceleration, IMU-rate odometry), per-point timestamp processing overrides (`lidar_timestamps.*`), and result-dumping options. Run `ros2 launch cio_lio odometry.launch.py -s` for the full, self-documented list, or see `config/ros_default.yaml`.
+| Parameter | Default | Range | Description |
+|---|---|---|---|
+| `deskew` | true | true / false | Undistort each scan with the per-point timestamps; off when the LiDAR has none (every point then takes the message time). |
+| `min_range` | 1 | [0, 1000] | Points closer than this [m] to the base_frame origin are dropped (vehicle, operator). |
+| `max_range` | 100 | [0.1, 1000] | Points farther than this [m] from the base_frame origin are dropped; also the radius of the local map (farther cells are removed). |
+| `initialization_phase` | true | true / false | Estimate gravity direction and IMU biases from the IMU between the first two scans. Assumes the platform is at rest; off: identity attitude and zero biases. |
+| `max_num_threads` | 2 | [0, 1024] | Cap on the worker threads (TBB); 0 uses every core. |
+| `imu_gyro_noise_density` | 3.5e-05 | [0, 1] | Gyroscope white noise density [rad/s/sqrt(Hz)], from the datasheet; used only by the IMU term (deskew) of the pose covariance. |
+| `imu_acc_noise_density` | 0.002 | [0, 10] | Accelerometer white noise density [m/s^2/sqrt(Hz)], from the datasheet; used only by the IMU term (deskew) of the pose covariance. |
+| `imu_gyro_bias_sigma` | 0.0013 | [0, 1] | Gyroscope bias sigma [rad/s]; used only by the IMU term (deskew) of the pose covariance. |
 
-## ROS
+<!-- parameters:end -->
 
-Build from source: clone this repo, `cio_lio_msgs`, and `cio_lio_rviz` into your colcon workspace's `src/`, then
+The node's own parameters (inputs, frames and extrinsics, above) are commented in `platform_template.yaml`; the others (publishing toggles, buffers, results dump, benchmark and debugging options) are in [docs/pages/config.md](docs/pages/config.md#ros-node-parameters).
 
-```bash
-rosdep install --from-paths src --ignore-src -r -y
-colcon build --packages-select cio_lio_msgs cio_lio cio_lio_rviz  # --symlink-install --event-handlers console_direct+
-```
+## Building
 
-In case you cannot system install the necessary dependencies through rosdep, you can also build the dependencies while building CIO-LIO
+- **Dependencies.** If the system dependencies cannot come from rosdep, CMake can fetch them: `--cmake-args -DCIO_LIO_MAP_FETCH_CONTENT_DEPS=ON -DCIO_LIO_CORE_FETCH_CONTENT_DEPS=ON -DCIO_LIO_ROS_FETCH_CONTENT_DEPS=ON` (one flag per package).
+- **Debug topics.** `-DCIO_LIO_CORE_ENABLE_DEBUG_TOPICS=ON` (default OFF) adds 12 `cio_lio/debug/*` topics: initial guess, optimized and accepted pose, and per-phase timings. It also adds `LIO::ICPDebugInfo` and the diagnostic columns of `cio_lio_bench`. Keep it OFF on a robot.
+- **Bench.** `ros2 run cio_lio_ros cio_lio_bench <bag_dir> <config.yaml> <out_prefix> [start:=s] [scans:=n] [<parameter>:=<value> ...]` replays a bag without ROS communication, one scan after the other, and writes the trajectory (TUM), per-scan timings and covariances.
 
-```bash
-colcon build --packages-select cio_lio --cmake-args -DCIO_LIO_FETCH_CONTENT_DEPS=ON
-```
+## Python
 
-A launch file is provided:
+The Python package is built from source with scikit-build-core, which fetches the C++ dependencies:
 
 ```bash
-ros2 launch cio_lio odometry.launch.py imu_topic:=<topic> lidar_topic:=<topic> base_frame:=base_link
+git clone --recursive https://github.com/Cionix90/cio_lio.git && cd cio_lio
+pip install ".[all]"          # or: pip install . rosbags "rerun-sdk>=0.31"
+cio_lio -v /path/to/data      # a folder of ROS 1 *.bag files or a ROS 2 bag (metadata.yaml); -v opens rerun
 ```
 
-The three parameters `imu_topic`, `lidar_topic`, and `base_frame` are the minimum you need to specify for the launch file. You can specify them and other options all at once in a config file passed with `config_file:=file.yaml`.
+`cio_lio --help` lists the options. `cio_lio --dump_config` writes a `config.yaml` to edit and pass back with `--config`: the odometry parameters (same names and defaults as above), the two extrinsics if the data has no TF, and the pipeline options. In Python, `cio_lio.config.LIOConfig` is the same parameter table.
 
-Check further launch configuration options through `ros2 launch cio_lio odometry.launch.py -s`.
+## Benchmark
 
-The same note [above about extrinsics](#extrinsics-and-convention) applies here as well. Though you probably have a well defined TF tree and need not concern yourself with this.
+<p align="center">
+  <img src="docs/_static/benchmark/summary.svg" width="70%" alt="Median RPE per metre against median CPU time per scan of cio_lio, RKO-LIO, FAST_LIO and GLIM over 14 streams">
+</p>
 
-To visualize the covariance-informed local map, set `publish_local_map:=true`; `cio_lio` publishes it as a `cio_lio_msgs/Map` on `cio_lio/local_map`, which the `cio_lio_rviz` display plugin (add an "CioLioMap" display in RViz, pointed at that topic) renders as per-voxel covariance ellipsoids.
+cio_lio, RKO-LIO, FAST_LIO and GLIM (GPU and CPU backends) ran on 14 streams of the Odyssey and Newer College datasets, each as its ROS 2 node while the bag was replayed in real time. Over the 14 streams, cio_lio's median drift (RPE per metre, 1.92 %) is that of FAST_LIO and GLIM, at 13 ms of CPU per scan against 28-30 ms; its median aligned APE is higher (1.28 m against 0.55-0.86 m). The method, the charts and tables per stream and the data are in [docs/pages/benchmark.md](docs/pages/benchmark.md).
 
-## Citation
+## Reproducibility
 
-This fork builds on the odometry method described in the original RKO-LIO paper. If you found this work useful, please consider citing it ([RA-L](https://doi.org/10.1109/LRA.2026.3685966) | [arXiv](https://arxiv.org/abs/2509.06593)):
-
-```bib
-@article{malladi2026ral,
-  author      = {M.V.R. Malladi and T. Guadagnino and L. Lobefaro and C. Stachniss},
-  title       = {A Robust Approach for LiDAR-Inertial Odometry Without Sensor-Specific Modeling},
-  journal     = {IEEE Robotics and Automation Letters},
-  year        = {2026},
-  volume      = {11},
-  number      = {6},
-  pages       = {7420--7427},
-  doi         = {10.1109/LRA.2026.3685966},
-}
-```
+- **Same data, same result.** Given the same input, cio_lio gives the same trajectory: two bench runs are bit-identical at 1 thread and agree to 1e-9 m at 2 threads.
+- **Offline node.** `mode:=offline` reads every message of the bag and gives the bench's trajectory: use it to compare two versions.
+- **Online runs.** They can differ, because of what reaches the node. The IMU subscription is best effort (sensor-data QoS), so on a bag replay some IMU messages can be lost, at the start and during the run; `ros2 bag play -d 3` reduces the loss at the start but does not remove it. With a moving start, the estimate depends on which samples the first scan interval held.
 
 ## Contributing
 
@@ -122,11 +151,13 @@ Contributors to this fork: [Jacopo Cioni](https://github.com/Cionix90) ([contrib
 ## Acknowledgements
 
 <details>
-<summary>RKO-LIO, KISS-ICP, Kinematic-ICP, Bonxai, PlotJuggler, Rerun</summary>
+<summary>RKO-LIO, KISS-ICP, Kinematic-ICP, Bonxai, Odyssey and Newer College datasets, PlotJuggler, Rerun</summary>
 
 This package started as a fork of [RKO-LIO](https://github.com/PRBonn/rko_lio), which is itself inspired by and would not have been possible without the work of [KISS-ICP](https://github.com/PRBonn/kiss-icp) and [Kinematic-ICP](https://github.com/PRBonn/kinematic-icp).
 
 The covariance-informed local map added in this fork is built on top of [Bonxai](https://github.com/facontidavide/Bonxai).
+
+The standard configuration was validated on the [Odyssey dataset](https://odyssey.uni-goettingen.de/) (A. Kurda, S. Steuernagel, L. Jung, M. Baum, [arXiv:2512.14428](https://arxiv.org/abs/2512.14428)) and on the [Newer College dataset](https://ori-drs.github.io/newer-college-dataset/) (L. Zhang, M. Camurri, D. Wisth, M. Fallon, "Multi-Camera LiDAR Inertial Extension to the Newer College Dataset", [arXiv:2112.08854](https://arxiv.org/abs/2112.08854)).
 
 Additionally, this project uses and relies heavily on, either in the package itself or during development, [PlotJuggler](https://github.com/facontidavide/PlotJuggler), [Rerun](https://github.com/rerun-io/rerun), and of course ROS itself.
 
@@ -134,4 +165,10 @@ Additionally, this project uses and relies heavily on, either in the package its
 
 ## License
 
-This project is free software made available under the MIT license. For details, see the [LICENSE](LICENSE) file.
+CIO-LIO is licensed under the [Apache License 2.0](LICENSE), Copyright (c) 2026 Jacopo Cioni.
+
+It is a fork of [RKO-LIO](https://github.com/PRBonn/rko_lio) (MIT License, Copyright (c) 2025-2026 Meher V.R. Malladi), and the portions derived from it stay available under its MIT License. It also contains code from [KISS-ICP](https://github.com/PRBonn/kiss-icp) and [Open3D](http://www.open3d.org) (MIT), received through RKO-LIO, and uses [Bonxai](https://github.com/facontidavide/Bonxai) (MPL-2.0) as a git submodule.
+
+- **[NOTICE](NOTICE)** holds the attributions.
+- **[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)** lists every component (included code, submodule, C++, ROS 2 and Python dependencies, data), with its license, the full text of the MIT licenses of the included code and the notices of the code compiled into the Python wheels.
+- **Source files:** each one states its own licenses in its header (`SPDX-License-Identifier`).

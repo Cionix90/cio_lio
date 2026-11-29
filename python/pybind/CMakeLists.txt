@@ -1,6 +1,21 @@
+# Copyright (c) 2026 Jacopo Cioni.
+# SPDX-License-Identifier: Apache-2.0 AND MIT
+#
+# Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance
+# with the License. You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software distributed under the License is distributed
+# on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for
+# the specific language governing permissions and limitations under the License.
+#
+# This file is derived from RKO-LIO (https://github.com/PRBonn/rko_lio), distributed under the following
+# license:
+#
 # MIT License
 #
-# Copyright (c) 2025 Jacopo Cioni.
+# Copyright (c) 2025 Meher V.R. Malladi.
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -47,9 +62,3 @@ target_link_libraries(cio_lio_core_pybind PRIVATE cio_lio_core::core)
 target_compile_features(cio_lio_core_pybind PUBLIC cxx_std_20)
 set_target_properties(cio_lio_core_pybind PROPERTIES POSITION_INDEPENDENT_CODE ON)
 install(TARGETS cio_lio_core_pybind DESTINATION cio_lio)
-
-# NOTE: helipr support will be removed in the next major version release
-pybind11_add_module(helipr_file_reader_pybind MODULE
-                    helipr_file_reader_pybind.cpp)
-target_compile_features(helipr_file_reader_pybind PUBLIC cxx_std_20)
-install(TARGETS helipr_file_reader_pybind DESTINATION cio_lio/dataloaders)

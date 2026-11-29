@@ -1,6 +1,21 @@
+// Copyright (c) 2026 Jacopo Cioni.
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance
+// with the License. You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed
+// on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for
+// the specific language governing permissions and limitations under the License.
+//
+// This file is derived from RKO-LIO (https://github.com/PRBonn/rko_lio), distributed under the following
+// license:
+//
 // MIT License
 //
-// Copyright (c) 2025 Jacopo Cioni.
+// Copyright (c) 2025 Meher V.R. Malladi.
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy
 // of this software and associated documentation files (the "Software"), to deal
@@ -20,6 +35,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#include "unit_test_config.hpp"
 #include "eigen_approx.hpp"
 #include "cio_lio_core/lio.hpp"
 #include "cio_lio_map/util.hpp"
@@ -40,13 +56,15 @@ using cio_lio::tests::approx_equal;
 using cio_lio::tests::make_hollow_cube;
 using Catch::Matchers::WithinAbs;
 
+using cio_lio::tests::unitTestConfig;
+
 namespace {
 LIO::Config default_config() {
-  LIO::Config cfg;
+  LIO::Config cfg = unitTestConfig();
   cfg.min_range = 0.5;
   cfg.max_range = 50.0;
   cfg.voxel_size = 0.5;
-  cfg.scan_voxel_size = 0.5;
+  cfg.preprocess_voxel_size = 0.5;
   cfg.deskew = true;
   return cfg;
 }
@@ -234,7 +252,7 @@ TEST_CASE("register_scan resets imu_state to optimized pose", "[imu_integration]
   // Mirrors the "Identity registration" test in test_register_scan.cpp: register the
   // same hollow-cube cloud twice with a static IMU between them, then assert that
   // imu_state was re-anchored to lidar_state at scan end.
-  LIO lio((LIO::Config{}));
+  LIO lio(unitTestConfig());
   const auto cloud = make_hollow_cube();
 
   constexpr double FIRST_SCAN_END = 0.1;

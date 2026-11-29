@@ -1,58 +1,39 @@
-# PLEASE NOTE THIS FILE IS NOT USED AUTOMATICALLY BY THE ODOMETRY'S LAUNCH FILE
-# it's meant to just tell you what are the defaults for all the parameters
-# to use this config with the launch file, you will still have to pass it with
-# `config_file:=<full_or_relative_path_to>/ros_default.yaml`
-# #############################################################################
-base_frame: imu_link
-imu_topic: /imu/data
-imu_frame: imu_link
-lidar_topic: /ouster/points
-lidar_frame: imu_link
-extrinsic_lidar2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
-extrinsic_imu2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
-odom_topic: /cio_lio/odom
-odom_frame: odom
-invert_odom_tf: false
-publish_local_map: true
-map_topic: /cio_lio/local_map
-publish_deskewed_scan: true
-odom_at_imu_rate: false
-# IMU-rate seq pipeline (used when launched with odom_at_imu_rate:=true and mode:=online):
-# seq.odom_at_imu_rate_topic: cio_lio/odom_at_imu_rate
-# seq.tf_at_imu_rate: false
+# cio_lio on the Odyssey dataset (Ouster OS1-128 rev. 7 LiDAR, iNAT M300 IMU): the platform parameters only.
+#
+#   ros2 launch cio_lio_ros odometry.launch.py config_file:=<path>/ros_default.yaml
+#
+# Every parameter not listed here takes the standard value, the C++ default (validated on the Odyssey and Newer
+# College benchmarks). The full list, with level, description and range, is in
+# cio_lio_core/include/cio_lio_core/lio_config_fields.hpp; with the node running,
+# `ros2 param describe /cio_lio_online_node <name>` prints the same. For another platform start from
+# platform_template.yaml.
 
-# lio config
-deskew: true
-voxel_size: 0.5
-scan_voxel_size: 1.0
-max_points_per_voxel: 20
-max_range: 100.0
-min_range: 1.0
-max_correspondence_distance_multiplier: 1.0
-convergence_criterion: 0.00001
-# Task 36: matches glim_cpu's actual thread provisioning -- validated (3-bag
-# A/B) at -63% average cpu_usage_mean, +7.4% average total latency, no
-# accuracy regression vs. the previous default of 12.
+# --- inputs and frames ---
+imu_topic: /imu/data
+lidar_topic: /ouster/points
+base_frame: imu_link
+imu_frame: imu_link
+lidar_frame: imu_link
+odom_frame: odom
+# The Odyssey bags give both the IMU and the clouds in imu_link.
+extrinsic_imu2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+extrinsic_lidar2base_quat_xyzw_xyz: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+# ros2 bag play publishes the clouds reliable; a best-effort reader loses clouds and can stop receiving any.
+lidar_reliable_qos: true
+
+# --- sensor and vehicle (the values of the standard, written out because they belong to the platform) ---
+deskew: true                 # the Ouster clouds carry per-point timestamps
+min_range: 1.0               # [m]
+max_range: 100.0             # [m]
+initialization_phase: true   # the sequences start at rest (a moving start biases the IMU estimate)
 max_num_threads: 2
-initialization_phase: true
-# Task 36: flips the shipped config to LIO::Config's own default (true),
-# which the previous false value contradicted with no measured benefit --
-# validated jointly with the max_num_threads flip above (same 3-bag A/B).
-single_cell_search: true
-max_pose_delta: 1.0
-deskew_time_bucket_eps: 0.001
-use_first_wins_reduce: true
-# Recommended flat-pipeline configuration (see LIO::Config::use_decoupled_downsampling's
-# doc comment): decouples ICP keypoint resolution (preprocess_voxel_size *
-# icp_voxel_multiplier = 1.0 m here) from the map's own voxel_size (0.5 m above).
-# Validated (2026-08-09, InnerCity1/ForestRoad1/Marketplace1): -68% cpu_usage_mean
-# vs. the coupled flat pipeline at matching ICP resolution, accuracy within noise.
-use_decoupled_downsampling: true
-preprocess_voxel_size: 0.25
-icp_voxel_multiplier: 4
-rviz: true
-rviz_config_file: config/default.rviz
-# Lidar per-point timestamp processing - set when the heuristic fails.
-# lidar_timestamps.multiplier_to_seconds: 0.0   # 0.0 = autodetect; e.g. 1e-6 for microseconds
-# lidar_timestamps.force_absolute: false
-# lidar_timestamps.force_relative: false
+
+# --- live use: outputs for RViz (the benchmark preset map_A_final.yaml turns them off) ---
+publish_local_map: true
+publish_deskewed_scan: true
+# Output topics: fixed names cio_lio/odom, cio_lio/local_map, cio_lio/frame, cio_lio/markers,
+# cio_lio/odom_at_imu_rate; rename them here (default name: new name), or put the node in a namespace:=<ns>.
+# remappings:
+#   cio_lio/odom: /my_robot/odometry
+# Launch options can be written here too, the command line wins:
+# rviz: true

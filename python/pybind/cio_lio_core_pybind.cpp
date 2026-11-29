@@ -1,28 +1,42 @@
-/*
- * MIT License
- *
- * Copyright (c) 2025 Jacopo Cioni.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- */
+// Copyright (c) 2026 Jacopo Cioni.
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance
+// with the License. You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed
+// on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for
+// the specific language governing permissions and limitations under the License.
+//
+// This file is derived from RKO-LIO (https://github.com/PRBonn/rko_lio), distributed under the following
+// license:
+//
+// MIT License
+//
+// Copyright (c) 2025 Meher V.R. Malladi.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
 
 #include "cio_lio_core/lio.hpp"
+#include "cio_lio_core/lio_config_fields.hpp"
 #include "cio_lio_core/process_timestamps.hpp"
 #include "stl_vector_eigen.hpp"
 #include <cmath>
@@ -48,26 +62,23 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
   // container types LIO's own bindings below rely on) to be registered first.
   py::module_::import("cio_lio.cio_lio_map_pybind");
 
-  py::class_<LIO::Config>(m, "_LIOConfig")
-      .def(py::init<>())
-      .def_readwrite("deskew", &LIO::Config::deskew)
-      .def_readwrite("max_iterations", &LIO::Config::max_iterations)
-      .def_readwrite("voxel_size", &LIO::Config::voxel_size)
-      .def_readwrite("scan_voxel_size", &LIO::Config::scan_voxel_size)
-      .def_readwrite("max_points_per_voxel", &LIO::Config::max_points_per_voxel)
-      .def_readwrite("max_range", &LIO::Config::max_range)
-      .def_readwrite("min_range", &LIO::Config::min_range)
-      .def_readwrite("convergence_criterion", &LIO::Config::convergence_criterion)
-      .def_readwrite("max_correspondence_distance_multiplier", &LIO::Config::max_correspondence_distance_multiplier)
-      .def_readwrite("max_num_threads", &LIO::Config::max_num_threads)
-      .def_readwrite("initialization_phase", &LIO::Config::initialization_phase)
-      .def_readwrite("single_cell_search", &LIO::Config::single_cell_search)
-      .def_readwrite("max_pose_delta", &LIO::Config::max_pose_delta)
-      .def_readwrite("deskew_time_bucket_eps", &LIO::Config::deskew_time_bucket_eps)
-      .def_readwrite("use_first_wins_reduce", &LIO::Config::use_first_wins_reduce)
-      .def_readwrite("use_decoupled_downsampling", &LIO::Config::use_decoupled_downsampling)
-      .def_readwrite("preprocess_voxel_size", &LIO::Config::preprocess_voxel_size)
-      .def_readwrite("icp_voxel_multiplier", &LIO::Config::icp_voxel_multiplier);
+  // Task 91: every LIO::Config field from the one table (lio_config_fields.hpp), with its description as docstring.
+  // fields() lists (name, level, description) in the table's order, for cio_lio.config.LIOConfig.
+  py::class_<LIO::Config> config_class(m, "_LIOConfig");
+  config_class.def(py::init<>());
+  visitConfigFields([&](const auto& field) {
+    // The table's strings are literals: data() is null-terminated and lives as long as the module.
+    config_class.def_readwrite(field.name.data(), field.member, field.description.data());
+  });
+  config_class.def_static("fields", [] {
+    py::list result;
+    visitConfigFields([&](const auto& field) {
+      result.append(py::make_tuple(std::string(field.name), std::string(toString(field.level)),
+                                   std::string(field.description)));
+    });
+    return result;
+  });
+  config_class.def("validate", &LIO::Config::validate);
 
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
   py::class_<LIO::ICPDebugInfo>(m, "_ICPDebugInfo")
@@ -89,6 +100,27 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
       .def_readonly("map_update_time_ms", &LIO::ICPDebugInfo::map_update_time_ms)
       .def_readonly("decoupled_preprocess_time_ms", &LIO::ICPDebugInfo::decoupled_preprocess_time_ms);
 #endif
+
+  // Task 73: the pose covariance terms of the last scan (config.pose_cov). Body frame, right perturbation, [rho; phi]
+  // order; the matrices read as numpy arrays. registration_unweighted is filled only with LIO::pose_cov_diagnostics.
+  py::class_<PoseCovarianceTerms>(m, "_PoseCovarianceTerms")
+      .def_readonly("valid", &PoseCovarianceTerms::valid)
+      .def_readonly("total", &PoseCovarianceTerms::total)
+      .def_readonly("registration", &PoseCovarianceTerms::registration)
+      .def_readonly("deskew_imu", &PoseCovarianceTerms::deskew_imu)
+      .def_readonly("drift_short", &PoseCovarianceTerms::drift_short)
+      .def_readonly("drift_long", &PoseCovarianceTerms::drift_long)
+      .def_readonly("drift_short_scans", &PoseCovarianceTerms::drift_short_scans)
+      .def_readonly("drift_long_scans", &PoseCovarianceTerms::drift_long_scans)
+      .def_readonly("rigidity", &PoseCovarianceTerms::rigidity)
+      .def_readonly("information", &PoseCovarianceTerms::information)
+      .def_readonly("velocity_sensitivity", &PoseCovarianceTerms::velocity_sensitivity)
+      .def_readonly("angular_velocity_sensitivity", &PoseCovarianceTerms::angular_velocity_sensitivity)
+      .def_readonly("correspondences", &PoseCovarianceTerms::correspondences)
+      .def_readonly("planes", &PoseCovarianceTerms::planes)
+      .def_readonly("gaussians", &PoseCovarianceTerms::gaussians)
+      .def_readonly("time_ms", &PoseCovarianceTerms::time_ms)
+      .def_readonly("registration_unweighted", &PoseCovarianceTerms::registration_unweighted);
 
   py::class_<LIO>(m, "_LIO")
       .def(py::init<const LIO::Config&>(), "config"_a)
@@ -138,6 +170,8 @@ PYBIND11_MODULE(cio_lio_core_pybind, m) {
             return points;
         })
       .def("pose", [](LIO& self) { return self.lidar_state.pose.matrix(); })
+      .def("pose_covariance", [](LIO& self) { return Eigen::Matrix6d(self.lidar_state.pose_covariance); })
+      .def_readonly("last_pose_cov", &LIO::last_pose_cov)
       .def("imu_pose", [](LIO& self) { return self.imu_state.pose.matrix(); })
       .def("imu_velocity", [](LIO& self) { return self.imu_state.velocity; })
       .def("imu_time", [](LIO& self) { return self.imu_state.time.count(); })

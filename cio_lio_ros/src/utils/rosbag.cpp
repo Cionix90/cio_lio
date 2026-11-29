@@ -1,3 +1,7 @@
+// Modifications Copyright (c) 2026 Jacopo Cioni, licensed under the Apache License, Version 2.0
+// (http://www.apache.org/licenses/LICENSE-2.0). SPDX-License-Identifier: Apache-2.0 AND MIT
+// The original code, received through RKO-LIO (https://github.com/PRBonn/rko_lio), is under its own license:
+//
 // MIT License
 
 // Copyright (c) 2024 Tiziano Guadagnino, Benedikt Mersch, Ignacio Vizzo, Cyrill
@@ -75,7 +79,10 @@ BufferableBag::BufferableBag(const std::string& bag_path,
       topics_(topics) {
   publish_tf_static(bag_path);
   bag_reader_->open(bag_path);
-  bag_reader_->seek(seek.count());
+  // skip_to_time is an offset from the bag start, not an absolute stamp.
+  const auto bag_start = std::chrono::duration_cast<std::chrono::nanoseconds>(
+      bag_reader_->get_metadata().starting_time.time_since_epoch());
+  bag_reader_->seek(bag_start.count() + seek.count());
   bag_reader_->set_filter(rosbag2_storage::StorageFilter{topics_});
   message_count_ = [&]() {
     size_t message_count = 0;

@@ -1,6 +1,21 @@
+# Copyright (c) 2026 Jacopo Cioni.
+# SPDX-License-Identifier: Apache-2.0 AND MIT
+#
+# Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance
+# with the License. You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software distributed under the License is distributed
+# on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for
+# the specific language governing permissions and limitations under the License.
+#
+# This file is derived from RKO-LIO (https://github.com/PRBonn/rko_lio), distributed under the following
+# license:
+#
 # MIT License
 #
-# Copyright (c) 2025 Jacopo Cioni.
+# Copyright (c) 2025 Meher V.R. Malladi.
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -19,7 +34,7 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-# TODO: extend the documentation to include pipeline config information, and perhaps the LIO config.
+
 """
 The C++ backend (`cio_lio::core::process_timestamps`) tries to automatically
 decide whether a LiDAR timestamp sequence is **absolute** (already aligned to
@@ -70,7 +85,7 @@ Description of parameters
     First, absolute timestamps are checked for. Then, relative. If the heuristics are still not satisfied, then the above described error is thrown.
 """
 
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields, make_dataclass
 from pathlib import Path
 
 from .cio_lio_core_pybind import (
@@ -96,89 +111,49 @@ class TimestampConfig:
         return asdict(self)
 
 
-@dataclass
-class LIOConfig:
-    """
-    LIO configuration options.
+def _lio_config_spec():
+    """(name, type, field) of every LIO::Config parameter, in the order of the C++ table (lio_config_fields.hpp), with
+    the defaults of a freshly built C++ config: nothing is repeated here (TASK.md Task 91)."""
+    defaults = _LIOConfig()
+    return [
+        (name, type(getattr(defaults, name)), field(default=getattr(defaults, name)))
+        for name, _level, _description in _LIOConfig.fields()
+    ]
 
-    Parameters
-    ----------
-    deskew : bool, default True
-        If True, perform scan deskewing.
-    max_iterations : int, default 100
-        Maximum optimization iterations for scan matching.
-    voxel_size : float, default 1.0
-        Size of map voxels (meters).
-    scan_voxel_size : float, default 1.0
-        Size of voxels used to downsample the incoming scan (meters), independent from voxel_size.
-    max_points_per_voxel : int, default 20
-        Maximum points stored per voxel.
-    max_range : float, default 100.0
-        Max usable range of lidar (meters).
-    min_range : float, default 1.0
-        Minimum usable range of lidar (meters).
-    convergence_criterion : float, default 1e-5
-        Convergence threshold for optimization.
-    max_correspondence_distance_multiplier : float, default 1.0
-        Max distance for associating points, as a multiplier of the effective ICP resolution
-        (preprocess_voxel_size * icp_voxel_multiplier under decoupled downsampling,
-        scan_voxel_size otherwise) rather than a fixed value in meters.
-    max_num_threads : int, default 0
-        Max thread count (0 = autodetect).
-    initialization_phase : bool, default False
-        Whether to initialize on the first two lidar message.
-    single_cell_search : bool, default True
-        Restrict ICP correspondence search to the query point's own voxel cell instead of the surrounding 27.
-    max_pose_delta : float, default 1.0
-        Maximum allowed translation delta from the initial guess before skipping map updates for the current scan.
-    deskew_time_bucket_eps : float, default 0.0
-        Task 30, Option 2. Bucket per-point timestamps within this epsilon (seconds) before computing
-        the relative deskewing pose, so the expensive per-point pose computation runs once per bucket
-        instead of once per point. 0.0 (default) disables bucketing.
-    use_first_wins_reduce : bool, default False
-        Keep whichever point is encountered first per voxel instead of the one closest to the
-        voxel center, skipping the per-point distance computation.
-    use_decoupled_downsampling : bool, default False
-        Expresses scan_voxel_size (ICP keypoint resolution) as an integer multiple of a finer
-        preprocess_voxel_size (map resolution), and replaces the separate downsampling passes with
-        one shared base pass plus a cheap regroup for ICP. Validated to cut CPU usage by ~68% with
-        no localization accuracy penalty (see icp_voxel_multiplier/preprocess_voxel_size below) --
-        recommended over the flat single-voxel_size pipeline.
-    preprocess_voxel_size : float, default 1.0
-        Only used when use_decoupled_downsampling is set. The finest voxel resolution, at which the
-        shared base pass runs and which becomes the map's own voxel_size.
-    icp_voxel_multiplier : int, default 1
-        Only used when use_decoupled_downsampling is set. scan_voxel_size (ICP keypoint resolution)
-        becomes preprocess_voxel_size * icp_voxel_multiplier. Must be a positive integer.
-    """
 
-    deskew: bool = True
-    max_iterations: int = 100
-    voxel_size: float = 1.0
-    scan_voxel_size: float = 1.0
-    max_points_per_voxel: int = 20
-    max_range: float = 100.0
-    min_range: float = 1.0
-    convergence_criterion: float = 1e-5
-    max_correspondence_distance_multiplier: float = 1.0
-    max_num_threads: int = 0
-    initialization_phase: bool = False
-    single_cell_search: bool = True
-    max_pose_delta: float = 1.0
-    deskew_time_bucket_eps: float = 0.0
-    use_first_wins_reduce: bool = False
-    use_decoupled_downsampling: bool = False
-    preprocess_voxel_size: float = 1.0
-    icp_voxel_multiplier: int = 1
+def _lio_config_doc():
+    defaults = _LIOConfig()
+    lines = [
+        "LIO configuration options, generated from the C++ parameter table (cio_lio_core/lio_config_fields.hpp).",
+        "",
+        "Parameters",
+        "----------",
+    ]
+    for name, level, description in _LIOConfig.fields():
+        value = getattr(defaults, name)
+        lines.append(f"{name} : {type(value).__name__}, default {value!r} [{level}]")
+        lines.append(f"    {description}")
+    return "\n".join(lines)
 
-    def to_pybind(self) -> _LIOConfig:
-        cfg = _LIOConfig()
-        for field in fields(self):
-            setattr(cfg, field.name, getattr(self, field.name))
-        return cfg
 
-    def to_dict(self):
-        return asdict(self)
+def _lio_config_to_pybind(self) -> _LIOConfig:
+    cfg = _LIOConfig()
+    for config_field in fields(self):
+        setattr(cfg, config_field.name, getattr(self, config_field.name))
+    return cfg
+
+
+def _lio_config_to_dict(self):
+    return asdict(self)
+
+
+LIOConfig = make_dataclass(
+    "LIOConfig",
+    _lio_config_spec(),
+    namespace={"to_pybind": _lio_config_to_pybind, "to_dict": _lio_config_to_dict},
+)
+LIOConfig.__doc__ = _lio_config_doc()
+LIOConfig.__module__ = __name__
 
 
 @dataclass

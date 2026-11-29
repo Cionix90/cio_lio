@@ -1,3 +1,40 @@
+// Copyright (c) 2026 Jacopo Cioni.
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance
+// with the License. You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed
+// on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for
+// the specific language governing permissions and limitations under the License.
+//
+// This file is derived from RKO-LIO (https://github.com/PRBonn/rko_lio), distributed under the following
+// license:
+//
+// MIT License
+//
+// Copyright (c) 2025 Meher V.R. Malladi.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
 #pragma once
 #include "cio_lio_map/bonxai_local_map.hpp"
 #include "cio_lio_map/voxel_cell.hpp"
@@ -6,9 +43,14 @@
 #include "cio_lio_map/util.hpp"
 #include "cio_lio_core/cloud_deskewing.hpp"
 #include "cio_lio_core/imu_preintegration.hpp"
+#include "cio_lio_core/pose_covariance.hpp"
+#include <tbb/task_arena.h>
+#include <condition_variable>
 #include <mutex>
 #include <optional>
-#include <tbb/task_arena.h>
+#include <stdexcept>
+#include <stop_token>
+#include <string>
 namespace cio_lio::core  {
     using cio_lio::map::BonxaiLocalMap;
     using cio_lio::map::CovarianceInformedCell;
@@ -29,155 +71,96 @@ namespace cio_lio::core  {
     using cio_lio::map::Vector3dVector;
     using cio_lio::map::visualizeInformation;
 
-    class LIO {
+    /** Task 95: thrown by preprocess() when its stop token is requested while it waits for align_and_update() of the
+     *  previous scan; the caller is shutting down its pipeline and no frame is returned. */
+    class PreprocessCancelled : public std::runtime_error {
     public:
-    /** Configuration parameters for odometry. */
-    struct Config {
-        /** Enable scan deskewing. */
-        bool deskew = true;
-
-        /** Maximum number of ICP iterations. */
-        size_t max_iterations = 100;
-
-        /** Size of voxel grid (m). */
-        double voxel_size = 1.0;
-
-        /** Size of voxel grid used to downsample the incoming scan (m), independent from the map's own voxel_size. */
-        double scan_voxel_size = 1.0;
-
-        /** Max points per voxel. */
-        unsigned int max_points_per_voxel = 20;
-
-        /** Maximum lidar range (m). */
-        double max_range = 100.0;
-
-        /** Minimum lidar range (m). */
-        double min_range = 1.0;
-
-        /** ICP convergence threshold. */
-        double convergence_criterion = 1e-5;
-
-        /** Follow-up investigation (2026-08-23, user-requested): Levenberg-Marquardt-style fixed
-         *  damping added to H's diagonal before each ICP iteration's solve (H += damping * I), applied
-         *  alongside the RIGHT (body-frame) perturbation Jacobian fix in
-         *  CovarianceInformedCell::get_contribution() -- a plain, unconditional fix for occasional
-         *  poorly-conditioned per-iteration systems (e.g. sparse or nearly-planar correspondence
-         *  sets). Default kept modest since build_icp_linear_system() returns H already normalized
-         *  (averaged) by num_correspondences, not summed -- its diagonal magnitude is a per-point
-         *  scale, not an accumulated-over-many-points one. */
-        double levenberg_marquardt_damping = 20.0;
-
-        /** Max distance for ICP correspondences, as a multiplier of the *effective* ICP resolution
-         *  (effective_scan_voxel_size()) rather than a fixed value in meters. Was a static
-         *  max_correspondence_distance (m) before -- that stayed constant regardless of
-         *  icp_voxel_multiplier/preprocess_voxel_size, so coarsening the ICP resolution (e.g. via
-         *  use_decoupled_downsampling) could shrink this well below the
-         *  actual spacing between ICP keypoints, starving ICP of valid correspondences in
-         *  sparser/open scenes -- observed directly (2026-08-09 InnerCity1/ForestRoad1/Marketplace1
-         *  A/B): fixing the acceptance radius to 0.25 m at icp_voxel_multiplier=4 (effective 1.0 m
-         *  resolution) left Marketplace1's APE at 8.88 m with high run-to-run variance (+-7.14 m);
-         *  scaling the radius to the resolution (1.0 m, i.e. multiplier=1.0) dropped it to 3.41 m
-         *  with far tighter variance, while InnerCity1/ForestRoad1 were unaffected. Default 1.0 (one
-         *  full effective-voxel width). */
-        double max_correspondence_distance_multiplier = 1.0;
-
-        /** Thread count for data association (0 = automatic). */
-        int max_num_threads = 0;
-
-        /** Thread cap for preprocess()'s own parallel work (the decoupled scan indexer, when
-         *  active), isolated into a dedicated tbb::task_arena instead of drawing on the same pool
-         *  align_and_update()'s ICP parallel_reduce uses. 0 (default) disables the dedicated arena
-         *  entirely -- preprocess() runs inline on whatever pool
-         *  tbb::global_control(max_num_threads) already set up process-wide, identical to
-         *  pre-existing behavior.
-         *
-         *  Motivation (glim-inspired, Task 39/40 investigation): under Task 34's two-thread
-         *  pipelining, preprocess() for scan N+1 can run concurrently with align_and_update() for
-         *  scan N on a second thread. Without this flag, both threads' parallel regions draw on the
-         *  *same* max_num_threads-capped TBB pool, so enabling a parallel preprocessing stage lets
-         *  it directly compete with ICP's own parallel_reduce for
-         *  the same worker threads during their overlap window -- measured to cost far more in
-         *  align/ICP time than it saves in preprocess time (see
-         *  reports/phase_timing_benchmark.md's Task 39 "Follow-up"). glim avoids this by giving its
-         *  own preprocessing stage a dedicated, small tbb::task_arena (CloudPreprocessorParams::
-         *  num_threads, default 2), structurally unable to compete with the odometry stage's own
-         *  (OpenMP, separately-pooled) parallelism. Setting this to a small value (e.g. 2-4) mirrors
-         *  that isolation for cio_lio. */
-        int preprocess_num_threads = 0;
-
-        /** Enable initialization phase. */
-        bool initialization_phase = false;
-
-        /** Restrict ICP correspondence search to the query point's own cell instead of the surrounding 27. */
-        bool single_cell_search = true;
-
-        /** Maximum allowed translation delta from the ICP prior before rejecting the update. */
-        double max_pose_delta = 1.0;
-
-        /** Task 30, Option 2: bucket per-point timestamps within this epsilon (s) before computing the
-         *  relative deskewing pose, so the expensive per-point Lie-group exponential map is evaluated
-         *  once per bucket instead of once per point. 0.0 disables bucketing (the original per-point
-         *  behavior). Default 0.001s (Task 32): picked via a 3-way pilot on InnerCity1 comparing 0.0/
-         *  0.001/0.005 on top of deskew-after-downsample (Task 41: the only ordering, no longer a
-         *  choice) -- 0.001 and 0.005 gave essentially the same deskew_time_ms reduction (~1.75ms ->
-         *  ~0.65ms mean) but 0.005 showed roughly double the frame-RPE std (0.019 vs 0.009), so the
-         *  smaller, equally effective value was chosen. */
-        double deskew_time_bucket_eps = 0.001;
-
-        /** Selects ReduceStrategy::FirstWins (keep whichever point is encountered first per voxel)
-         *  instead of ClosestToCenter (keep the point closest to the voxel center) for whichever
-         *  downsampler is actually in use -- the plain hash-map based voxel_down_sample (used when
-         *  use_decoupled_downsampling is off) or the decoupled scan indexer's base pass, both honor
-         *  this flag as of Task 32. FirstWins skips the per-point distance computation entirely,
-         *  and -- since deskewing always happens after downsampling (Task 41: no longer a choice) --
-         *  also avoids relying on "distance to voxel center" computed in the raw, still-skewed scan
-         *  frame, where that distance isn't necessarily meaningful once the surviving point is later
-         *  deskewed (see Task 32's follow-up investigation for the motivating case: this was found
-         *  while explaining why align/ICP time increased after deskew-after-downsample became the
-         *  default). For use_decoupled_downsampling specifically, FirstWins is also recommended for
-         *  a second, independent reason: it composes exactly across the two-level indexer
-         *  (bit-identical to a flat single-pass FirstWins at ICP resolution), while ClosestToCenter
-         *  does not (see DecoupledScanIndexer's class doc comment). */
-        bool use_first_wins_reduce = true;
-
-        /** The finest voxel resolution, at which DecoupledScanIndexer's shared base pass
-         *  (representative-point selection) runs over filtered_frame. Only meaningful when
-         *  use_decoupled_downsampling is set. See effective_scan_voxel_size(). */
-        double preprocess_voxel_size = 1.0;
-
-        /** Only meaningful when use_decoupled_downsampling is set. scan_voxel_size (the ICP
-         *  keypoint downsampling resolution) becomes preprocess_voxel_size * icp_voxel_multiplier.
-         *  Must be a positive integer. See effective_scan_voxel_size(). */
-        int icp_voxel_multiplier = 1;
-
-        /** Task 44: decouples ICP keypoint resolution from map input resolution in the flat
-         *  pipeline. DecoupledScanIndexer runs one shared base pass over filtered_frame at
-         *  preprocess_voxel_size, then a cheap regroup to icp_voxel_multiplier resolution for ICP
-         *  keypoints; the base pass's own (denser) output feeds the map directly, through
-         *  BonxaiLocalMap's existing plain per-point incremental path (map.update()) -- voxel_size
-         *  (the map's own Bonxai grid resolution) stays an independent value, exactly as when this
-         *  flag is off.
-         *
-         *  Why this exists (Task 39-46's investigation): with this flag off, one downsampled point
-         *  stream feeds *both* ICP and the map (scan_voxel_size determines both at once) -- there is
-         *  no way to give the map a genuinely denser input than what ICP consumes without deskewing
-         *  the full raw scan (the cost Task 30 eliminated). BonxaiLocalMap::add_points()'s own
-         *  incremental Welford loop already handles "several points landing in the same map voxel"
-         *  correctly on its own, so no separate Gaussian aggregation step is needed to get that
-         *  benefit, only a denser point *stream* reaching it. Validated (2026-08-09, InnerCity1/
-         *  ForestRoad1/Marketplace1, preprocess_voxel_size=0.25/icp_voxel_multiplier=4): -68%
-         *  cpu_usage_mean vs. the coupled flat pipeline at matching ICP resolution, accuracy within
-         *  noise on two of three bags (see max_correspondence_distance_multiplier's doc comment for
-         *  the one real accuracy fix this mode needed). This is the recommended flat-pipeline
-         *  configuration; default off preserves the simpler single-resolution pipeline for anyone
-         *  not tuning for this trade-off. */
-        bool use_decoupled_downsampling = false;
+        using std::runtime_error::runtime_error;
     };
+
+    /** Configuration of the odometry: the 31 settable parameters (TASK.md Tasks 91, 97). What each one does, its level
+     *  (platform, tuning, expert, experimental) and its admitted range are in lio_config_fields.hpp, the one table
+     *  the ROS node, the bench, the JSON dump and the Python bindings are generated from. Task 91 removed 26 options
+     *  that the standard configuration fixed; their values are now constants in lio.cpp. Task 93: one type for every
+     *  cell type (BasicLIO<CellType>::Config, LIO::Config), so that the parameter table and the names stay one;
+     *  the cell's own parameters are built from it by CellConfigFor<CellType>. */
+    struct LIOConfig {
+        // Task 92: the defaults are the standard configuration (T86, TASK.md Tasks 83-86, validated on the Odyssey and
+        // Newer College benchmarks); a platform file sets only the platform level (config/platform_template.yaml).
+        // --- platform: set by the sensor and the vehicle ---
+        bool deskew = true;
+        double min_range = 1.0;
+        double max_range = 100.0;
+        bool initialization_phase = true;  // the platform starts at rest (Task 96: a moving start biases the IMU)
+        int max_num_threads = 2;           // Task 36
+        double imu_gyro_noise_density = 3.5e-5;
+        double imu_acc_noise_density = 2.0e-3;
+        double imu_gyro_bias_sigma = 1.3e-3;
+        // --- tuning: resolution, safety valve, cost ---
+        double voxel_size = 0.5;
+        double preprocess_voxel_size = 0.25;  // Task 44: map input; ICP keypoints at 0.25 * 4 = 1 m
+        int icp_voxel_multiplier = 4;
+        double max_pose_delta = 1.0;
+        double convergence_criterion = 1e-4;  // Task 59
+        bool pose_cov = true;                 // Tasks 65-74: never changes the trajectory
+        // --- expert: cell model, map viewpoint gate, pose covariance model ---
+        double residual_sigma = 0.01;
+        double quad_n_cls = 0.03;
+        double quad_n_ratio = 20.0;  // Task 85
+        double quad_n_robust = 3.0;
+        int map_min_scans = 5;
+        double map_update_min_translation = 0.20;  // Task 83 viewpoint gate (G20)
+        double map_update_min_rotation = 2.0;
+        double pose_cov_sigma = 0.05;
+        double pose_cov_dt_sigma = 0.003;
+        // --- experimental: off in the standard, or read only by the bench ---
+        double velocity_filter_gain = 1.0;
+        bool map_young_cell_fallback = false;
+        int pose_cov_window_short = 10;
+        int pose_cov_window_long = 50;
+        double pose_cov_drift_trans = 1.0e-3;  // Task 75, measured on Odyssey
+        double pose_cov_drift_roll = 0.0;
+        double pose_cov_drift_pitch = 2.618e-5;
+        double pose_cov_drift_yaw = 0.0;
+
+        /** Throws std::invalid_argument, naming the parameter and its value, if a field is outside the range of
+         *  lio_config_fields.hpp or the fields contradict each other (min_range >= max_range). LIO's constructor
+         *  calls it. */
+        void validate() const;
+    };
+
+    /** Task 93: the model parameters of a cell type, CellType::ModelConfig, built from the odometry configuration. A
+     *  new cell type specializes it (its parameters then also need fields in LIOConfig and rows in
+     *  lio_config_fields.hpp, so that the node, the bench and Python know them). */
+    template <typename CellType>
+    struct CellConfigFor;
+
+    template <>
+    struct CellConfigFor<CovarianceInformedCell> {
+        static cio_lio::map::CellModelConfig make(const LIOConfig& config);
+    };
+
+    /** The LiDAR-inertial odometry, on a map of CellType cells (TASK.md Task 93): the cell computes its own
+     *  contribution to the ICP (cio_lio_map/voxel_cell.hpp). The member definitions are in lio.cpp, with an explicit
+     *  instantiation for each supported cell type (today CovarianceInformedCell, the LIO alias below); a new cell type
+     *  is one more line there, plus one in bonxai_local_map.cpp for its map. The pose covariance (config.pose_cov)
+     *  needs the CovarianceInformedCell interface. */
+    template <cio_lio::map::VoxelCellType CellType>
+    class BasicLIO {
+    public:
+    /** The odometry configuration, shared by every cell type (LIOConfig above). */
+    using Config = LIOConfig;
+    /** The map's cell type. */
+    using Cell = CellType;
     /** Configuration parameters. */
   Config config;
 
+  /** Diagnostics only (cio_lio_bench pose_cov_debug:=): the pose covariance also computes H0 without the robust
+   *  weight and times the drift windows (last_pose_cov). The covariance itself does not change. */
+  bool pose_cov_diagnostics = false;
+
   /** Local map. */
-  BonxaiLocalMap<CovarianceInformedCell> map;
+  BonxaiLocalMap<CellType> map;
 
   /** Current LiDAR state estimate. */
   State lidar_state;
@@ -192,19 +175,30 @@ namespace cio_lio::core  {
     bool bootstrap = false;
     Nsec current_lidar_time{0};
     Sophus::SE3d initial_guess;
-    /** Full-resolution (clipped, deskewed) scan; always returned to the caller as the deskewed/clipped
-     *  frame. Under use_decoupled_downsampling, this is DecoupledScanIndexer's denser base-pass output
-     *  (fine_points), fed to the map directly; otherwise it's identical to keypoints (Task 41:
-     *  deskew-after-downsample is the only ordering, so there's only ever one resolution on that path). */
+    /** DecoupledScanIndexer's base-pass output (fine_points, one deskewed point per preprocess voxel), returned to
+     *  the caller as the deskewed/clipped frame and fed to the map. */
     Vector3dVector filtered_frame;
-    /** ICP correspondence-search keypoints. */
+    /** ICP correspondence-search keypoints (the base pass regrouped at preprocess_voxel_size * icp_voxel_multiplier). */
     Vector3dVector keypoints;
+    /** Pose covariance L1 (config.pose_cov): time of each keypoint relative to the end of the scan [s, <= 0], and
+     *  what the deskew used from the IMU. */
+    std::vector<double> keypoint_times;
+    ScanImuStatistics imu_statistics;
+    /** Task 83: IMU-integrated velocity at the end of the interval minus the mean velocity of the same IMU
+     *  prediction, in the convention of State::velocity (the state keeps the end-of-interval velocity). */
+    Eigen::Vector3d velocity_end_offset = Eigen::Vector3d::Zero();
+    /** Task 87 (config.velocity_filter_gain): the IMU prediction of the state velocity for this interval, in the
+     *  convention of State::velocity; meaningful only if has_velocity_prediction (not on the initialization scan). */
+    Eigen::Vector3d velocity_prediction = Eigen::Vector3d::Zero();
+    bool has_velocity_prediction = false;
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
     double preprocess_time_ms = 0.0;
     double clip_time_ms = 0.0;
     double deskew_time_ms = 0.0;
     double downsample_time_ms = 0.0;
     double decoupled_preprocess_time_ms = 0.0;
+    double map_deskew_time_ms = 0.0;
+    cio_lio::map::DecoupledPreprocessResult::Timing decoupled_timing;
 #endif
   };
 
@@ -230,10 +224,9 @@ namespace cio_lio::core  {
     /** Wall-clock time spent updating the persistent map (add_points + remove_points_far_from_location +
      *  periodic release_unused_memory), i.e. the map.update() call after ICP. Investigation-only. */
     double map_update_time_ms = 0.0;
-    /** Wall-clock time spent in DecoupledScanIndexer::compute() (base pass + ICP regroup), only
-     *  non-zero when config.use_decoupled_downsampling is set -- otherwise 0.0. Replaces
-     *  downsample_time_ms on that path (stays 0.0 then, since downsample_scan() doesn't run).
-     *  Investigation-only. */
+    /** Wall-clock time spent in DecoupledScanIndexer::compute() (base pass, deskew of the representatives, ICP
+     *  regroup). Since Task 91 it is the only preprocessing path, so deskew_time_ms and downsample_time_ms stay 0.0
+     *  (kept for the bench's CSV columns). Investigation-only. */
     double decoupled_preprocess_time_ms = 0.0;
     /** Task 44: how many points actually reached ICP this scan (pre.keypoints.size()) / how many
      *  reached the map (pre.filtered_frame.size()) -- directly comparable to glim's fixed
@@ -241,10 +234,35 @@ namespace cio_lio::core  {
      *  Published as plain counts (via Float64, like every other debug topic), not a rate. */
     double keypoints_count = 0.0;
     double filtered_frame_count = 0.0;
+    /** Task 58: deskew of every clipped point for the map (the map_all_points option, removed in Task 91): 0.0,
+     *  kept for the bench's CSV columns. */
+    double map_deskew_time_ms = 0.0;
+    /** Task 58: ICP iterations this scan. */
+    int icp_iterations = 0;
+    /** Task 58: phase timing of map.update() (BonxaiLocalMap::lastUpdateTiming()) and map size after it. */
+    cio_lio::map::MapUpdateTiming map_timing;
+    double map_cell_count = 0.0;
+    /** Task 58: steps of DecoupledScanIndexer::compute() (decoupled path only). */
+    cio_lio::map::DecoupledPreprocessResult::Timing decoupled_timing;
   };
 
   std::optional<ICPDebugInfo> last_debug_info;
 #endif
+
+  /** Pose covariance terms of the last scan (config.pose_cov). valid is false when the scan was not registered;
+   *  lidar_state.pose_covariance then holds POSE_COV_CAP * I (lio.cpp). */
+  PoseCovarianceTerms last_pose_cov;
+
+  /** Task 80, diagnostics (cio_lio_bench map_poses:=): when set, the next map update inserts the scan at this pose
+   *  instead of the estimated one, and clears it; it is cleared after every scan, whether the map was updated or
+   *  not. The estimate, its prediction and the ICP are unchanged, so the map can be built from ground truth while the
+   *  LIO keeps estimating (an "oracle" map that does not drift). Empty by default. Single-threaded use only: set it
+   *  before register_scan(), with no preprocess() of a later scan running concurrently. */
+  std::optional<Sophus::SE3d> map_pose_override;
+
+  /** Task 83, diagnostics: whether the last scan entered the map (false for a scan held back by
+   *  map_update_min_translation / map_update_min_rotation or not registered). */
+  bool last_scan_mapped = false;
 
   /** IMU bias estimates when initialization is enabled. */
   ImuBias imu_bias;
@@ -252,10 +270,22 @@ namespace cio_lio::core  {
   /** IMU measurement statistics since last LiDAR frame. */
   IntervalStats interval_stats;
 
-  explicit LIO(const Config& config_);
+  explicit BasicLIO(const Config& config_);
 
   /** Add an IMU measurement expressed in the base frame. */
   void add_imu_measurement(const ImuControl& base_imu);
+  /** Start-up attitude and body-frame velocity for a sequence that does not begin at rest; only
+   *  effective before the first LiDAR scan. */
+  void setInitialState(const Sophus::SO3d& attitude, const Eigen::Vector3d& velocity_body);
+
+  /** Diagnostics only (ThreadedNode's stall watchdog): whether the internal state mutex could be taken right
+   *  now. Uses try_lock, so it never blocks; the answer may be stale by the time it is read. */
+  bool stateMutexFree();
+  /** Diagnostics only: the state mutex's address, to match it against the futex a blocked thread waits on. */
+  const void* stateMutexAddress() const { return &_state_mutex; }
+
+  /** Task 93: threads of this instance's TBB arena (config.max_num_threads, or TBB's default for 0). */
+  int threadCount() const { return m_arena.max_concurrency(); }
 
   /**
    * Add an IMU measurement expressed in the IMU frame and transform it
@@ -292,16 +322,25 @@ namespace cio_lio::core  {
    * bootstrap itself commits. Exists so a caller (e.g. cio_lio_ros::ThreadedNode) can run this on a dedicated
    * worker thread decoupled from align_and_update().
    *
-   * Concurrency contract: safe to call preprocess() for scan N+1 concurrently with align_and_update() for scan N
-   * from a *different* thread. Not safe to call preprocess() concurrently with itself, or align_and_update()
-   * concurrently with itself -- each phase must still be invoked strictly in scan order by a single caller
-   * (thread). register_scan() below calls both phases back-to-back on one thread, so it remains fully safe for
-   * any single-threaded/synchronous caller (tests, offline determinism, online_imu_rate_node).
+   * Concurrency contract: preprocess() for scan N+1 may be called from a *different* thread while
+   * align_and_update() for scan N runs. It then waits until align_and_update() has committed the state of scan N
+   * (before that scan's map update), so it always starts from the state of scan N, exactly as register_scan() would
+   * (Task 95: without the wait it started from the state of N-1 with only the IMU samples of N..N+1, which made the
+   * offline node diverge). What still overlaps is the clip/downsample/deskew of N+1 with the map update of N. Not
+   * safe to call preprocess() concurrently with itself, or align_and_update() concurrently with itself -- each
+   * phase must still be invoked strictly in scan order by a single caller (thread), and every frame preprocess()
+   * returns must reach align_and_update(): a second preprocess() on the same thread before that would wait forever.
+   * register_scan() below calls both phases back-to-back on one thread, so it never waits (tests, the bench,
+   * online_imu_rate_node).
    * @param scan Input raw point cloud.
    * @param timestamps Absolute timestamps corresponding to each scan point.
+   * @param stop Ends the wait for the previous scan's commit: preprocess() then throws PreprocessCancelled. A
+   *             pipelined caller passes its worker thread's stop token, so that it can shut down while a frame it
+   *             already handed over will never be aligned.
    * @return Preprocessed frame to pass to align_and_update().
    */
-  PreprocessedFrame preprocess(const Vector3dVector& scan, const TimestampVector& timestamps);
+  PreprocessedFrame preprocess(const Vector3dVector& scan, const TimestampVector& timestamps,
+                               const std::stop_token& stop = {});
 
   /**
    * Task 34: second half of register_scan() -- ICP alignment against the current map (skipped if the map is
@@ -350,12 +389,32 @@ private:
    *  phase that touches it, so no new synchronization is needed there beyond BaseNode::local_map_mutex. */
   std::mutex _state_mutex;
 
+  /** Task 95: true from preprocess() returning a (non-bootstrap) frame until align_and_update() of that frame commits
+   *  its state (or leaves before the commit, on an exception). The next preprocess() waits on m_commit_condition
+   *  while it is set. Both guarded by _state_mutex. */
+  bool m_frame_in_flight{false};
+  std::condition_variable_any m_commit_condition;
+  /** Task 95: clears m_frame_in_flight and wakes a preprocess() waiting for it. */
+  void releaseFrame();
+
+  /** Pose covariance L5 (Task 72): drift windows over the last pose_cov_window_short / _long scans, fed with
+   *  lidar_state.pose_covariance under _state_mutex; off (D = 0) unless pose_cov. */
+  PoseCovWindow m_drift_short;
+  PoseCovWindow m_drift_long;
+  /** Pose covariance I3 (Task 73): the cell of each keypoint in the ICP's last iteration, reused by the covariance
+   *  pass instead of a new search; kept as a member so its storage is reused. */
+  std::vector<const CellType*> m_icp_cells;
+  /** Task 83: map pose of the last scan that entered the map, for the viewpoint gate. */
+  std::optional<Sophus::SE3d> m_last_map_pose;
+  /** Task 83: whether a scan registered at map_pose enters the map under the viewpoint gate. */
+  bool newViewpoint(const Sophus::SE3d& map_pose) const;
+
   /** Task 45: raw IMU samples accumulated since the last LiDAR scan, populated by
    *  add_imu_measurement() alongside interval_stats, replayed by integrate_dense() in
    *  preprocess() to build the dense IMU-rate trajectory for the initial guess and
    *  deskewing. Reset alongside interval_stats at the same point in preprocess(). Never
    *  touched concurrently -- preprocess() is documented as unsafe to call concurrently
-   *  with itself, so this persistent scratch member (like _decoupled_indexer below)
+   *  with itself, so this persistent scratch member (like m_decoupled_indexer below)
    *  needs no separate synchronization beyond that existing contract. */
   ImuSampleBuffer imu_sample_buffer;
 
@@ -365,22 +424,24 @@ private:
    *  imu_sample_buffer above. */
   DenseTrajectoryBuffer dense_traj_buffer;
 
-  /** Only constructed when config.use_decoupled_downsampling is set. Owns its own reusable scratch
-   *  buffers, so it must persist across calls rather than being constructed per-scan. */
-  std::optional<DecoupledScanIndexer> _decoupled_indexer;
+  /** The scan preprocessing (base pass at preprocess_voxel_size, deskew, ICP regroup). Owns its own reusable
+   *  scratch buffers, so it must persist across calls rather than being constructed per-scan. */
+  DecoupledScanIndexer m_decoupled_indexer;
 
-  /** Only constructed when config.preprocess_num_threads > 0 -- see that field's doc comment.
-   *  preprocess()'s entire body executes inside this arena's execute() when present, isolating its
-   *  own parallel work from the pool align_and_update()'s ICP parallel_reduce draws on. */
-  std::optional<tbb::task_arena> _preprocess_arena;
+  /** Task 93: this instance's TBB arena, config.max_num_threads wide (0: TBB's default). The ICP, the pose covariance
+   *  and the map update run in it, so two LIO in one process each keep their own thread count (it used to be a
+   *  process-wide tbb::global_control set by the first instance). */
+  tbb::task_arena m_arena;
     };
 
-  /** Returns config.voxel_size, unconditionally -- the map's own Bonxai grid resolution is always
-   *  an independent value, regardless of use_decoupled_downsampling. Used at map construction time
-   *  (LIO::LIO()), the only call site that reads voxel_size. */
-  double effective_voxel_size(const LIO::Config& config);
+  extern template class BasicLIO<CovarianceInformedCell>;
+  /** The odometry with the map A cells, the one cio_lio ships (node, bench, Python). */
+  using LIO = BasicLIO<CovarianceInformedCell>;
 
-  /** Returns config.scan_voxel_size unchanged when config.use_decoupled_downsampling is false;
-   *  otherwise returns config.preprocess_voxel_size * config.icp_voxel_multiplier. */
-  double effective_scan_voxel_size(const LIO::Config& config);
+  /** The map's own Bonxai grid resolution: config.voxel_size. Used at map construction time (LIO::LIO()). */
+  double effective_voxel_size(const LIOConfig& config);
+
+  /** The ICP keypoint resolution, config.preprocess_voxel_size * config.icp_voxel_multiplier; also the largest
+   *  correspondence distance of the ICP. */
+  double effective_scan_voxel_size(const LIOConfig& config);
 } // namespace cio_lio::core

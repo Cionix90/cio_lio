@@ -1,67 +1,30 @@
-RKO-LIO - LiDAR-Inertial Odometry
+CIO-LIO - LiDAR-Inertial Odometry
 =================================
 
 .. raw:: html
 
   <div>
     <p>
-      <a href="https://doi.org/10.1109/LRA.2026.3685966"><img src="https://img.shields.io/badge/IEEE_RA--L-10.1109%2FLRA.2026.3685966-00629B.svg" alt="IEEE RA-L badge" /></a>
-      <a href="https://arxiv.org/abs/2509.06593"><img src="https://img.shields.io/badge/arXiv-2509.06593-b31b1b.svg" alt="arXiv badge" /></a>
-      <a href="/LICENSE"><img src="https://img.shields.io/github/license/PRBonn/rko_lio" alt="GitHub License" /></a>
-      <a href="/"><img src="https://img.shields.io/github/last-commit/PRBonn/rko_lio" alt="GitHub Last Commit" /></a>
-      <a href="https://pypi.org/project/rko-lio/"><img src="https://img.shields.io/pypi/v/rko_lio?color=blue" alt="PyPI version" /></a>
+      <a href="/LICENSE"><img src="https://img.shields.io/github/license/Cionix90/cio_lio" alt="GitHub License" /></a>
+      <a href="/"><img src="https://img.shields.io/github/last-commit/Cionix90/cio_lio" alt="GitHub Last Commit" /></a>
     </p>
   </div>
 
-.. figure:: ./_static/example_multiple_platforms_shadow.png
-   :alt: Visualization of odometry system running on data from four different platforms in four different environments
-   :align: center
-   :figwidth: 100%
+CIO-LIO is a LiDAR-inertial odometry system, a fork of `RKO-LIO <https://github.com/PRBonn/rko_lio>`_ with a
+covariance-aware voxel map built on `Bonxai <https://github.com/facontidavide/Bonxai>`_:
 
-   *Four different platforms, four different environments, one odometry system*
+- **The cell model.** With enough scans, each map cell is a plane or a gaussian of its points. The ICP asks each cell
+  for its own contribution to the linear system: point-to-plane or Mahalanobis distance, with a Geman-McClure weight.
+- **Pose covariance.** Every scan also gets a pose covariance, published with the odometry.
+- **Configuration.** The defaults are the standard configuration, validated on the Odyssey and Newer College
+  benchmarks; a new platform sets only its topics, frames, extrinsics and range limits.
 
+You can use CIO-LIO in two ways:
 
-RKO-LIO is a LiDAR-inertial odometry system that is by design simple to deploy on different sensor configurations and robotic platforms with as minimal a change in configuration as necessary.
-
-There is no restriction on which LiDAR you can use, and you can do so without changing any config (I've tested Velodyne, Ouster, Hesai, Livox, Robosense, Aeva sensors).
-For using an IMU, I require only the accelerometer and gyroscope readings, the bare minimum.
-You don't need to look up manufacturer spec sheets to provide noise specifications, etc.
-
-All you need to provide is the extrinsic transformation between the IMU and LiDAR and you can start using the system for your LiDAR-inertial odometry needs!
-
-.. note::
-   This documentation is still under construction. If you see something you can improve, I'd greatly appreciate any help. Please make an issue or a PR on `GitHub <https://github.com/PRBonn/rko_lio>`__!
-
-You can use RKO-LIO in two ways:
-
-1. **Online**, on a robot, via the :doc:`ROS package <pages/ros>`. This is the recommended path. The ROS wrapper handles incoming data streams more efficiently than the Python pipeline and also has an offline mode that drains a rosbag at full speed.
-2. **Offline**, on pre-recorded data, via the :doc:`Python package <pages/python>`. Convenient for quick experiments and analysis.
-
-For a short demo, see this video:
-
-.. figure:: ./_static/odometry_video_thumbnail.png
-   :target: https://www.youtube.com/watch?v=NNpzXdf9XmU
-
-
-Citation
-^^^^^^^^
-
-If you use this work, please leave a star ⭐ on our `GitHub repository <https://github.com/PRBonn/rko_lio>`_ and consider citing our paper (`RA-L <https://doi.org/10.1109/LRA.2026.3685966>`_ | `arXiv <https://arxiv.org/abs/2509.06593>`_):
-
-.. code-block:: bibtex
-
-  @article{malladi2026ral,
-    author      = {M.V.R. Malladi and T. Guadagnino and L. Lobefaro and C. Stachniss},
-    title       = {A Robust Approach for LiDAR-Inertial Odometry Without Sensor-Specific Modeling},
-    journal     = {IEEE Robotics and Automation Letters},
-    year        = {2026},
-    volume      = {11},
-    number      = {6},
-    pages       = {7420--7427},
-    doi         = {10.1109/LRA.2026.3685966},
-  }
-
-The :doc:`paper supplementary material <suppl>` page collects extra figures and explanations pertaining to the same paper.
+1. **Online**, on a robot, via the :doc:`ROS package <pages/ros>`. This is the recommended path; it also has an offline
+   mode that drains a rosbag at full speed.
+2. **Offline**, on recorded data, via the :doc:`Python package <pages/python>`. Convenient for quick experiments and
+   analysis.
 
 .. toctree::
    :maxdepth: 1
@@ -71,6 +34,7 @@ The :doc:`paper supplementary material <suppl>` page collects extra figures and 
    Data <pages/data>
    ROS <pages/ros>
    Python <pages/python>
-   Configuring rko_lio <pages/config>
+   Configuring cio_lio <pages/config>
+   Benchmark <pages/benchmark>
    Changelog <pages/changelog_literal>
    License <__LICENSE>

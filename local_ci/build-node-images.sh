@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Jacopo Cioni.
+# SPDX-License-Identifier: Apache-2.0
+#
 # Builds Node-enabled variants of the osrf/ros:*-desktop images used by
 # ros_build.yaml's matrix, tagged for use by ros_build.local.yaml under `act`.
 # See ../docs/local_ci.md.

@@ -1,26 +1,39 @@
-/*
- * MIT License
- *
- * Copyright (c) 2025 Jacopo Cioni.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- */
+// Copyright (c) 2026 Jacopo Cioni.
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance
+// with the License. You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed
+// on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for
+// the specific language governing permissions and limitations under the License.
+//
+// This file is derived from RKO-LIO (https://github.com/PRBonn/rko_lio), distributed under the following
+// license:
+//
+// MIT License
+//
+// Copyright (c) 2025 Meher V.R. Malladi.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
 
 #pragma once
 #include "cio_lio_core/lio.hpp"
@@ -33,6 +46,7 @@
 #include <rclcpp/publisher.hpp>
 #include <string>
 #include <string_view>
+#include <vector>
 #include <thread>
 #include <tuple>
 // ros
@@ -55,6 +69,15 @@ namespace cio_lio::ros {
 // Shared helper used by both the threaded and sequential nodes.
 core::ImuControl imu_msg_to_imu_data(const sensor_msgs::msg::Imu& imu_msg);
 
+/** Task 91: the parameters of the nodes themselves (topics, frames, extrinsics, publishing, logging), i.e. every
+ *  parameter that is not a LIO::Config field (those are in cio_lio_core/lio_config_fields.hpp). The bench ignores them
+ *  in a preset; BaseNode::checkParameterOverrides() warns if a node declares one that is missing here. */
+const std::vector<std::string>& nodeParameterNames();
+
+/** Task 91: keys a cio_lio YAML may hold for the launch file rather than the node (mode, rviz, namespace,
+ *  remappings, ...), and the output-topic parameters the launch file turns into remappings. */
+const std::vector<std::string>& launchConfigKeys();
+
 class BaseNode {
 public:
   rclcpp::Node::SharedPtr node;
@@ -67,11 +90,17 @@ public:
   std::string lidar_frame = ""; // default: get from the first lidar message
   std::string base_frame;
   std::string odom_frame = "odom";
-  std::string odom_topic = "cio_lio/odom";
-  std::string map_topic = "cio_lio/local_map";
-  std::string deskewed_scan_topic = "cio_lio/frame";
+  // Task 91: the output topics have fixed relative names (cio_lio/odom, cio_lio/local_map, cio_lio/frame,
+  // cio_lio/markers, ...), changed with ROS remapping instead of parameters.
 
   bool dump_results = false;
+  // Ground-truth PoseStamped topic used once at start-up (init_v_truth); empty = static start-up.
+  std::string init_truth_topic;
+  // LiDAR subscription reliability (TASK.md, Task 61). Best effort (default) matches any publisher, including
+  // live drivers that publish best effort, but never asks for a lost UDP fragment of a large cloud again;
+  // reliable recovers them, and only matches reliable publishers (e.g. ros2 bag play).
+  bool m_lidar_reliable_qos = false;
+  rclcpp::QoS lidarQos() const;
   std::string results_dir = "results";
   std::string run_name = "cio_lio_run";
 
@@ -106,8 +135,7 @@ public:
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_downsample_time_publisher;
   // Investigation-only: cost of map.update() after ICP.
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_map_update_time_publisher;
-  // Investigation-only: cost of DecoupledScanIndexer::compute(), only non-zero when
-  // use_decoupled_downsampling is set -- see ICPDebugInfo::decoupled_preprocess_time_ms.
+  // Investigation-only: cost of DecoupledScanIndexer::compute() -- see ICPDebugInfo::decoupled_preprocess_time_ms.
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr debug_decoupled_preprocess_time_publisher;
   // Investigation-only, Task 44: how many points actually reach ICP/the map per scan -- directly
   // comparable to glim's fixed random_downsample_target budget (see ICPDebugInfo's fields).
@@ -128,6 +156,12 @@ public:
 
   void parse_cli_extrinsics();
   bool check_and_set_extrinsics();
+
+  /** Task 91: called by every concrete node once all its parameters are declared. A parameter given to the node
+   *  (YAML, launch, command line) that it does not declare is an error, naming it, instead of being silently ignored;
+   *  a LIO option removed in Task 91 is accepted, with a warning, only with the value the odometry now always uses
+   *  (core::REMOVED_CONFIG_FIELDS). Also warns if the node declares a parameter missing from nodeParameterNames(). */
+  void checkParameterOverrides() const;
 
   // Parse the message's frame_id into target_frame on first sight, throw if neither header nor static extrinsics
   // are usable, and report whether extrinsics are now set. Extrinsics are assumed static; if they change, switch

@@ -1,26 +1,14 @@
-/*
- * MIT License
- *
- * Copyright (c) 2025 Jacopo Cioni.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- */
+// Copyright (c) 2026 Jacopo Cioni.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance
+// with the License. You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed
+// on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for
+// the specific language governing permissions and limitations under the License.
 
 #include "cio_lio_core/imu_preintegration.hpp"
 
@@ -72,10 +60,14 @@ PredictedState predict_absolute(const Sophus::SE3d& state_i_pose, const Eigen::V
 
 void integrate_dense(const ImuSampleBuffer& samples, const Sophus::SE3d& state_i_pose,
                      const Eigen::Vector3d& state_i_velocity, const Nsec& state_i_time, const Nsec& target_time,
-                     const ImuBias& bias, const Eigen::Vector3d& gravity_vec, DenseTrajectoryBuffer& out) {
+                     const ImuBias& bias, const Eigen::Vector3d& gravity_vec, DenseTrajectoryBuffer& out,
+                     Eigen::Vector3d* end_velocity) {
   out.reset();
   const double t0 = to_seconds(state_i_time);
   out.push_back(t0, state_i_pose);
+  if (end_velocity != nullptr) {
+    *end_velocity = state_i_velocity;
+  }
 
   ImuPreintegratedDelta delta;
   double last_t = t0;
@@ -94,6 +86,9 @@ void integrate_dense(const ImuSampleBuffer& samples, const Sophus::SE3d& state_i
     integrate_step(delta, sample.acceleration, sample.angular_velocity, bias, dt);
     const PredictedState predicted = predict_absolute(state_i_pose, state_i_velocity, delta, gravity_vec, t - t0);
     out.push_back(t, predicted.pose);
+    if (end_velocity != nullptr) {
+      *end_velocity = predicted.velocity;
+    }
     last_t = t;
     last_accel = sample.acceleration;
     last_gyro = sample.angular_velocity;
@@ -117,6 +112,9 @@ void integrate_dense(const ImuSampleBuffer& samples, const Sophus::SE3d& state_i
     const PredictedState predicted =
         predict_absolute(state_i_pose, state_i_velocity, delta, gravity_vec, t_target - t0);
     out.push_back(t_target, predicted.pose);
+    if (end_velocity != nullptr) {
+      *end_velocity = predicted.velocity;
+    }
   }
 }
 

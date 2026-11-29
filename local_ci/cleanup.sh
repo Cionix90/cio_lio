@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Jacopo Cioni.
+# SPDX-License-Identifier: Apache-2.0
+#
 # Removes ALL local Docker containers and images -- not just this project's.
 # `act` runs against several multi-GB images (osrf/ros:*-desktop,
 # catthehacker/ubuntu:full-*, the local_ci/-built Node variants), so this is

@@ -1,65 +1,111 @@
-/*
- * MIT License
- *
- * Copyright (c) 2025 Jacopo Cioni.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- */
+// Copyright (c) 2026 Jacopo Cioni.
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance
+// with the License. You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed
+// on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for
+// the specific language governing permissions and limitations under the License.
+//
+// This file is derived from RKO-LIO (https://github.com/PRBonn/rko_lio), distributed under the following
+// license:
+//
+// MIT License
+//
+// Copyright (c) 2025 Meher V.R. Malladi.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
 
 #include "cio_lio_ros/base_node.hpp"
 #include "cio_lio_map/bonxai_local_map.hpp"
+#include "cio_lio_core/lio_config_fields.hpp"
 #include "cio_lio_core/process_timestamps.hpp"
 #include "cio_lio_ros/utils/utils.hpp"
 #include <cio_lio_msgs/msg/voxel_covariance.hpp>
 #include "cio_lio_msgs/msg/map.hpp"
+#include <rcl_interfaces/msg/parameter_descriptor.hpp>
 // other
+#include <algorithm>
+#include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <sstream>
 #include <stdexcept>
+#include <type_traits>
 
 namespace {
 using namespace std::literals;
-} // namespace
+using cio_lio::core::ConfigField;
+using cio_lio::core::LIO;
 
-namespace cio_lio::core {
-// necessary for serializing the config, including the namespacing
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LIO::Config,
-                                   deskew,
-                                   max_iterations,
-                                   voxel_size,
-                                   scan_voxel_size,
-                                   max_points_per_voxel,
-                                   max_range,
-                                   min_range,
-                                   convergence_criterion,
-                                   max_correspondence_distance_multiplier,
-                                   max_num_threads,
-                                   initialization_phase,
-                                   single_cell_search,
-                                   max_pose_delta,
-                                   deskew_time_bucket_eps,
-                                   use_first_wins_reduce,
-                                   preprocess_voxel_size,
-                                   icp_voxel_multiplier,
-                                   use_decoupled_downsampling)
-} // namespace cio_lio::core
+// Task 91: one LIO::Config field as a ROS parameter, from the table of lio_config_fields.hpp. Its description, level
+// and range go into the descriptor (ros2 param describe <node> <name>); read-only, since the odometry reads it once at
+// start-up. ROS rejects a value outside the range at declaration, naming the parameter.
+template <typename T>
+void declareConfigField(rclcpp::Node& node, const ConfigField<T>& field, LIO::Config& config) {
+  const std::string name(field.name);
+  rcl_interfaces::msg::ParameterDescriptor descriptor;
+  descriptor.description =
+      std::string(field.description) + " [" + std::string(cio_lio::core::toString(field.level)) + "]";
+  descriptor.read_only = true;
+  T& value = config.*field.member;
+  if constexpr (std::is_same_v<T, bool>) {
+    value = node.declare_parameter<bool>(name, value, descriptor);
+  } else if constexpr (std::is_same_v<T, int>) {
+    rcl_interfaces::msg::IntegerRange range;
+    range.from_value = field.min;
+    range.to_value = field.max;
+    range.step = 1;
+    descriptor.integer_range.push_back(range);
+    value = static_cast<int>(node.declare_parameter<std::int64_t>(name, value, descriptor));
+  } else {
+    rcl_interfaces::msg::FloatingPointRange range;
+    range.from_value = field.min;
+    range.to_value = field.max;
+    range.step = 0.0;
+    descriptor.floating_point_range.push_back(range);
+    // An integer given for a double (max_range: 100 in a YAML, max_range:=100 on the command line) means that double:
+    // declare with it, instead of failing on the parameter type.
+    const auto& overrides = node.get_node_parameters_interface()->get_parameter_overrides();
+    const auto override_it = overrides.find(name);
+    if (override_it != overrides.end() &&
+        override_it->second.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
+      const auto as_double = static_cast<double>(override_it->second.get<std::int64_t>());
+      value = node.declare_parameter<double>(name, as_double, descriptor, /*ignore_override=*/true);
+    } else {
+      value = node.declare_parameter<double>(name, value, descriptor);
+    }
+  }
+}
+
+// The config.json of dump_results: every field of the table, by name.
+nlohmann::json configToJson(const LIO::Config& config) {
+  nlohmann::json json = nlohmann::json::object();
+  cio_lio::core::visitConfigFields(
+      [&](const auto& field) { json[std::string(field.name)] = config.*field.member; });
+  return json;
+}
+} // namespace
 
 namespace cio_lio::ros {
 
@@ -79,7 +125,6 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   imu_frame = node->declare_parameter<std::string>("imu_frame", imu_frame);
   lidar_frame = node->declare_parameter<std::string>("lidar_frame", lidar_frame);
   odom_frame = node->declare_parameter<std::string>("odom_frame", odom_frame);
-  odom_topic = node->declare_parameter<std::string>("odom_topic", odom_topic);
 
   // tf
   invert_odom_tf = node->declare_parameter<bool>("invert_odom_tf", invert_odom_tf);
@@ -89,7 +134,7 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
 
   // publishing
   const rclcpp::QoS publisher_qos((rclcpp::SystemDefaultsQoS().keep_last(1).durability_volatile()));
-  odom_publisher = node->create_publisher<nav_msgs::msg::Odometry>(odom_topic, publisher_qos);
+  odom_publisher = node->create_publisher<nav_msgs::msg::Odometry>("cio_lio/odom", publisher_qos);
 #ifdef CIO_LIO_ENABLE_DEBUG_TOPICS
   debug_initial_guess_publisher = node->create_publisher<nav_msgs::msg::Odometry>("cio_lio/debug/initial_guess", publisher_qos);
   debug_optimized_pose_publisher = node->create_publisher<nav_msgs::msg::Odometry>("cio_lio/debug/optimized_pose", publisher_qos);
@@ -113,55 +158,30 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
 
   publish_deskewed_scan = node->declare_parameter<bool>("publish_deskewed_scan", publish_deskewed_scan);
   if (publish_deskewed_scan) {
-    deskewed_scan_topic = node->declare_parameter<std::string>("deskewed_scan_topic", deskewed_scan_topic);
-    frame_publisher = node->create_publisher<sensor_msgs::msg::PointCloud2>(deskewed_scan_topic, publisher_qos);
+    frame_publisher = node->create_publisher<sensor_msgs::msg::PointCloud2>("cio_lio/frame", publisher_qos);
   }
 
   publish_local_map = node->declare_parameter<bool>("publish_local_map", publish_local_map);
+  // Declared even without publish_local_map, so that a configuration setting it is never an unknown parameter.
+  const double publish_map_after_seconds =
+      node->declare_parameter<double>("publish_map_after", core::to_seconds(publish_map_after));
   if (publish_local_map) {
-    map_topic = node->declare_parameter<std::string>("map_topic", map_topic);
-    const double publish_map_after_seconds =
-        node->declare_parameter<double>("publish_map_after", core::to_seconds(publish_map_after));
     publish_map_after = std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::duration<double>(publish_map_after_seconds));
-    map_publisher = node->create_publisher<sensor_msgs::msg::PointCloud2>(map_topic, publisher_qos);
+    map_publisher = node->create_publisher<sensor_msgs::msg::PointCloud2>("cio_lio/local_map", publisher_qos);
     viz_pub = node->create_publisher<cio_lio_msgs::msg::Map>("cio_lio/markers", publisher_qos);
     map_publish_thead = std::jthread([this]() { publish_map_loop(); });
   }
 
-  // lio params
+  // lio params: every field of LIO::Config, from the one table (lio_config_fields.hpp, Task 91)
   core::LIO::Config lio_config{};
-  lio_config.deskew = node->declare_parameter<bool>("deskew", lio_config.deskew);
-  lio_config.max_iterations =
-      static_cast<size_t>(node->declare_parameter<int>("max_iterations", static_cast<int>(lio_config.max_iterations)));
-  lio_config.voxel_size = node->declare_parameter<double>("voxel_size", lio_config.voxel_size);
-  lio_config.scan_voxel_size = node->declare_parameter<double>("scan_voxel_size", lio_config.scan_voxel_size);
-  lio_config.max_points_per_voxel =
-      static_cast<int>(node->declare_parameter<int>("max_points_per_voxel", static_cast<int>(lio_config.max_points_per_voxel)));
-  lio_config.max_range = node->declare_parameter<double>("max_range", lio_config.max_range);
-  lio_config.min_range = node->declare_parameter<double>("min_range", lio_config.min_range);
-  lio_config.convergence_criterion =
-      node->declare_parameter<double>("convergence_criterion", lio_config.convergence_criterion);
-  lio_config.max_correspondence_distance_multiplier = node->declare_parameter<double>(
-      "max_correspondence_distance_multiplier", lio_config.max_correspondence_distance_multiplier);
-  lio_config.max_num_threads =
-      static_cast<int>(node->declare_parameter<int>("max_num_threads", lio_config.max_num_threads));
-  lio_config.preprocess_num_threads =
-      static_cast<int>(node->declare_parameter<int>("preprocess_num_threads", lio_config.preprocess_num_threads));
-  lio_config.initialization_phase =
-      node->declare_parameter<bool>("initialization_phase", lio_config.initialization_phase);
-  lio_config.single_cell_search = node->declare_parameter<bool>("single_cell_search", lio_config.single_cell_search);
-  lio_config.max_pose_delta = node->declare_parameter<double>("max_pose_delta", lio_config.max_pose_delta);
-  lio_config.deskew_time_bucket_eps =
-      node->declare_parameter<double>("deskew_time_bucket_eps", lio_config.deskew_time_bucket_eps);
-  lio_config.use_first_wins_reduce =
-      node->declare_parameter<bool>("use_first_wins_reduce", lio_config.use_first_wins_reduce);
-  lio_config.preprocess_voxel_size =
-      node->declare_parameter<double>("preprocess_voxel_size", lio_config.preprocess_voxel_size);
-  lio_config.icp_voxel_multiplier =
-      node->declare_parameter<int>("icp_voxel_multiplier", lio_config.icp_voxel_multiplier);
-  lio_config.use_decoupled_downsampling =
-      node->declare_parameter<bool>("use_decoupled_downsampling", lio_config.use_decoupled_downsampling);
+  core::visitConfigFields([&](const auto& field) { declareConfigField(*node, field, lio_config); });
+  m_lidar_reliable_qos = node->declare_parameter<bool>("lidar_reliable_qos", m_lidar_reliable_qos);
+  init_truth_topic = node->declare_parameter<std::string>("init_truth_topic", init_truth_topic);
+  if (!init_truth_topic.empty()) {
+    // Attitude and velocity come from ground truth + IMU instead of a static interval.
+    lio_config.initialization_phase = false;
+  }
   lio = std::make_unique<core::LIO>(lio_config);
 
   // Lidar per-point timestamp processing params, namespaced under lidar_timestamps.*
@@ -180,12 +200,11 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
                          << imu_topic << (!imu_frame.empty() ? " (frame " + imu_frame + ")" : "") << " and LiDAR: "
                          << lidar_topic << (!lidar_frame.empty() ? " (frame " + lidar_frame + ")" : "")
                          << ". Max number of threads: " << lio_config.max_num_threads << ". Publishing odometry to "
-                         << odom_topic << " ( " << odom_frame
-                         << " ) and acceleration "
-                            "estimates to cio_lio/lidar_acceleration. Deskewing is "
+                         << odom_publisher->get_topic_name() << " ( " << odom_frame << " ). Deskewing is "
                          << (lio->config.deskew ? "enabled" : "disabled") << "."
-                         << (publish_deskewed_scan ? (" Publishing deskewed_cloud to " + deskewed_scan_topic + ".")
-                                                   : ""));
+                         << (publish_deskewed_scan
+                                 ? " Publishing the deskewed scan to " + std::string(frame_publisher->get_topic_name()) + "."
+                                 : ""));
 
   // disk logging
   dump_results = node->declare_parameter<bool>("dump_results", dump_results);
@@ -203,10 +222,99 @@ BaseNode::BaseNode(const std::string& node_name, const rclcpp::NodeOptions& opti
   RCLCPP_INFO(node->get_logger(), "cio LIO Node is up!");
 }
 
+const std::vector<std::string>& nodeParameterNames() {
+  static const std::vector<std::string> names{
+      // BaseNode
+      "imu_topic", "lidar_topic", "base_frame", "imu_frame", "lidar_frame", "odom_frame", "invert_odom_tf",
+      "publish_lidar_acceleration", "publish_deskewed_scan", "publish_local_map", "publish_map_after",
+      "lidar_reliable_qos", "init_truth_topic", "lidar_timestamps.multiplier_to_seconds",
+      "lidar_timestamps.force_absolute", "lidar_timestamps.force_relative", "extrinsic_imu2base_quat_xyzw_xyz",
+      "extrinsic_lidar2base_quat_xyzw_xyz", "dump_results", "results_dir", "run_name",
+      // ThreadedNode (online and offline nodes)
+      "async.max_lidar_buffer_size", "debug_watchdog_s",
+      // OnlineImuRateNode
+      "seq.tf_at_imu_rate",
+      // OfflineNode
+      "bag_path", "skip_to_time"};
+  return names;
+}
+
+const std::vector<std::string>& launchConfigKeys() {
+  static const std::vector<std::string> keys{"mode", "odom_at_imu_rate", "use_composition", "config_file", "rviz",
+                                             "rviz_config_file",
+                                             "log_level", "namespace", "remappings",
+                                             // output-topic parameters before Task 91, now remappings
+                                             "odom_topic", "map_topic", "deskewed_scan_topic",
+                                             "seq.odom_at_imu_rate_topic"};
+  return keys;
+}
+
+void BaseNode::checkParameterOverrides() const {
+  const auto& logger = node->get_logger();
+  std::vector<std::string> unknown;
+  for (const auto& [name, value] : node->get_node_parameters_interface()->get_parameter_overrides()) {
+    if (node->has_parameter(name)) {
+      continue;
+    }
+    if (const auto* removed = core::findRemovedConfigField(name); removed != nullptr) {
+      const std::string error = core::removedConfigFieldError(*removed, rclcpp::to_string(value), lio->config.pose_cov);
+      if (!error.empty()) {
+        RCLCPP_FATAL_STREAM(logger, "Parameter " << name << ": " << error);
+        throw std::invalid_argument("parameter " + name + ": " + error);
+      }
+      RCLCPP_WARN_STREAM(logger, "Parameter " << name << " is ignored: the option was removed in Task 91"
+                                              << (removed->fixed_value.empty()
+                                                      ? std::string(", it no longer mattered")
+                                                      : ", cio_lio always uses " + std::string(removed->fixed_value))
+                                              << ". Delete it from the configuration.");
+      continue;
+    }
+    unknown.push_back(name);
+  }
+  if (!unknown.empty()) {
+    std::ostringstream names;
+    for (std::size_t i = 0; i < unknown.size(); ++i) {
+      names << (i > 0 ? ", " : "") << unknown[i];
+    }
+    const std::string message = "unknown parameter(s) for " + std::string(node->get_name()) + ": " + names.str() +
+                                ". Check the spelling: `ros2 param list` shows the declared ones, the LIO parameters "
+                                "are described in cio_lio_core/lio_config_fields.hpp.";
+    RCLCPP_FATAL_STREAM(logger, message);
+    throw std::invalid_argument(message);
+  }
+  // Developer check: every declared parameter is a LIO::Config field, a node parameter listed in
+  // nodeParameterNames() (which the bench relies on), or one of rclcpp's own.
+  std::vector<std::string> config_names;
+  core::visitConfigFields([&](const auto& field) { config_names.emplace_back(field.name); });
+  const auto& node_names = nodeParameterNames();
+  for (const std::string& name : node->list_parameters({}, 0).names) {
+    const bool known = std::find(config_names.begin(), config_names.end(), name) != config_names.end() ||
+                       std::find(node_names.begin(), node_names.end(), name) != node_names.end() ||
+                       name == "use_sim_time" || name == "start_type_description_service" ||
+                       name.rfind("qos_overrides.", 0) == 0;
+    if (!known) {
+      RCLCPP_WARN_STREAM(logger, "Parameter " << name << " is declared but missing from nodeParameterNames(): add it "
+                                                 "there, or cio_lio_bench rejects it in a preset.");
+    }
+  }
+}
+
 void BaseNode::parse_cli_extrinsics() {
   auto parse_extrinsic = [this](const std::string& name, Sophus::SE3d& extrinsic) {
     const std::string param_name = "extrinsic_" + name + "2base_quat_xyzw_xyz";
-    const std::vector<double> vec = node->declare_parameter<std::vector<double>>(param_name, std::vector<double>{});
+    // Task 91: integers written for the doubles ([0, 0, 0, 1, 0, 0, 0]) mean those doubles.
+    std::vector<double> given;
+    const auto& overrides = node->get_node_parameters_interface()->get_parameter_overrides();
+    const auto override_it = overrides.find(param_name);
+    const bool integers = override_it != overrides.end() &&
+                          override_it->second.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER_ARRAY;
+    if (integers) {
+      for (const std::int64_t value : override_it->second.get<std::vector<std::int64_t>>()) {
+        given.push_back(static_cast<double>(value));
+      }
+    }
+    const std::vector<double> vec = node->declare_parameter<std::vector<double>>(
+        param_name, given, rcl_interfaces::msg::ParameterDescriptor{}, /*ignore_override=*/integers);
 
     if (vec.size() != 7) {
       if (!vec.empty()) {
@@ -284,6 +392,14 @@ core::Vector3dVector BaseNode::register_scan_locked(const core::Vector3dVector& 
     return lio->register_scan(extrinsic_lidar2base, scan, time_vector);
   }
   return lio->register_scan(extrinsic_lidar2base, scan, time_vector);
+}
+
+rclcpp::QoS BaseNode::lidarQos() const {
+  rclcpp::QoS qos = rclcpp::SensorDataQoS().keep_last(10);
+  if (m_lidar_reliable_qos) {
+    qos.reliable();
+  }
+  return qos;
 }
 
 core::Vector3dVector BaseNode::align_and_update_locked(const core::LIO::PreprocessedFrame& pre) {
@@ -377,6 +493,13 @@ void BaseNode::publish_odometry(const core::State& state,
   odom_msg.pose.pose = utils::sophus_to_pose(state.pose);
   utils::eigen_vector3d_to_ros_xyz(state.velocity, odom_msg.twist.twist.linear);
   utils::eigen_vector3d_to_ros_xyz(state.angular_velocity, odom_msg.twist.twist.angular);
+  // Task 65: the pose covariance (zero unless pose_cov is on) is a body-frame right perturbation [rho; phi];
+  // ROS expects x y z and rotations about the fixed axes of header.frame_id: rotate both blocks by R.
+  Eigen::Matrix6d rotation = Eigen::Matrix6d::Zero();
+  rotation.topLeftCorner<3, 3>() = state.pose.rotationMatrix();
+  rotation.bottomRightCorner<3, 3>() = state.pose.rotationMatrix();
+  Eigen::Map<Eigen::Matrix<double, 6, 6, Eigen::RowMajor>>(odom_msg.pose.covariance.data()) =
+      rotation * state.pose_covariance * rotation.transpose();
   publisher->publish(odom_msg);
 }
 
@@ -466,7 +589,7 @@ void BaseNode::dump_results_to_disk(const std::filesystem::path& results_dir, co
       std::cout << "Poses written to " << std::filesystem::absolute(output_file) << "\n";
     }
     // dump config
-    const nlohmann::json json_config = {{"config", lio->config}};
+    const nlohmann::json json_config = {{"config", configToJson(lio->config)}};
     const std::filesystem::path config_file = output_dir / "config.json";
     if (std::ofstream file(config_file); file.is_open()) {
       file << json_config.dump(4);

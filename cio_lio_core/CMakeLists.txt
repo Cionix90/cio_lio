@@ -1,6 +1,21 @@
+# Copyright (c) 2026 Jacopo Cioni.
+# SPDX-License-Identifier: Apache-2.0 AND MIT
+#
+# Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance
+# with the License. You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software distributed under the License is distributed
+# on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for
+# the specific language governing permissions and limitations under the License.
+#
+# This file is derived from RKO-LIO (https://github.com/PRBonn/rko_lio), distributed under the following
+# license:
+#
 # MIT License
 #
-# Copyright (c) 2025 Jacopo Cioni.
+# Copyright (c) 2025 Meher V.R. Malladi.
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -38,8 +53,10 @@ option(CIO_LIO_CORE_FETCH_CONTENT_DEPS
 option(CIO_LIO_CORE_BUILD_AMENT_PACKAGE
        "Register this build as an ament/colcon package (OFF for plain CMake consumers, e.g. the Python build)"
        ON)
+# Task 94: off for deploy (no ICPDebugInfo, and none of cio_lio_ros' 12 cio_lio/debug/* publishers); development and
+# benchmark builds turn it on (-DCIO_LIO_CORE_ENABLE_DEBUG_TOPICS=ON): cio_lio_bench's diagnostic columns need it.
 option(CIO_LIO_CORE_ENABLE_DEBUG_TOPICS
-       "Expose LIO::ICPDebugInfo for ICP state inspection (consumed by cio_lio_ros' debug topics)" ON)
+       "Expose LIO::ICPDebugInfo for ICP state inspection (consumed by cio_lio_ros' debug topics)" OFF)
 
 include(cmake/dependencies.cmake)
 include(cmake/compat_target_sources.cmake)
@@ -80,6 +97,7 @@ compat_target_sources(
   PRIVATE src/cloud_deskewing.cpp
     src/imu_preintegration.cpp
     src/lio.cpp
+    src/pose_covariance.cpp
     src/preprocess_scan.cpp
     src/process_timestamps.cpp
     src/voxel_map_stats.cpp
@@ -89,6 +107,8 @@ compat_target_sources(
   FILES include/cio_lio_core/cloud_deskewing.hpp
     include/cio_lio_core/imu_preintegration.hpp
     include/cio_lio_core/lio.hpp
+    include/cio_lio_core/lio_config_fields.hpp
+    include/cio_lio_core/pose_covariance.hpp
     include/cio_lio_core/preprocess_scan.hpp
     include/cio_lio_core/process_timestamps.hpp
     include/cio_lio_core/profiler.hpp
@@ -132,6 +152,9 @@ if(CIO_LIO_CORE_BUILD_AMENT_PACKAGE)
     ament_export_dependencies(cio_lio_map TBB)
   endif()
 
+  # Task 98: the Apache-2.0 license, its NOTICE and the third-party licenses go with every installed package.
+  install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/../LICENSE ${CMAKE_CURRENT_SOURCE_DIR}/../NOTICE
+                ${CMAKE_CURRENT_SOURCE_DIR}/../THIRD_PARTY_LICENSES.md DESTINATION share/${PROJECT_NAME})
   ament_package()
 endif()
 
