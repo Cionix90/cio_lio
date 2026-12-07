@@ -17,7 +17,7 @@ jobs:
       IGNORED_FOLDERS: "python|docs|tests/python"
       IGNORED_FILES: "pyproject.toml|CHANGELOG.rst|LICENSE|README.md"
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           submodules: recursive
@@ -40,13 +40,13 @@ jobs:
       # cio_lio depends on cio_lio_msgs (a sibling package, not released/known to rosdep), so it
       # needs to be present in the same colcon workspace rather than resolved as a system dependency.
       - name: Checkout cio_lio
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           submodules: recursive
           path: src/cio_lio
       - name: Checkout cio_lio_msgs
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: Cionix90/cio_lio_msgs
           fetch-depth: 0
